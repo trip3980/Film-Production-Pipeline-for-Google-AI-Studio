@@ -3,17 +3,47 @@ import {
   CelCadence,
   CutAnimationSpec,
   PropTrajectoryMode,
-  SCENE_01_17_CUTS,
   ShotScale,
   SpeechMode,
   VOICE_PROFILES,
+  getScene01Cuts,
 } from './pipelineRules';
 import {
   CHARACTER_REFERENCE_BIBLE,
   MASTER_LOCATION_BIBLE,
   SCREENPLAY_135_SCENES,
   ScreenplaySceneSpec,
+  type ScriptBeatSpec,
 } from './movieBibleData';
+import {
+  type CoverageReelClipSpec,
+  type CoverageReelSpec,
+  type EdlEventSpec,
+  type PlanMode,
+  type SceneCoverageReelsPlan,
+  type SceneEdlDocument,
+  buildEdlFfmpegMasteringPreview,
+  buildSceneCoverageReelsAndEdl,
+  getDistinctBeatSpeakers,
+  resolveDefaultPlanMode,
+  synthesizeFallbackScriptBeats,
+} from './coverageReelsPlanner';
+
+export {
+  buildEdlFfmpegMasteringPreview,
+  buildSceneCoverageReelsAndEdl,
+  getDistinctBeatSpeakers,
+  resolveDefaultPlanMode,
+  synthesizeFallbackScriptBeats,
+};
+export type {
+  CoverageReelClipSpec,
+  CoverageReelSpec,
+  EdlEventSpec,
+  PlanMode,
+  SceneCoverageReelsPlan,
+  SceneEdlDocument,
+};
 
 type MovieSceneSpec = ScreenplaySceneSpec;
 const MOVIE_SCENES_135 = SCREENPLAY_135_SCENES;
@@ -239,7 +269,15 @@ export interface SceneCoveragePlan {
   durationUncertain: boolean;
   uncertaintyNote: string | null;
   framingPatternSummary: string;
+  planMode: PlanMode;
+  defaultPlanMode: PlanMode;
+  coverageReelsPlan: SceneCoverageReelsPlan | null;
   shots: ShotDecisionRecord[];
+}
+
+export interface ScenePlanBuildOptions {
+  planMode?: PlanMode;
+  customScriptBeats?: ScriptBeatSpec[];
 }
 
 export interface LegacyCompilerAuditReport {
@@ -597,7 +635,7 @@ function buildCutSpecFromSeed(
         window: '0.0s-1.2s',
         phase: 'anticipation',
         instruction: cleanActionText(
-          `Anchor ${COMPOSITION_LABELS[finalComposition]} on ${seed.subjectInFrame}; ${seed.screenplayCue.slice(0, 90)}.`
+          `Anchor ${COMPOSITION_LABELS[finalComposition]} on ${seed.subjectInFrame}; ${seed.screenplayCue.replace(/"/g, "'").slice(0, 90)}.`
         ),
       },
       {
@@ -881,21 +919,32 @@ const SCENE_001_ANNOTATIONS: Record<string, Scene001Annotation> = {
 function buildScene001Plan(
   scene: MovieSceneSpec,
   movieStartSec: number,
-  overrides?: Record<string, ShotOverrideInput>
+  overrides?: Record<string, ShotOverrideInput>,
+  allowCutIns = false,
+  options?: ScenePlanBuildOptions,
 ): SceneCoveragePlan {
   let cursor = 0;
   let prevScale: ShotScale | null = null;
   let prevComp: CompositionType | null = null;
   let prevSetupId: string | null = null;
 
-  const shots: ShotDecisionRecord[] = SCENE_01_17_CUTS.map((baseCut, idx) => {
+  const scene01Cuts = getScene01Cuts(allowCutIns);
+  const shots: ShotDecisionRecord[] = scene01Cuts.map((baseCut, idx) => {
     const ann = SCENE_001_ANNOTATIONS[baseCut.cutId];
     if (!ann) {
       throw new Error(`Missing Scene 001 annotation for cutId "${baseCut.cutId}".`);
     }
     const ov = overrides?.[baseCut.cutId];
     const finalScale = ov?.shotScale ?? baseCut.shotScale;
-    const finalComp = ov?.composition ?? ann.composition;
+    const rawComp = ov?.composition ?? ann.composition;
+    const finalComp =
+      !allowCutIns && !ov?.composition && rawComp === CompositionType.TACTILE_INSERT
+        ? baseCut.characterLookRefs.length >= 2
+          ? CompositionType.TWO_SHOT
+          : baseCut.characterLookRefs.length === 1
+            ? CompositionType.SINGLE
+            : CompositionType.SHARED_DEPTH_FRAME
+        : rawComp;
     const finalTraj = ov?.propTrajectory ?? baseCut.propTrajectory;
     let nextVector = baseCut.exitOrEntryVector;
     if (ov?.propTrajectory) {
@@ -987,6 +1036,13 @@ function buildScene001Plan(
   const totalSpeech = Number(shots.reduce((acc, s) => acc + s.speechDurationSec, 0).toFixed(1));
   const totalDuration = Number(cursor.toFixed(1));
 
+  const defaultPlanMode = resolveDefaultPlanMode(scene, options?.customScriptBeats);
+  const effectivePlanMode = options?.planMode ?? defaultPlanMode;
+  const coverageReelsPlan =
+    effectivePlanMode === 'COVERAGE_REELS'
+      ? buildSceneCoverageReelsAndEdl(scene, { customScriptBeats: options?.customScriptBeats })
+      : null;
+
   return {
     sceneNumber: 1,
     legacyCutCount: 17,
@@ -1005,6 +1061,9 @@ function buildScene001Plan(
     uncertaintyNote: null,
     framingPatternSummary:
       'Approved 17-cut opening (keyed 1:1 to SCENE_01_17_CUTS): 24mm bedroom master -> 85mm charcoal tip exit -> 50mm overhead forearm sheet -> 50mm reverse knuckle study -> 65mm kneaded eraser clean exit -> 35mm sneeze & downward toss -> 35mm floor-sack 9.8 m/s² drop -> continuous 3-cut sinus VO (window sill -> unplugged A/C -> nightstand meds) -> Mama packing & calling -> low floor tabby cat -> Lorene puppet-flying Pilot Snoopy -> sisters two-shot & suitcase scoop -> 50mm wry desk coda.',
+    planMode: effectivePlanMode,
+    defaultPlanMode,
+    coverageReelsPlan,
     shots,
   };
 }
@@ -2163,7 +2222,9 @@ export function getLegacySceneCutCount(scene: MovieSceneSpec): number {
 export function buildSceneCoveragePlan(
   sceneNumber: number,
   movieStartSec = 0,
-  overrides?: Record<string, ShotOverrideInput>
+  overrides?: Record<string, ShotOverrideInput>,
+  allowCutIns = false,
+  options?: ScenePlanBuildOptions,
 ): SceneCoveragePlan {
   const scene = MOVIE_SCENES_135.find((s) => s.sceneNumber === sceneNumber);
   if (!scene) {
@@ -2171,22 +2232,29 @@ export function buildSceneCoveragePlan(
   }
 
   if (scene.sceneNumber === 1) {
-    return buildScene001Plan(scene, movieStartSec, overrides);
+    return buildScene001Plan(scene, movieStartSec, overrides, allowCutIns, options);
   }
 
   const seeds = getBespokeSeedsForBenchmarkScene(scene.sceneNumber) ?? buildAdaptiveSceneSeeds(scene);
   const scenePrefix = `S${String(scene.sceneNumber).padStart(3, '0')}`;
   let cursor = 0;
 
-  // Enforce strict scale-step hygiene across adjacent cuts unless manually overridden
-  const scaleCycle: ShotScale[] = [
-    ShotScale.WIDE,
-    ShotScale.MEDIUM,
-    ShotScale.MEDIUM_CLOSE,
-    ShotScale.CLOSE_UP,
-    ShotScale.EXTREME_CLOSE,
-    ShotScale.MEDIUM_WIDE,
-  ];
+  // Enforce strict scale-step hygiene across adjacent cuts and clamp out cut-ins when allowCutIns is false
+  const scaleCycle: ShotScale[] = allowCutIns
+    ? [
+        ShotScale.WIDE,
+        ShotScale.MEDIUM,
+        ShotScale.MEDIUM_CLOSE,
+        ShotScale.CLOSE_UP,
+        ShotScale.EXTREME_CLOSE,
+        ShotScale.MEDIUM_WIDE,
+      ]
+    : [
+        ShotScale.MEDIUM_CLOSE,
+        ShotScale.MEDIUM,
+        ShotScale.MEDIUM_WIDE,
+        ShotScale.WIDE,
+      ];
 
   let prevScale: ShotScale | null = null;
   let prevComp: CompositionType | null = null;
@@ -2196,9 +2264,36 @@ export function buildSceneCoveragePlan(
     const fullCutId = `${scenePrefix}-${seed.suffix}`;
     const ov = overrides?.[fullCutId];
     let adjustedSeed = seed;
-    if (!ov?.shotScale && prevScale && seed.shotSize === prevScale) {
+
+    if (!allowCutIns) {
+      let nextSize = adjustedSeed.shotSize;
+      let nextComp = adjustedSeed.composition;
+      let changed = false;
+
+      if (
+        !ov?.shotScale &&
+        (nextSize === ShotScale.CLOSE_UP || nextSize === ShotScale.EXTREME_CLOSE)
+      ) {
+        nextSize = ShotScale.MEDIUM_CLOSE;
+        changed = true;
+      }
+      if (!ov?.composition && nextComp === CompositionType.TACTILE_INSERT) {
+        nextComp =
+          scene.characterKeys.length >= 2
+            ? CompositionType.TWO_SHOT
+            : scene.characterKeys.length === 1
+              ? CompositionType.SINGLE
+              : CompositionType.SHARED_DEPTH_FRAME;
+        changed = true;
+      }
+      if (changed) {
+        adjustedSeed = { ...adjustedSeed, shotSize: nextSize, composition: nextComp };
+      }
+    }
+
+    if (!ov?.shotScale && prevScale && adjustedSeed.shotSize === prevScale) {
       const nextDiff = scaleCycle.find((sc) => sc !== prevScale) ?? ShotScale.MEDIUM;
-      adjustedSeed = { ...seed, shotSize: nextDiff };
+      adjustedSeed = { ...adjustedSeed, shotSize: nextDiff };
     }
 
     const built = buildCutSpecFromSeed(scene, adjustedSeed, ov);
@@ -2265,6 +2360,13 @@ export function buildSceneCoveragePlan(
     .map((s) => `${s.shotSize.toUpperCase()} (${COMPOSITION_LABELS[s.composition]})`)
     .join(' -> ');
 
+  const defaultPlanMode = resolveDefaultPlanMode(scene, options?.customScriptBeats);
+  const effectivePlanMode = options?.planMode ?? defaultPlanMode;
+  const coverageReelsPlan =
+    effectivePlanMode === 'COVERAGE_REELS'
+      ? buildSceneCoverageReelsAndEdl(scene, { customScriptBeats: options?.customScriptBeats })
+      : null;
+
   return {
     sceneNumber: scene.sceneNumber,
     legacyCutCount: getLegacySceneCutCount(scene),
@@ -2282,37 +2384,51 @@ export function buildSceneCoveragePlan(
     durationUncertain: Boolean(uncertaintyReason),
     uncertaintyNote: uncertaintyReason,
     framingPatternSummary: patternChain,
+    planMode: effectivePlanMode,
+    defaultPlanMode,
+    coverageReelsPlan,
     shots,
   };
 }
 
-let cachedAllScenePlans: SceneCoveragePlan[] | null = null;
+const cachedAllScenePlansByCutInMode: Record<'noCutIns' | 'withCutIns', SceneCoveragePlan[] | null> = {
+  noCutIns: null,
+  withCutIns: null,
+};
 
 export function getAll135ScenePlans(
-  allOverrides?: Record<number, Record<string, ShotOverrideInput>>
+  allOverrides?: Record<number, Record<string, ShotOverrideInput>>,
+  allowCutIns = false,
 ): SceneCoveragePlan[] {
   const hasOverrides = Boolean(allOverrides && Object.keys(allOverrides).length > 0);
-  if (!hasOverrides && cachedAllScenePlans) {
-    return cachedAllScenePlans;
+  const cacheKey = allowCutIns ? 'withCutIns' : 'noCutIns';
+  if (!hasOverrides && cachedAllScenePlansByCutInMode[cacheKey]) {
+    return cachedAllScenePlansByCutInMode[cacheKey]!;
   }
 
   let runningMovieSec = 0;
   const plans = MOVIE_SCENES_135.map((s) => {
-    const plan = buildSceneCoveragePlan(s.sceneNumber, runningMovieSec, allOverrides?.[s.sceneNumber]);
+    const plan = buildSceneCoveragePlan(
+      s.sceneNumber,
+      runningMovieSec,
+      allOverrides?.[s.sceneNumber],
+      allowCutIns,
+    );
     runningMovieSec = plan.movieEndSec;
     return plan;
   });
 
   if (!hasOverrides) {
-    cachedAllScenePlans = plans;
+    cachedAllScenePlansByCutInMode[cacheKey] = plans;
   }
   return plans;
 }
 
 export function buildMovieCoverageAndRuntimeReport(
-  allOverrides?: Record<number, Record<string, ShotOverrideInput>>
+  allOverrides?: Record<number, Record<string, ShotOverrideInput>>,
+  allowCutIns = false,
 ): MovieCoverageAndRuntimeReport {
-  const plans = getAll135ScenePlans(allOverrides);
+  const plans = getAll135ScenePlans(allOverrides, allowCutIns);
   const legacyCompiledCuts = plans.reduce((acc, p) => acc + p.legacyCutCount, 0);
   const revisedCameraSetups = plans.reduce((acc, p) => acc + p.cameraSetupsCount, 0);
   const revisedGeneratedClips = plans.reduce((acc, p) => acc + p.generatedClipsCount, 0);

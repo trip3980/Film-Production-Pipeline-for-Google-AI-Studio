@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+import rawManifest from '../../public/reference_manifest.json';
+
+export interface RoomManifestEntry {
+  filePath: string;
+  description: string;
+}
+
+export interface CharacterManifestEntry {
+  filePath: string;
+  characterKey: string;
+  visualDescriptor: string;
+  sourcePdf: string | null;
+}
+
+export interface PropManifestEntry {
+  filePath: string;
+  description: string;
+}
+
+export interface KeyframeManifestEntry {
+  filePath: string;
+  cutId: string;
+}
+
+export interface ReferenceManifest {
+  version: string;
+  keyframePathTemplate: string;
+  clipPathTemplate: string;
+  rooms: Record<string, RoomManifestEntry>;
+  characters: Record<string, CharacterManifestEntry>;
+  props: Record<string, PropManifestEntry>;
+  keyframes: Record<string, KeyframeManifestEntry>;
+}
+
+export const REFERENCE_MANIFEST: ReferenceManifest = rawManifest as ReferenceManifest;
+
+export interface ResolvedCutReferences {
+  sceneDir: string;
+  roomFilePath: string;
+  characterFilePaths: string[];
+  propFilePaths: string[];
+  characterEntries: { refId: string; filePath: string; visualDescriptor: string }[];
+  propEntries: { refId: string; filePath: string }[];
+  stage1ReferencePaths: string[];
+  frame0KeyframePath: string;
+  keyframeFilePath: string;
+  outputClipPath: string;
+  renderedClipFilePath: string;
+}
+
+function slugifyRef(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function resolveRoomReferencePath(canonicalRoomRef: string): string {
+  const entry = REFERENCE_MANIFEST.rooms[canonicalRoomRef];
+  if (entry) {
+    return entry.filePath;
+  }
+  return `public/references/rooms/${slugifyRef(canonicalRoomRef || 'default-room')}.png`;
+}
+
+export function resolveCharacterReferenceEntry(refId: string): {
+  refId: string;
+  filePath: string;
+  visualDescriptor: string;
+} {
+  const entry = REFERENCE_MANIFEST.characters[refId];
+  if (entry) {
+    return {
+      refId,
+      filePath: entry.filePath,
+      visualDescriptor: entry.visualDescriptor,
+    };
+  }
+  return {
+    refId,
+    filePath: `public/references/characters/${slugifyRef(refId)}.png`,
+    visualDescriptor: '',
+  };
+}
+
+export function resolvePropReferencePath(propRef: string): string {
+  const entry = REFERENCE_MANIFEST.props[propRef];
+  if (entry) {
+    return entry.filePath;
+  }
+  return `public/references/props/${slugifyRef(propRef)}.png`;
+}
+
+export interface CutReferenceLookupInput {
+  cutId: string;
+  canonicalRoomRef: string;
+  characterLookRefs: string[];
+  canonicalPropRefs: string[];
+  singleKeyframeRef?: string;
+}
+
+export function resolveCutReferenceFiles(
+  cutOrParams: CutReferenceLookupInput & { sceneNumber?: number },
+  maybeSceneNumber?: number,
+): ResolvedCutReferences {
+  const sceneNumber = maybeSceneNumber ?? cutOrParams.sceneNumber ?? 1;
+  const sceneDir = `scene_${String(sceneNumber).padStart(3, '0')}`;
+  const roomFilePath = resolveRoomReferencePath(cutOrParams.canonicalRoomRef);
+  const characterEntries = (cutOrParams.characterLookRefs ?? [])
+    .filter((r) => Boolean(r?.trim()))
+    .map((r) => resolveCharacterReferenceEntry(r.trim()));
+  const propEntries = (cutOrParams.canonicalPropRefs ?? [])
+    .filter((r) => Boolean(r?.trim()))
+    .map((r) => ({
+      refId: r.trim(),
+      filePath: resolvePropReferencePath(r.trim()),
+    }));
+
+  const characterFilePaths = characterEntries.map((c) => c.filePath);
+  const propFilePaths = propEntries.map((p) => p.filePath);
+
+  const explicitKeyframe =
+    cutOrParams.singleKeyframeRef && REFERENCE_MANIFEST.keyframes[cutOrParams.singleKeyframeRef]
+      ? REFERENCE_MANIFEST.keyframes[cutOrParams.singleKeyframeRef].filePath
+      : null;
+
+  const frame0KeyframePath =
+    explicitKeyframe ??
+    REFERENCE_MANIFEST.keyframePathTemplate
+      .replace('{sceneDir}', sceneDir)
+      .replace('{cutId}', cutOrParams.cutId);
+
+  const outputClipPath = REFERENCE_MANIFEST.clipPathTemplate
+    .replace('{sceneDir}', sceneDir)
+    .replace('{cutId}', cutOrParams.cutId);
+
+  const stage1ReferencePaths = Array.from(
+    new Set([
+      roomFilePath,
+      ...characterFilePaths,
+      ...propFilePaths,
+    ]),
+  );
+
+  return {
+    sceneDir,
+    roomFilePath,
+    characterFilePaths,
+    propFilePaths,
+    characterEntries,
+    propEntries,
+    stage1ReferencePaths,
+    frame0KeyframePath,
+    keyframeFilePath: frame0KeyframePath,
+    outputClipPath,
+    renderedClipFilePath: outputClipPath,
+  };
+}

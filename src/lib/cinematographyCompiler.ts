@@ -4,13 +4,18 @@ import {
   CelCadence,
   CutAnimationSpec,
   DEFAULT_ANIMATION_RULES,
+  LEGACY_SCENE_01_17_CUTS,
   PropTrajectoryMode,
-  SCENE_01_17_CUTS,
   ShotScale,
   SpeechMode,
   auditSceneContinuity,
   validateAndCompileCutPrompt,
 } from './pipelineRules';
+import {
+  REFERENCE_MANIFEST,
+  type ResolvedCutReferences,
+  resolveCutReferenceFiles,
+} from './referenceManifest';
 import {
   CHARACTER_REFERENCE_BIBLE,
   CharacterReferenceSpec,
@@ -18,29 +23,47 @@ import {
   MasterLocationSpec,
   SCREENPLAY_135_SCENES,
   ScreenplaySceneSpec,
+  type ScriptBeatSpec,
 } from './movieBibleData';
+import {
+  type FountainImportResult,
+  SAMPLE_FOUNTAIN_SCENE_030,
+  parseFountainSceneToScriptBeats,
+} from './fountainImporter';
 import {
   COMPOSITION_LABELS,
   CompositionType,
+  type CoverageReelClipSpec,
+  type CoverageReelSpec,
   DIRECTING_LITERATURE_FRAMEWORK,
   DirectingBookReference,
   EDIT_TRIGGER_LABELS,
   EditTriggerType,
+  type EdlEventSpec,
   EditorialActionType,
   FourDecisionShotAnalysis,
   JUNO_EDITORIAL_REFERENCE,
   LEGACY_COMPILER_AUDIT,
   MovieCoverageAndRuntimeReport,
+  type PlanMode,
   SHOT_SCALE_LABELS,
   SceneCoveragePlan,
+  type SceneCoverageReelsPlan,
+  type SceneEdlDocument,
+  type ScenePlanBuildOptions,
   ShotDecisionRecord,
+  buildEdlFfmpegMasteringPreview,
   buildMovieCoverageAndRuntimeReport,
   buildSceneCoveragePlan,
+  buildSceneCoverageReelsAndEdl,
   countSpokenWords,
   formatTimecodeMMSS,
   getAll135ScenePlans,
+  getDistinctBeatSpeakers,
   getLegacySceneCutCount,
+  resolveDefaultPlanMode,
   sanitizeScreenplayTextForLocked2D,
+  synthesizeFallbackScriptBeats,
 } from './shotDecisionEngine';
 
 export {
@@ -51,22 +74,38 @@ export {
   EditTriggerType,
   JUNO_EDITORIAL_REFERENCE,
   LEGACY_COMPILER_AUDIT,
+  SAMPLE_FOUNTAIN_SCENE_030,
   SHOT_SCALE_LABELS,
+  buildEdlFfmpegMasteringPreview,
   buildMovieCoverageAndRuntimeReport,
   buildSceneCoveragePlan,
+  buildSceneCoverageReelsAndEdl,
   countSpokenWords,
   formatTimecodeMMSS,
   getAll135ScenePlans,
+  getDistinctBeatSpeakers,
   getLegacySceneCutCount,
+  parseFountainSceneToScriptBeats,
+  resolveDefaultPlanMode,
   sanitizeScreenplayTextForLocked2D,
+  synthesizeFallbackScriptBeats,
 };
 
 export type {
+  CoverageReelClipSpec,
+  CoverageReelSpec,
   DirectingBookReference,
+  EdlEventSpec,
   EditorialActionType,
+  FountainImportResult,
   FourDecisionShotAnalysis,
   MovieCoverageAndRuntimeReport,
+  PlanMode,
   SceneCoveragePlan,
+  SceneCoverageReelsPlan,
+  SceneEdlDocument,
+  ScenePlanBuildOptions,
+  ScriptBeatSpec,
   ShotDecisionRecord,
 };
 
@@ -166,7 +205,7 @@ export function compileLegacyTemplateSceneShotList(
 ): CutAnimationSpec[] {
   const spec = resolveScreenplayScene(sceneQuery);
   if (spec.sceneNumber === 1) {
-    return SCENE_01_17_CUTS.map((cut) => applyLegacyCutOverride(cut, overrides[cut.cutId]));
+    return LEGACY_SCENE_01_17_CUTS.map((cut) => applyLegacyCutOverride(cut, overrides[cut.cutId]));
   }
 
   const loc: MasterLocationSpec = MASTER_LOCATION_BIBLE[spec.locationKey];
@@ -442,24 +481,45 @@ export function compileLegacyTemplateSceneShotList(
 export function compileSceneCoveragePlan(
   sceneQuery: number | string,
   overrides: Record<string, CutOverrideSpec> = {},
+  allowCutIns: boolean = DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+  options?: ScenePlanBuildOptions,
 ): SceneCoveragePlan {
   const spec = resolveScreenplayScene(sceneQuery);
-  const baselinePlans = getAll135ScenePlans();
+  const baselinePlans = getAll135ScenePlans(undefined, allowCutIns);
   const baselineStart =
     baselinePlans.find((p) => p.sceneNumber === spec.sceneNumber)?.movieStartSec ?? 0;
-  return buildSceneCoveragePlan(spec.sceneNumber, baselineStart, overrides);
+  return buildSceneCoveragePlan(spec.sceneNumber, baselineStart, overrides, allowCutIns, options);
 }
 
 /**
- * Compiles the ordered CutAnimationSpec[] array for any scene (001..135)
- * from the screenplay-driven shot decision engine.
+ * Compiles the ordered CutAnimationSpec[] array for any scene (001..135).
+ * When `options.planMode === 'COVERAGE_REELS'` is explicitly requested, returns the
+ * 15s coverage reel clips (Wide Master + Character Coverage Reels + Silent Reaction Plates);
+ * otherwise returns the intercut timeline shots.
  */
 export function compileSceneShotList(
   sceneQuery: number | string,
   overrides: Record<string, CutOverrideSpec> = {},
+  allowCutIns: boolean = DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+  options?: ScenePlanBuildOptions,
 ): CutAnimationSpec[] {
-  return compileSceneCoveragePlan(sceneQuery, overrides).shots.map((s) => s.cutSpec);
+  const plan = compileSceneCoveragePlan(sceneQuery, overrides, allowCutIns, options);
+  if (options?.planMode === 'COVERAGE_REELS' && plan.coverageReelsPlan) {
+    return plan.coverageReelsPlan.allReelClips.map((c) => c.cutSpec);
+  }
+  return plan.shots.map((s) => s.cutSpec);
 }
+
+export function compileSceneCoverageReels(
+  sceneQuery: number | string,
+  customScriptBeats?: ScriptBeatSpec[],
+): SceneCoverageReelsPlan {
+  const spec = resolveScreenplayScene(sceneQuery);
+  return buildSceneCoverageReelsAndEdl(spec, { customScriptBeats });
+}
+
+export { REFERENCE_MANIFEST, resolveCutReferenceFiles };
+export type { ResolvedCutReferences };
 
 export function getScenesForLocation(locationKey: string): ScreenplaySceneSpec[] {
   return SCREENPLAY_135_SCENES.filter((s) => s.locationKey === locationKey);
@@ -478,11 +538,19 @@ export function buildSceneManifestObject(
   coveragePlan?: SceneCoveragePlan,
 ) {
   const scene = resolveScreenplayScene(sceneNumber);
-  const plan = coveragePlan ?? compileSceneCoveragePlan(scene.sceneNumber);
+  const plan = coveragePlan ?? compileSceneCoveragePlan(scene.sceneNumber, {}, rules.allowCutIns ?? false);
   const location = MASTER_LOCATION_BIBLE[scene.locationKey];
   const continuityAudit = auditSceneContinuity(cuts);
   const compiledCuts = cuts.map((cut, idx) => {
     const decision = plan.shots[idx];
+    const referenceFiles = resolveCutReferenceFiles({
+      sceneNumber: scene.sceneNumber,
+      cutId: cut.cutId,
+      canonicalRoomRef: cut.canonicalRoomRef,
+      characterLookRefs: cut.characterLookRefs,
+      canonicalPropRefs: cut.canonicalPropRefs,
+      singleKeyframeRef: cut.singleKeyframeRef,
+    });
     const validation = validateAndCompileCutPrompt({
       cutId: cut.cutId,
       actionPrompt: cut.actionPrompt,
@@ -492,6 +560,8 @@ export function buildSceneManifestObject(
       voiceProfileId: cut.voiceProfileId,
       framingLens: cut.framingLens,
       shotScale: cut.shotScale,
+      composition: decision?.composition,
+      characterLookRefs: cut.characterLookRefs,
       isInterior: cut.isInterior,
       propTrajectory: cut.propTrajectory,
       frame0PlateRule: cut.frame0PlateRule,
@@ -504,6 +574,7 @@ export function buildSceneManifestObject(
 
     return {
       ...cut,
+      referenceFiles,
       shotDecision: decision
         ? {
             shotIndex: decision.shotIndex,
@@ -566,11 +637,21 @@ export function buildSceneManifestObject(
       framingPatternSummary: plan.framingPatternSummary,
     },
     timelineRateFps: 24,
+    planMode: plan.planMode,
+    defaultPlanMode: plan.defaultPlanMode,
     totalCuts: cuts.length,
     totalDurationSec: plan.sceneDurationSec,
     // Inspired by AcademySoftwareFoundation/OpenTimelineIO (OTIO): separate source media clip capacity from editorial cut count
     rawPlateCapacitySec: plan.generatedClipsCount * rules.clipDurationSec,
     continuityAudit,
+    coverageReelsPlan: plan.coverageReelsPlan
+      ? {
+          distinctSpeakerIds: plan.coverageReelsPlan.distinctSpeakerIds,
+          reelCount: 1 + plan.coverageReelsPlan.characterReels.length,
+          totalReelClipsCount: plan.coverageReelsPlan.allReelClips.length,
+          edl: plan.coverageReelsPlan.edl,
+        }
+      : null,
     cuts: compiledCuts,
   };
 }

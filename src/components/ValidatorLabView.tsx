@@ -13,6 +13,7 @@ import {
   VoiceContinuityStrategy,
   buildFfmpegMasteringPreview,
   exportVoiceoverCueSheet,
+  snapToFrame24,
   validateAndCompileCutPrompt,
 } from '../lib/pipelineRules';
 
@@ -29,6 +30,9 @@ const INITIAL_CLIPS: ClipInputSimulation[] = [
     durationSec: 15,
     hasAudio: false,
     voStemFilename: null,
+    speechMode: SpeechMode.NONE,
+    trimStartSec: 0,
+    trimEndSec: 12.5,
   },
   {
     id: 'clip-09',
@@ -38,6 +42,9 @@ const INITIAL_CLIPS: ClipInputSimulation[] = [
     durationSec: 15,
     hasAudio: true,
     voStemFilename: 'freddie_unified_vo_09.wav',
+    speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
+    trimStartSec: null,
+    trimEndSec: null,
   },
   {
     id: 'clip-11a',
@@ -47,6 +54,9 @@ const INITIAL_CLIPS: ClipInputSimulation[] = [
     durationSec: 15,
     hasAudio: true,
     voStemFilename: null,
+    speechMode: SpeechMode.ONSCREEN_LIP_SYNC,
+    trimStartSec: 0.5,
+    trimEndSec: 14.0,
   },
 ];
 
@@ -133,6 +143,7 @@ export function ValidatorLabView({ initialCut }: ValidatorLabViewProps) {
         imageRefs: parsedRefs,
         framingLens: activeSceneCut.framingLens,
         shotScale: activeSceneCut.shotScale,
+        characterLookRefs: activeSceneCut.characterLookRefs,
         isInterior: activeSceneCut.isInterior,
         propTrajectory: activeSceneCut.propTrajectory,
         frame0PlateRule: activeSceneCut.frame0PlateRule,
@@ -202,6 +213,22 @@ export function ValidatorLabView({ initialCut }: ValidatorLabViewProps) {
   function removeClip(id: string) {
     if (clips.length <= 1) return;
     setClips((prev) => prev.filter((c) => c.id !== id));
+  }
+
+  function updateClipSpeechMode(id: string, nextMode: SpeechMode) {
+    setClips((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, speechMode: nextMode } : c)),
+    );
+  }
+
+  function updateClipTrim(id: string, field: 'trimStartSec' | 'trimEndSec', rawValue: string) {
+    const trimmed = rawValue.trim();
+    const parsed = trimmed === '' ? null : Number(trimmed);
+    const snapped =
+      parsed === null || !Number.isFinite(parsed) ? null : snapToFrame24(Math.max(0, parsed));
+    setClips((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, [field]: snapped } : c)),
+    );
   }
 
   async function copyFfmpegCommand() {
@@ -507,6 +534,17 @@ export function ValidatorLabView({ initialCut }: ValidatorLabViewProps) {
                 />
                 <span>forbid_indoor_debris</span>
               </label>
+              <label className="inline-flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(rules.allowCutIns)}
+                  onChange={(e) =>
+                    setRules({ ...rules, allowCutIns: e.target.checked })
+                  }
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>allow_cut_ins</span>
+              </label>
             </div>
           </fieldset>
         </section>
@@ -771,53 +809,122 @@ export function ValidatorLabView({ initialCut }: ValidatorLabViewProps) {
             </div>
 
             <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
-              {clips.map((clip, index) => (
-                <div
-                  key={clip.id}
-                  className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="font-mono font-medium text-slate-900 truncate">
-                      [{index}] {clip.filename}
-                    </p>
-                    <p className="text-slate-500 mt-0.5 tabular-nums">
-                      {(clip.durationSec / motionTighten).toFixed(2)}s ·{' '}
-                      {clip.hasAudio ? 'Room tone' : 'anullsrc'}
-                      {clip.voStemFilename ? ` + ${clip.voStemFilename}` : ''}
-                    </p>
-                  </div>
+              {clips.map((clip, index) => {
+                const clipMode = clip.speechMode ?? SpeechMode.NONE;
+                const effectiveTighten =
+                  clipMode === SpeechMode.ONSCREEN_LIP_SYNC ? 1.0 : motionTighten;
+                const inSec = clip.trimStartSec ?? 0;
+                const outSec = clip.trimEndSec ?? clip.durationSec;
+                const trimmedDur = Math.max(0.041667, outSec - inSec);
+                return (
+                  <div
+                    key={clip.id}
+                    className="p-3 space-y-2.5 text-xs"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono font-medium text-slate-900 truncate">
+                          [{index}] {clip.filename}
+                        </p>
+                        <p className="text-slate-500 mt-0.5 tabular-nums">
+                          {(trimmedDur / effectiveTighten).toFixed(2)}s out ({effectiveTighten.toFixed(2)}x
+                          {clipMode === SpeechMode.ONSCREEN_LIP_SYNC ? ' lip-sync locked' : ''}) ·{' '}
+                          {clip.hasAudio ? 'Room tone' : 'anullsrc'}
+                          {clip.voStemFilename ? ` + ${clip.voStemFilename}` : ''}
+                        </p>
+                      </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleClipVoStem(clip.id, index)}
-                      className={`px-2 py-1 rounded border text-xs font-medium whitespace-nowrap shrink-0 ${
-                        clip.voStemFilename
-                          ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {clip.voStemFilename ? 'VO Stem On' : '+ Unified VO'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleClipAudio(clip.id)}
-                      className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium whitespace-nowrap shrink-0"
-                    >
-                      {clip.hasAudio ? 'Silent' : 'Voiced'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeClip(clip.id)}
-                      disabled={clips.length <= 1}
-                      aria-label={`Remove ${clip.filename}`}
-                      className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleClipVoStem(clip.id, index)}
+                          className={`px-2 py-1 rounded border text-xs font-medium whitespace-nowrap shrink-0 ${
+                            clip.voStemFilename
+                              ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {clip.voStemFilename ? 'VO Stem On' : '+ Unified VO'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleClipAudio(clip.id)}
+                          className="px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium whitespace-nowrap shrink-0"
+                        >
+                          {clip.hasAudio ? 'Silent' : 'Voiced'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeClip(clip.id)}
+                          disabled={clips.length <= 1}
+                          aria-label={`Remove ${clip.filename}`}
+                          className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-slate-100">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          Clip Speech Mode
+                        </span>
+                        <select
+                          aria-label={`Speech mode for ${clip.filename}`}
+                          value={clipMode}
+                          onChange={(e) =>
+                            updateClipSpeechMode(clip.id, e.target.value as SpeechMode)
+                          }
+                          className="px-2 py-1 rounded border border-slate-300 bg-white text-xs text-slate-800"
+                        >
+                          <option value={SpeechMode.NONE}>silent</option>
+                          <option value={SpeechMode.OFFSCREEN_VOICEOVER}>offscreen_voiceover</option>
+                          <option value={SpeechMode.ONSCREEN_LIP_SYNC}>
+                            onscreen_lip_sync (1.00x lock)
+                          </option>
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          Trim In (1/24s snap)
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={clip.durationSec}
+                          step={0.041667}
+                          aria-label={`Trim start seconds for ${clip.filename}`}
+                          placeholder="0.000000"
+                          value={clip.trimStartSec ?? ''}
+                          onChange={(e) =>
+                            updateClipTrim(clip.id, 'trimStartSec', e.target.value)
+                          }
+                          className="px-2 py-1 rounded border border-slate-300 bg-white font-mono text-xs text-slate-800"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          Trim Out (1/24s snap)
+                        </span>
+                        <input
+                          type="number"
+                          min={0.041667}
+                          max={clip.durationSec}
+                          step={0.041667}
+                          aria-label={`Trim end seconds for ${clip.filename}`}
+                          placeholder={clip.durationSec.toFixed(2)}
+                          value={clip.trimEndSec ?? ''}
+                          onChange={(e) =>
+                            updateClipTrim(clip.id, 'trimEndSec', e.target.value)
+                          }
+                          className="px-2 py-1 rounded border border-slate-300 bg-white font-mono text-xs text-slate-800"
+                        />
+                      </label>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {ffmpegResult.preview ? (

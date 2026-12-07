@@ -9,25 +9,35 @@ import {
   ChevronRight,
   Copy,
   Download,
+  FileText,
+  Film,
   RotateCcw,
   Search,
+  Upload,
 } from 'lucide-react';
 import {
   MASTER_LOCATION_BIBLE,
   SCREENPLAY_135_SCENES,
+  type ScriptBeatSpec,
 } from '../lib/movieBibleData';
 import {
   COMPOSITION_LABELS,
   CompositionType,
+  type CoverageReelClipSpec,
+  type CoverageReelSpec,
   CutOverrideSpec,
   DIRECTING_LITERATURE_FRAMEWORK,
   EDIT_TRIGGER_LABELS,
   JUNO_EDITORIAL_REFERENCE,
   LEGACY_COMPILED_MOVIE_CUTS,
   LEGACY_COMPILER_AUDIT,
+  type PlanMode,
+  SAMPLE_FOUNTAIN_SCENE_030,
   SHOT_SCALE_LABELS,
   ShotDecisionRecord,
+  buildEdlFfmpegMasteringPreview,
   buildMovieCoverageAndRuntimeReport,
+  buildSceneCoverageReelsAndEdl,
   buildSceneManifestObject,
   compileLegacyTemplateSceneShotList,
   compileSceneCoveragePlan,
@@ -35,8 +45,12 @@ import {
   getAll135ScenePlans,
   getCharacterSheetsForScene,
   getScenesForLocation,
+  parseFountainSceneToScriptBeats,
+  resolveCutReferenceFiles,
+  resolveDefaultPlanMode,
 } from '../lib/cinematographyCompiler';
 import {
+  CelCadence,
   CutAnimationSpec,
   DEFAULT_ANIMATION_RULES,
   PropTrajectoryMode,
@@ -92,11 +106,50 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
   const [focusedCutId, setFocusedCutId] = useState<string | null>(null);
   const [copiedCli, setCopiedCli] = useState<boolean>(false);
   const copyCliTimerRef = useRef<number | null>(null);
+  const [copiedEdlCli, setCopiedEdlCli] = useState<boolean>(false);
+  const copyEdlCliTimerRef = useRef<number | null>(null);
+  const [planModeByScene, setPlanModeByScene] = useState<Record<number, PlanMode>>({});
+  const [customBeatsByScene, setCustomBeatsByScene] = useState<Record<number, ScriptBeatSpec[]>>({});
+  const [fountainOpen, setFountainOpen] = useState<boolean>(false);
+  const [fountainDraft, setFountainDraft] = useState<string>(SAMPLE_FOUNTAIN_SCENE_030);
+  const [fountainStatus, setFountainStatus] = useState<string | null>(null);
+  const [fountainError, setFountainError] = useState<string | null>(null);
+  const [showEdlFiltergraph, setShowEdlFiltergraph] = useState<boolean>(false);
+  const [apiKeyConfigured, setApiKeyConfigured] = useState<boolean | null>(null);
+  const [renderBusyByCut, setRenderBusyByCut] = useState<Record<string, 'keyframe' | 'video' | null>>({});
+  const [renderStateByCut, setRenderStateByCut] = useState<
+    Record<
+      string,
+      {
+        keyframeMediaUrl?: string | null;
+        keyframeNote?: string | null;
+        clipMediaUrl?: string | null;
+        clipDownloadUrl?: string | null;
+        clipNote?: string | null;
+        error?: string | null;
+      }
+    >
+  >({});
 
   useEffect(() => {
+    let cancelled = false;
+    fetch('/api/render/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.apiKeyConfigured === 'boolean') {
+          setApiKeyConfigured(data.apiKeyConfigured);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setApiKeyConfigured(false);
+      });
     return () => {
+      cancelled = true;
       if (copyCliTimerRef.current !== null) {
         window.clearTimeout(copyCliTimerRef.current);
+      }
+      if (copyEdlCliTimerRef.current !== null) {
+        window.clearTimeout(copyEdlCliTimerRef.current);
       }
     };
   }, []);
@@ -150,17 +203,61 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
   );
 
   const activeSceneOverrides = overridesByScene[activeScene.sceneNumber] ?? {};
+  const activeCustomBeats = customBeatsByScene[activeScene.sceneNumber];
+  const defaultScenePlanMode = useMemo(
+    () => resolveDefaultPlanMode(activeScene, activeCustomBeats),
+    [activeScene, activeCustomBeats],
+  );
+  const effectivePlanMode: PlanMode =
+    planModeByScene[activeScene.sceneNumber] ?? defaultScenePlanMode;
 
   const activePlan = useMemo(
     () =>
-      planBySceneNum.get(activeScene.sceneNumber) ??
-      compileSceneCoveragePlan(activeScene.sceneNumber, activeSceneOverrides),
-    [activeScene.sceneNumber, activeSceneOverrides, planBySceneNum],
+      compileSceneCoveragePlan(
+        activeScene.sceneNumber,
+        activeSceneOverrides,
+        DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+        {
+          planMode: effectivePlanMode,
+          customScriptBeats: activeCustomBeats,
+        },
+      ),
+    [activeScene.sceneNumber, activeSceneOverrides, effectivePlanMode, activeCustomBeats],
   );
 
+  const activeCoverageReels = useMemo(
+    () =>
+      activePlan.coverageReelsPlan ??
+      buildSceneCoverageReelsAndEdl(activeScene, { customScriptBeats: activeCustomBeats }),
+    [activePlan.coverageReelsPlan, activeScene, activeCustomBeats],
+  );
+
+  const edlMasteringPreview = useMemo(() => {
+    const voTracksBySpeaker: Record<string, string> = {};
+    for (const ev of activeCoverageReels.edl.events) {
+      if (ev.speechMode === SpeechMode.OFFSCREEN_VOICEOVER && ev.speakerId) {
+        voTracksBySpeaker[ev.speakerId] = `audio/vo/${ev.speakerId}_scene_${String(
+          activeScene.sceneNumber,
+        ).padStart(3, '0')}_vo.wav`;
+      }
+    }
+    return buildEdlFfmpegMasteringPreview({
+      edl: activeCoverageReels.edl,
+      outputPath: `scene_${String(activeScene.sceneNumber).padStart(3, '0')}_edl_master_4k24.mp4`,
+      preset: 'veryfast',
+      crf: 18,
+      celCadence: CelCadence.TWOS_12IN24,
+      motionTightenFactor: 1.08,
+      voTracksBySpeaker,
+    });
+  }, [activeCoverageReels.edl, activeScene.sceneNumber]);
+
   const activeCuts = useMemo(
-    () => activePlan.shots.map((s) => s.cutSpec),
-    [activePlan],
+    () =>
+      effectivePlanMode === 'COVERAGE_REELS'
+        ? activeCoverageReels.allReelClips.map((c) => c.cutSpec)
+        : activePlan.shots.map((s) => s.cutSpec),
+    [effectivePlanMode, activeCoverageReels, activePlan],
   );
 
   const activeLocation = MASTER_LOCATION_BIBLE[activeScene.locationKey];
@@ -172,11 +269,15 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
     () => getCharacterSheetsForScene(activeScene),
     [activeScene],
   );
-  const continuityAudit = useMemo(() => auditSceneContinuity(activeCuts), [activeCuts]);
+  const continuityAudit = useMemo(
+    () => auditSceneContinuity(activePlan.shots.map((s) => s.cutSpec)),
+    [activePlan.shots],
+  );
 
   const validationsByCutId = useMemo(() => {
     const map: Record<string, ReturnType<typeof validateAndCompileCutPrompt>> = {};
-    for (const cut of activeCuts) {
+    for (const shot of activePlan.shots) {
+      const cut = shot.cutSpec;
       map[cut.cutId] = validateAndCompileCutPrompt({
         cutId: cut.cutId,
         actionPrompt: cut.actionPrompt,
@@ -186,6 +287,30 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
         voiceProfileId: cut.voiceProfileId,
         framingLens: cut.framingLens,
         shotScale: cut.shotScale,
+        composition: shot.composition,
+        characterLookRefs: cut.characterLookRefs,
+        isInterior: cut.isInterior,
+        propTrajectory: cut.propTrajectory,
+        frame0PlateRule: cut.frame0PlateRule,
+        depthStaging: cut.depthStaging,
+        timedBeats: cut.timedBeats,
+        microActingNote: cut.microActingNote,
+        recommendedCelCadence: cut.recommendedCelCadence,
+        rules: DEFAULT_ANIMATION_RULES,
+      });
+    }
+    for (const clip of activeCoverageReels.allReelClips) {
+      const cut = clip.cutSpec;
+      map[cut.cutId] = validateAndCompileCutPrompt({
+        cutId: cut.cutId,
+        actionPrompt: cut.actionPrompt,
+        spokenLine: cut.spokenLine,
+        speechMode: cut.speechMode,
+        imageRefs: clip.imageReferences,
+        voiceProfileId: cut.voiceProfileId,
+        framingLens: cut.framingLens,
+        shotScale: cut.shotScale,
+        characterLookRefs: cut.characterLookRefs,
         isInterior: cut.isInterior,
         propTrajectory: cut.propTrajectory,
         frame0PlateRule: cut.frame0PlateRule,
@@ -197,7 +322,108 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
       });
     }
     return map;
-  }, [activeCuts]);
+  }, [activePlan, activeCoverageReels]);
+
+  async function handleGenerateStage1Keyframe(cut: CutAnimationSpec, compiledPrompt: string) {
+    const cutKey = `${activeScene.sceneNumber}:${cut.cutId}`;
+    const sceneDir = `scene_${String(activeScene.sceneNumber).padStart(3, '0')}`;
+    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber);
+    const referenceFilePaths = [
+      refs.roomFilePath,
+      ...refs.characterFilePaths,
+      ...refs.propFilePaths,
+    ];
+    setRenderBusyByCut((prev) => ({ ...prev, [cutKey]: 'keyframe' }));
+    setRenderStateByCut((prev) => ({
+      ...prev,
+      [cutKey]: { ...prev[cutKey], error: null },
+    }));
+    try {
+      const resp = await fetch('/api/render/keyframe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneDir,
+          cutId: cut.cutId,
+          prompt: `${cut.frame0PlateRule} ${compiledPrompt}`,
+          referenceFilePaths,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        throw new Error(data?.error || `Stage 1 keyframe HTTP ${resp.status}`);
+      }
+      const cropNote = data.cropStats?.cropped
+        ? `Auto-cropped <28-luma bars (${data.cropStats.topRowsRemoved}px top / ${data.cropStats.bottomRowsRemoved}px bottom -> ${data.cropStats.croppedWidth}x${data.cropStats.croppedHeight})`
+        : `Full-bleed 16:9 verified (${data.cropStats?.croppedWidth ?? 0}x${data.cropStats?.croppedHeight ?? 0}, 0 letterbox bars)`;
+      setRenderStateByCut((prev) => ({
+        ...prev,
+        [cutKey]: {
+          ...prev[cutKey],
+          keyframeMediaUrl: data.mediaUrl,
+          keyframeNote: `${data.keyframePath} · ${cropNote}`,
+          error: null,
+        },
+      }));
+    } catch (err) {
+      setRenderStateByCut((prev) => ({
+        ...prev,
+        [cutKey]: {
+          ...prev[cutKey],
+          error: err instanceof Error ? err.message : 'Stage 1 keyframe generation failed.',
+        },
+      }));
+    } finally {
+      setRenderBusyByCut((prev) => ({ ...prev, [cutKey]: null }));
+    }
+  }
+
+  async function handleGenerateStage2Video(cut: CutAnimationSpec, compiledPrompt: string) {
+    const cutKey = `${activeScene.sceneNumber}:${cut.cutId}`;
+    const sceneDir = `scene_${String(activeScene.sceneNumber).padStart(3, '0')}`;
+    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber);
+    setRenderBusyByCut((prev) => ({ ...prev, [cutKey]: 'video' }));
+    setRenderStateByCut((prev) => ({
+      ...prev,
+      [cutKey]: { ...prev[cutKey], error: null },
+    }));
+    try {
+      const resp = await fetch('/api/render/video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneDir,
+          cutId: cut.cutId,
+          compiledPrompt,
+          imageReferences: [refs.keyframeFilePath],
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        throw new Error(data?.error || `Stage 2 Veo HTTP ${resp.status}`);
+      }
+      setRenderStateByCut((prev) => ({
+        ...prev,
+        [cutKey]: {
+          ...prev[cutKey],
+          clipMediaUrl: data.mediaUrl,
+          clipDownloadUrl: data.downloadUrl,
+          clipNote: `${data.clipPath} · 1 image_reference enforced (${Math.round((data.byteLength ?? 0) / 1024)} KB)`,
+          error: null,
+        },
+      }));
+    } catch (err) {
+      setRenderStateByCut((prev) => ({
+        ...prev,
+        [cutKey]: {
+          ...prev[cutKey],
+          error: err instanceof Error ? err.message : 'Stage 2 Veo clip generation failed.',
+        },
+      }));
+    } finally {
+      setRenderBusyByCut((prev) => ({ ...prev, [cutKey]: null }));
+    }
+  }
 
   const scene30LegacyCuts = useMemo(() => compileLegacyTemplateSceneShotList(30), []);
   const scene30RevisedPlan = useMemo(
@@ -207,12 +433,111 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
 
   const activeOverrideCount = Object.keys(activeSceneOverrides).length;
   const allValidCount = activeCuts.filter((c) => validationsByCutId[c.cutId]?.valid).length;
-  const pythonCliCommand = `python3 public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --export-manifest scene_${String(activeScene.sceneNumber).padStart(3, '0')}_manifest.json`;
+  const scenePad3 = String(activeScene.sceneNumber).padStart(3, '0');
+  const pythonCliCommand =
+    effectivePlanMode === 'COVERAGE_REELS'
+      ? `python3 public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --plan-mode COVERAGE_REELS --export-edl scene_${scenePad3}_edl.json`
+      : `python3 public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --export-manifest scene_${scenePad3}_manifest.json`;
+  const pythonEdlMasterCliCommand = `python3 public/flores_animation_pipeline.py --edl scene_${scenePad3}_edl.json --output scene_${scenePad3}_master_4k24.mp4`;
 
   const jumpToScene = (sceneNumber: number) => {
     setSelectedSceneNum(sceneNumber);
     setFocusedCutId(null);
     setSubTab('timeline');
+  };
+
+  const setActiveScenePlanMode = (mode: PlanMode) => {
+    setPlanModeByScene((prev) => ({ ...prev, [activeScene.sceneNumber]: mode }));
+  };
+
+  const handleImportFountain = () => {
+    setFountainError(null);
+    setFountainStatus(null);
+    const trimmed = fountainDraft.trim();
+    if (!trimmed) {
+      setFountainError('Paste or upload non-empty .fountain screenplay scene text before importing.');
+      return;
+    }
+    const parsed = parseFountainSceneToScriptBeats(trimmed, {
+      sceneNumber: activeScene.sceneNumber,
+      preferredCharacterKeys: activeScene.characterKeys,
+    });
+    if (parsed.scriptBeats.length === 0) {
+      setFountainError('No dialogue or action beats could be parsed from the .fountain input.');
+      return;
+    }
+    setCustomBeatsByScene((prev) => ({
+      ...prev,
+      [activeScene.sceneNumber]: parsed.scriptBeats,
+    }));
+    const nextMode: PlanMode =
+      parsed.distinctSpeakerIds.length >= 2 ? 'COVERAGE_REELS' : 'INTERCUT_TIMELINE';
+    setPlanModeByScene((prev) => ({
+      ...prev,
+      [activeScene.sceneNumber]: nextMode,
+    }));
+    setFountainStatus(
+      `Imported ${parsed.scriptBeats.length} scriptBeats (${parsed.distinctSpeakerIds.length} speaker(s): ${
+        parsed.distinctSpeakerIds.join(', ') || 'silent action'
+      }) -> Plan Mode set to ${nextMode}.`,
+    );
+  };
+
+  const handleFountainFileUpload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setFountainDraft(content);
+      setFountainError(null);
+      setFountainStatus(`Loaded "${file.name}" (${content.length.toLocaleString()} chars). Click "Import .fountain Beats" to apply.`);
+    } catch {
+      setFountainError(`Could not read "${file.name}".`);
+    }
+  };
+
+  const handleResetCustomBeats = () => {
+    setCustomBeatsByScene((prev) => {
+      const next = { ...prev };
+      delete next[activeScene.sceneNumber];
+      return next;
+    });
+    setPlanModeByScene((prev) => {
+      const next = { ...prev };
+      delete next[activeScene.sceneNumber];
+      return next;
+    });
+    setFountainStatus('Reverted to canonical movie_bible_135.json scriptBeats.');
+    setFountainError(null);
+  };
+
+  const handleDownloadEdlJson = () => {
+    const blob = new Blob([JSON.stringify(activeCoverageReels.edl, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `scene_${scenePad3}_edl.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyEdlMasterCli = async () => {
+    try {
+      await navigator.clipboard.writeText(pythonEdlMasterCliCommand);
+      setCopiedEdlCli(true);
+      if (copyEdlCliTimerRef.current !== null) {
+        window.clearTimeout(copyEdlCliTimerRef.current);
+      }
+      copyEdlCliTimerRef.current = window.setTimeout(() => {
+        setCopiedEdlCli(false);
+        copyEdlCliTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setCopiedEdlCli(false);
+    }
   };
 
   const updateShotOverride = (cutId: string, patch: Partial<CutOverrideSpec>) => {
@@ -265,7 +590,7 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `scene_${String(activeScene.sceneNumber).padStart(3, '0')}_shot_decisions.json`;
+    link.download = `scene_${scenePad3}_shot_decisions.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -635,6 +960,150 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                 </div>
               </div>
 
+              {/* v1.3.0 Plan Mode Switcher & .fountain Screenplay Scene Importer */}
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-semibold text-slate-900">
+                        Plan Mode:
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Scene coverage plan mode"
+                        className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={effectivePlanMode === 'COVERAGE_REELS'}
+                          onClick={() => setActiveScenePlanMode('COVERAGE_REELS')}
+                          className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            effectivePlanMode === 'COVERAGE_REELS'
+                              ? 'bg-slate-900 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          COVERAGE_REELS (Character Reels + EDL)
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={effectivePlanMode === 'INTERCUT_TIMELINE'}
+                          onClick={() => setActiveScenePlanMode('INTERCUT_TIMELINE')}
+                          className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            effectivePlanMode === 'INTERCUT_TIMELINE'
+                              ? 'bg-slate-900 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          INTERCUT_TIMELINE (Shot-by-Shot)
+                        </button>
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        Default: {defaultScenePlanMode} ·{' '}
+                        {activeCoverageReels.scriptBeatsUsed.length} scriptBeats (
+                        {activeCoverageReels.distinctSpeakerIds.length} speaker(s))
+                        {activeCustomBeats ? ' · Custom .fountain active' : ''}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {activeCustomBeats && (
+                      <button
+                        type="button"
+                        onClick={handleResetCustomBeats}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Reset Imported Beats
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-expanded={fountainOpen}
+                      onClick={() => setFountainOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      {fountainOpen ? 'Hide .fountain Scene Importer' : 'Import .fountain Scene Beats'}
+                    </button>
+                  </div>
+                </div>
+
+                {fountainOpen && (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">
+                          .fountain Screenplay Scene Importer (Scene {scenePad3})
+                        </div>
+                        <p className="text-slate-600">
+                          Preserves every multi-speaker spoken exchange, parenthetical, and V.O./O.S. cue into{' '}
+                          <code className="font-mono">scriptBeats</code> and compiles locked Character Coverage Reels + 1/24s{' '}
+                          <code className="font-mono">edl.json</code>.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFountainDraft(SAMPLE_FOUNTAIN_SCENE_030);
+                            setFountainError(null);
+                            setFountainStatus('Loaded sample Scene 030 .fountain excerpt.');
+                          }}
+                          className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          Load Sample Scene 030 .fountain
+                        </button>
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Upload .fountain</span>
+                          <input
+                            type="file"
+                            accept=".fountain,.txt,.spmd"
+                            aria-label="Upload Fountain screenplay file"
+                            onChange={(e) => handleFountainFileUpload(e.target.files?.[0])}
+                            className="sr-only"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="fountain-scene-textarea" className="block font-medium text-slate-700 mb-1">
+                        Fountain Scene Script Text
+                      </label>
+                      <textarea
+                        id="fountain-scene-textarea"
+                        rows={7}
+                        value={fountainDraft}
+                        onChange={(e) => setFountainDraft(e.target.value)}
+                        placeholder="INT. CALLEN'S LAW OFFICE - DAY&#10;&#10;CALLEN&#10;Your father carried a double indemnity rider..."
+                        className="w-full p-2.5 font-mono text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={handleImportFountain}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+                      >
+                        Import .fountain Beats into Scene {scenePad3}
+                      </button>
+                      {fountainError && (
+                        <span role="alert" className="text-rose-700 font-medium">
+                          {fountainError}
+                        </span>
+                      )}
+                      {fountainStatus && !fountainError && (
+                        <span className="text-emerald-700 font-medium">{fountainStatus}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* 4-Part Distinction: Camera Setups vs Generated Clips vs Finished Shots vs Edit Points */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-0 sm:divide-x sm:divide-slate-200 pt-4 border-t border-slate-100">
                 <div className="sm:pr-5">
@@ -802,7 +1271,258 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
               )}
             </section>
 
-            {/* Per-Shot Decision Cards */}
+            {/* COVERAGE_REELS MODE: Wide Master + Character Coverage Reels + 1/24s Straight-Cut EDL */}
+            {effectivePlanMode === 'COVERAGE_REELS' ? (
+              <section className="space-y-5" aria-label="Coverage by Character Reels and Straight-Cut EDL">
+                {/* Coverage Reels Overview & EDL Export Actions */}
+                <div className="border border-slate-200 bg-white rounded-xl p-5 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-mono text-indigo-700 font-semibold">
+                        <Film className="w-3.5 h-3.5" />
+                        COVERAGE_REELS · Locked Per-Speaker 15.0s Plates + 1/24s Straight-Cut EDL
+                      </div>
+                      <h4 className="text-base font-semibold text-slate-900">
+                        1 Wide Master Reel + {activeCoverageReels.characterReels.length} Character Coverage Reel(s) ({activeCoverageReels.allReelClips.length} × 15.0s Veo Plates · 1 Keyframe Ref Each)
+                      </h4>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Eliminates per-line camera &amp; wardrobe drift by generating one locked-camera 15s-chunked coverage reel per speaking character (plus silent 15s listening/reaction plates) and slicing exact <code className="font-mono">1/24s</code> segments back into screenplay order via <code className="font-mono">edl.json</code>.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleCopyEdlMasterCli}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        {copiedEdlCli ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedEdlCli ? 'Copied --edl CLI' : 'Copy --edl Master CLI'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadEdlJson}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Export scene_{scenePad3}_edl.json
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Render Wide Master + Character Coverage Reels */}
+                  <div className="space-y-4 pt-2 border-t border-slate-100">
+                    {[activeCoverageReels.wideMasterReel, ...activeCoverageReels.characterReels].map(
+                      (reel: CoverageReelSpec) => (
+                        <div
+                          key={reel.reelId}
+                          className="border border-slate-200 rounded-xl p-4 bg-slate-50/60 space-y-3"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-mono font-semibold text-slate-900">
+                                {reel.reelId} · {reel.displayLabel}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-600">
+                                Setup {reel.cameraSetupId} · {SHOT_SCALE_LABELS[reel.shotScale]} ({reel.framingLens}) · Composition: {reel.composition} ·{' '}
+                                {reel.reelType === 'WIDE_MASTER'
+                                  ? '1 × 15.0s Room Anchor Plate'
+                                  : `${reel.speakingClipCount} Dialogue Plate(s) + ${reel.reactionClipCount} Silent Reaction Plate(s)`}
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 self-start sm:self-center">
+                              len(image_references) == 1
+                            </span>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {reel.clips.map((clip: CoverageReelClipSpec) => {
+                              const val = validationsByCutId[clip.cutSpec.cutId];
+                              const isExp = Boolean(expandedPromptCutIds[clip.cutSpec.cutId]);
+                              return (
+                                <div
+                                  key={clip.clipId}
+                                  className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2 text-xs"
+                                >
+                                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                    <div className="font-mono text-slate-800">
+                                      <span className="font-semibold text-slate-900">
+                                        Clip #{clip.clipIndex} ({clip.clipId})
+                                      </span>{' '}
+                                      · {clip.durationSec.toFixed(1)}s · Role:{' '}
+                                      <span className="font-semibold">{clip.clipRole}</span> · Speech:{' '}
+                                      <span className="font-semibold">{clip.speechMode}</span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        {val?.valid ? 'Prompt Valid' : 'Check Rules'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenCutInValidator(clip.cutSpec)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 rounded-md hover:bg-slate-200 whitespace-nowrap"
+                                      >
+                                        Open in Validator
+                                        <ArrowUpRight className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="text-[11px] font-mono text-slate-500">
+                                    Target MP4: {clip.clipFile} · Frame-0 Ref: {clip.imageReferences[0]}
+                                  </div>
+
+                                  {clip.packedBeats.length > 0 && (
+                                    <div className="space-y-1 pt-1">
+                                      {clip.packedBeats.map((pb) => (
+                                        <div
+                                          key={`${pb.beatId}-${pb.inSec}`}
+                                          className="text-xs text-slate-700 bg-slate-50 px-2.5 py-1.5 rounded border border-slate-100"
+                                        >
+                                          <span className="font-mono text-[11px] font-semibold text-slate-900">
+                                            [{pb.inSec.toFixed(3)}s → {pb.outSec.toFixed(3)}s] ({pb.beatId}):
+                                          </span>{' '}
+                                          <em className="italic">&ldquo;{pb.spokenLine}&rdquo;</em>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <div className="pt-1">
+                                    <button
+                                      type="button"
+                                      aria-expanded={isExp}
+                                      onClick={() => togglePromptExpand(clip.cutSpec.cutId)}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                                    >
+                                      {isExp ? (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronRight className="w-3.5 h-3.5" />
+                                      )}
+                                      {isExp
+                                        ? `Hide Compiled 15s Prompt (${clip.clipId})`
+                                        : `Inspect Compiled 15s Prompt (${clip.clipId})`}
+                                    </button>
+                                    {isExp && (
+                                      <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded font-mono text-[11px] text-slate-700 leading-relaxed">
+                                        {val?.compiledPrompt ?? clip.cutSpec.actionPrompt}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                </div>
+
+                {/* Straight-Cut Intercut EDL (edl.json) Table & --edl 4K 24fps FFmpeg Filtergraph */}
+                <div className="border border-slate-200 bg-white rounded-xl p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <h4 className="text-base font-semibold text-slate-900">
+                        Straight-Cut Intercut EDL (<code className="font-mono text-sm">scene_{scenePad3}_edl.json</code>) · {activeCoverageReels.edl.events.length} Frame-Exact 1/24s Slices
+                      </h4>
+                      <p className="text-xs text-slate-600">
+                        Assembled Duration: <span className="font-mono font-semibold">{activeCoverageReels.edl.totalDurationSec.toFixed(3)}s</span> at <span className="font-mono">3840x2160 @ 24fps</span> · Lip-sync turns lock <span className="font-mono">motionTighten=1.00x</span> + <span className="font-mono">ONES_24FPS (fps=24)</span>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={showEdlFiltergraph}
+                      onClick={() => setShowEdlFiltergraph((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+                    >
+                      {showEdlFiltergraph ? 'Hide --edl FFmpeg Command' : 'Inspect --edl 4K 24fps FFmpeg Command'}
+                    </button>
+                  </div>
+
+                  {showEdlFiltergraph && (
+                    <div className="p-3.5 bg-slate-900 text-slate-100 rounded-lg space-y-2 text-[11px] font-mono overflow-x-auto">
+                      <div className="text-amber-300">
+                        # CLI: {pythonEdlMasterCliCommand} ({edlMasteringPreview.uniqueClipInputsCount} unique 15s input clips → {edlMasteringPreview.eventCount} straight-cut slices)
+                      </div>
+                      <pre className="whitespace-pre-wrap leading-relaxed">{edlMasteringPreview.command}</pre>
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2 pr-3 font-medium">#</th>
+                          <th className="py-2 pr-3 font-medium">Beat / Role</th>
+                          <th className="py-2 pr-3 font-medium">Reel &amp; Clip</th>
+                          <th className="py-2 pr-3 font-medium text-right">1/24s Trim [in → out]</th>
+                          <th className="py-2 pr-3 font-medium">Speech &amp; Cadence Lock</th>
+                          <th className="py-2 font-medium">Dialogue / Cutaway</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {activeCoverageReels.edl.events.map((ev) => (
+                          <tr key={`${ev.editIndex}-${ev.beatId}`} className="hover:bg-slate-50/80 align-top">
+                            <td className="py-2 pr-3 font-mono font-semibold text-slate-900 tabular-nums">
+                              {String(ev.editIndex + 1).padStart(2, '0')}
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[11px]">
+                              <div className="font-semibold text-slate-900">{ev.beatId}</div>
+                              <div className="text-slate-500">{ev.sliceRole}</div>
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[11px]">
+                              <div className="text-slate-900">{ev.reelId}</div>
+                              <div className="text-slate-500">
+                                clip[{ev.clipIndex}] · {ev.clipId}
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap">
+                              <div>
+                                {ev.inSec.toFixed(4)}s → {ev.outSec.toFixed(4)}s
+                              </div>
+                              <div className="text-slate-500">
+                                ({Math.round(ev.durationSec * 24)}f · {ev.durationSec.toFixed(3)}s)
+                              </div>
+                            </td>
+                            <td className="py-2 pr-3 font-mono text-[11px] whitespace-nowrap">
+                              <div>{ev.speechMode}</div>
+                              <div
+                                className={
+                                  ev.speechMode === SpeechMode.ONSCREEN_LIP_SYNC
+                                    ? 'text-indigo-700 font-semibold'
+                                    : 'text-slate-500'
+                                }
+                              >
+                                {ev.motionTighten.toFixed(2)}x · {ev.celCadence}
+                              </div>
+                            </td>
+                            <td className="py-2 text-slate-700">
+                              {ev.spokenLine ? (
+                                <span className="italic">&ldquo;{ev.spokenLine}&rdquo;</span>
+                              ) : ev.sliceRole === 'listener_reaction' ? (
+                                <span className="text-slate-500">
+                                  Silent listener reaction cutaway ({ev.speakerId})
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">Wide Master room geography slice</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+            ) : (
+            /* INTERCUT_TIMELINE MODE: Per-Shot Decision Cards */
             <section className="space-y-4" aria-label="Scene shot decisions">
               {activePlan.shots.map((shot: ShotDecisionRecord) => {
                 const validation = validationsByCutId[shot.cutId];
@@ -1049,30 +1769,140 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                           : 'Inspect Compiled 15s Locked-2D Prompt & Frame-0 Rule'}
                       </button>
 
-                      {isExpanded && (
-                        <div className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs">
-                          <div>
-                            <span className="font-semibold text-slate-800">Frame-0 Keyframe Rule:</span>{' '}
-                            <span className="text-slate-600">{shot.cutSpec.frame0PlateRule}</span>
-                          </div>
-                          {shot.cutSpec.exitOrEntryVector && (
+                      {isExpanded && (() => {
+                        const resolvedRefs = resolveCutReferenceFiles(
+                          shot.cutSpec,
+                          activeScene.sceneNumber,
+                        );
+                        const cutKey = `${activeScene.sceneNumber}:${shot.cutId}`;
+                        const busyStage = renderBusyByCut[cutKey] ?? null;
+                        const renderInfo = renderStateByCut[cutKey];
+                        const compiledPromptText =
+                          validation?.compiledPrompt ?? shot.cutSpec.actionPrompt;
+                        return (
+                          <div className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3 text-xs">
                             <div>
-                              <span className="font-semibold text-slate-800">Exit / Entry Vector:</span>{' '}
-                              <span className="font-mono text-slate-600">
-                                {shot.cutSpec.exitOrEntryVector}
-                              </span>
+                              <span className="font-semibold text-slate-800">Frame-0 Keyframe Rule:</span>{' '}
+                              <span className="text-slate-600">{shot.cutSpec.frame0PlateRule}</span>
                             </div>
-                          )}
-                          <div className="font-mono text-[11px] text-slate-700 leading-relaxed bg-white p-3 rounded border border-slate-200">
-                            {validation?.compiledPrompt ?? shot.cutSpec.actionPrompt}
+                            {shot.cutSpec.exitOrEntryVector && (
+                              <div>
+                                <span className="font-semibold text-slate-800">Exit / Entry Vector:</span>{' '}
+                                <span className="font-mono text-slate-600">
+                                  {shot.cutSpec.exitOrEntryVector}
+                                </span>
+                              </div>
+                            )}
+                            <div className="font-mono text-[11px] text-slate-700 leading-relaxed bg-white p-3 rounded border border-slate-200">
+                              {compiledPromptText}
+                            </div>
+
+                            <div className="bg-white border border-slate-200 rounded-md p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800">
+                                  Reference Manifest Bindings &amp; Two-Stage @google/genai Runner
+                                </span>
+                                <span className="text-[11px] font-mono text-slate-500">
+                                  {apiKeyConfigured
+                                    ? 'Server GEMINI_API_KEY ready'
+                                    : 'Configure GEMINI_API_KEY in Settings > Secrets for live renders'}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] font-mono text-slate-600">
+                                <div>
+                                  <span className="text-slate-800 font-semibold">Room Plate:</span>{' '}
+                                  {resolvedRefs.roomFilePath}
+                                </div>
+                                <div>
+                                  <span className="text-slate-800 font-semibold">Frame-0 PNG:</span>{' '}
+                                  {resolvedRefs.keyframeFilePath}
+                                </div>
+                                <div>
+                                  <span className="text-slate-800 font-semibold">Character Sheets:</span>{' '}
+                                  {resolvedRefs.characterFilePaths.join(', ') || 'None'}
+                                </div>
+                                <div>
+                                  <span className="text-slate-800 font-semibold">Target Clip MP4:</span>{' '}
+                                  {resolvedRefs.renderedClipFilePath}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={busyStage !== null}
+                                  onClick={() =>
+                                    handleGenerateStage1Keyframe(shot.cutSpec, compiledPromptText)
+                                  }
+                                  className="px-2.5 py-1.5 rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 font-medium text-xs"
+                                >
+                                  {busyStage === 'keyframe'
+                                    ? 'Generating Stage 1 Frame-0...'
+                                    : 'Stage 1: Generate 16:9 Frame-0 Keyframe (<28-Luma Auto-Crop)'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyStage !== null}
+                                  onClick={() =>
+                                    handleGenerateStage2Video(shot.cutSpec, compiledPromptText)
+                                  }
+                                  className="px-2.5 py-1.5 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 font-medium text-xs"
+                                >
+                                  {busyStage === 'video'
+                                    ? 'Rendering Stage 2 Veo Clip...'
+                                    : 'Stage 2: Render 15s Veo Clip (1 Keyframe Ref -> .mp4)'}
+                                </button>
+                                {renderInfo?.clipDownloadUrl && (
+                                  <a
+                                    href={renderInfo.clipDownloadUrl}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 font-medium text-xs"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    Download {shot.cutId}.mp4
+                                  </a>
+                                )}
+                              </div>
+
+                              {renderInfo?.error && (
+                                <p className="text-xs text-rose-700 font-medium" role="alert">
+                                  {renderInfo.error}
+                                </p>
+                              )}
+                              {renderInfo?.keyframeNote && (
+                                <p className="text-[11px] font-mono text-emerald-700">
+                                  {renderInfo.keyframeNote}
+                                </p>
+                              )}
+                              {renderInfo?.keyframeMediaUrl && (
+                                <img
+                                  src={renderInfo.keyframeMediaUrl}
+                                  alt={`Stage 1 Frame-0 keyframe for cut ${shot.cutId}`}
+                                  className="w-full max-w-md rounded border border-slate-200 aspect-video object-cover"
+                                />
+                              )}
+                              {renderInfo?.clipNote && (
+                                <p className="text-[11px] font-mono text-indigo-700">
+                                  {renderInfo.clipNote}
+                                </p>
+                              )}
+                              {renderInfo?.clipMediaUrl && (
+                                <video
+                                  src={renderInfo.clipMediaUrl}
+                                  controls
+                                  className="w-full max-w-md rounded border border-slate-200 aspect-video bg-black"
+                                />
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   </article>
                 );
               })}
             </section>
+            )}
           </div>
         </div>
       )}

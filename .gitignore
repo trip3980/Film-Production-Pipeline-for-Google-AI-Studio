@@ -11,4 +11,8 @@ coverage/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+venv/
 *.tmp.mp4
+*.tmp.*
+renders/

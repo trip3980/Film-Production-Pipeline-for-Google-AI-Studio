@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { formatCastVisualsLine } from './movieBibleData';
+
 export enum SpeechMode {
   NONE = 'none',
   ONSCREEN_LIP_SYNC = 'onscreen_lip_sync',
@@ -257,6 +259,7 @@ export interface AnimationRulesConfig {
   maxSnoopyPlushCount: number;
   promptProfile: PromptProfile;
   voiceContinuityStrategy: VoiceContinuityStrategy;
+  allowCutIns?: boolean;
 }
 
 export interface CutAnimationSpec {
@@ -303,6 +306,9 @@ export interface ClipInputSimulation {
   durationSec: number;
   hasAudio: boolean;
   voStemFilename?: string | null;
+  speechMode?: SpeechMode;
+  trimStartSec?: number | null;
+  trimEndSec?: number | null;
 }
 
 export interface MotionDepthAudit {
@@ -354,9 +360,10 @@ export const DEFAULT_ANIMATION_RULES: AnimationRulesConfig = {
   maxSnoopyPlushCount: 1,
   promptProfile: PromptProfile.ENRICHED_GHIBLI,
   voiceContinuityStrategy: VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM,
+  allowCutIns: false,
 };
 
-export const SCENE_01_17_CUTS: CutAnimationSpec[] = [
+export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
   {
     cutId: '00',
     title: 'Bedroom master',
@@ -1277,6 +1284,98 @@ export const SCENE_01_17_CUTS: CutAnimationSpec[] = [
   },
 ];
 
+const SCENE_01_NO_CUT_IN_CLAMP_MAP: Record<
+  string,
+  Pick<CutAnimationSpec, 'shotScale' | 'framingLens' | 'actionPrompt'> & {
+    characterLookRefs?: string[];
+  }
+> = {
+  '01': {
+    shotScale: ShotScale.MEDIUM_CLOSE,
+    framingLens: 'Medium-Close · 50 mm (Waist/Chest-Up Performance)',
+    actionPrompt:
+      'Medium-close waist-up locked shot of Freddie at his sunlit oak desk keeping full arms and hands in frame as his right hand pulls one black vine-charcoal contour line across heavy drawing paper and lifts clear.',
+    characterLookRefs: ['look-alfredo-freddie-flores-01'],
+  },
+  '02': {
+    shotScale: ShotScale.MEDIUM,
+    framingLens: 'Medium · 35 mm (Desk & Torso Performance)',
+    actionPrompt:
+      'Medium locked desk-and-torso shot of Freddie leaning over the crowded charcoal drawing sheet of muscular working forearms gripping wrenches, hammers, and hoes on his scarred oak desk with zero text.',
+    characterLookRefs: ['look-alfredo-freddie-flores-01'],
+  },
+  '04': {
+    shotScale: ShotScale.MEDIUM_CLOSE,
+    framingLens: 'Medium-Close · 50 mm (Waist/Chest-Up Performance)',
+    actionPrompt:
+      'Medium-close waist-up locked shot of Freddie at his oak desk keeping full arms in frame as his right fingers pinch a gray kneaded eraser, dab a sketched knuckle joint twice, and lift clear.',
+    characterLookRefs: ['look-alfredo-freddie-flores-01'],
+  },
+  '06': {
+    shotScale: ShotScale.MEDIUM,
+    framingLens: 'Medium · 35 mm (Desk-to-Bed Trajectory)',
+    actionPrompt:
+      'Medium locked bedroom shot framing the brown kraft paper grocery sack beside the three-quarter bed legs as the crumpled white tissue drops briskly in on a real-time arc and settles inside.',
+  },
+  '08': {
+    shotScale: ShotScale.MEDIUM_WIDE,
+    framingLens: 'Medium-Wide · 28 mm (Bedroom Wall Context)',
+    actionPrompt:
+      'Medium-wide locked bedroom shot framing the wall-mounted air conditioner switched OFF beside the sunlit casement window with its power cord coiled neatly around the unplugged three-prong plug.',
+  },
+  '09': {
+    shotScale: ShotScale.MEDIUM,
+    framingLens: 'Medium · 35 mm (Bedside Nightstand & Room Corner)',
+    actionPrompt:
+      'Medium locked bedroom corner shot framing the wooden nightstand beside the three-quarter bed crowded with amber cough-syrup bottles, nasal sprays, capsule blister sleeve, and framed family photo.',
+  },
+  '11B': {
+    shotScale: ShotScale.MEDIUM,
+    framingLens: 'Medium · 35 mm (Waist-Up Suitcase Action)',
+    actionPrompt:
+      'Medium waist-up locked shot keeping Lorene and the open red vinyl suitcase in frame as her full arms scoop the single goggled Aviator Snoopy plush upward and exit past the upper-right frame border.',
+    characterLookRefs: ['look-lorene-flores-01'],
+  },
+};
+
+export function getScene01Cuts(allowCutIns = false): CutAnimationSpec[] {
+  if (allowCutIns) {
+    return LEGACY_SCENE_01_17_CUTS.map((cut) => ({
+      ...cut,
+      canonicalPropRefs: [...cut.canonicalPropRefs],
+      characterLookRefs: [...cut.characterLookRefs],
+      depthStaging: { ...cut.depthStaging },
+      timedBeats: cut.timedBeats.map((b) => ({ ...b })),
+    }));
+  }
+  return LEGACY_SCENE_01_17_CUTS.map((cut) => {
+    const clamp = SCENE_01_NO_CUT_IN_CLAMP_MAP[cut.cutId];
+    if (!clamp) {
+      return {
+        ...cut,
+        canonicalPropRefs: [...cut.canonicalPropRefs],
+        characterLookRefs: [...cut.characterLookRefs],
+        depthStaging: { ...cut.depthStaging },
+        timedBeats: cut.timedBeats.map((b) => ({ ...b })),
+      };
+    }
+    return {
+      ...cut,
+      shotScale: clamp.shotScale,
+      framingLens: clamp.framingLens,
+      actionPrompt: clamp.actionPrompt,
+      characterLookRefs: clamp.characterLookRefs
+        ? [...clamp.characterLookRefs]
+        : [...cut.characterLookRefs],
+      canonicalPropRefs: [...cut.canonicalPropRefs],
+      depthStaging: { ...cut.depthStaging },
+      timedBeats: cut.timedBeats.map((b) => ({ ...b })),
+    };
+  });
+}
+
+export const SCENE_01_17_CUTS: CutAnimationSpec[] = getScene01Cuts(false);
+
 export const BEST_PRACTICE_IMPROVEMENTS: BestPracticeImprovement[] = [
   {
     id: 'frame0-anchor-gravity-and-frame-exits',
@@ -1631,6 +1730,8 @@ export function validateAndCompileCutPrompt(params: {
   voiceProfileId?: string;
   framingLens?: string;
   shotScale?: ShotScale;
+  composition?: string;
+  characterLookRefs?: string[];
   isInterior?: boolean;
   propTrajectory?: PropTrajectoryMode;
   frame0PlateRule?: string;
@@ -1641,11 +1742,32 @@ export function validateAndCompileCutPrompt(params: {
   rules?: AnimationRulesConfig;
 }): PromptValidationResult {
   const rules = params.rules ?? DEFAULT_ANIMATION_RULES;
+  const allowCutIns = rules.allowCutIns ?? false;
   const isInterior = params.isInterior ?? true;
   const shotScale = params.shotScale ?? ShotScale.MEDIUM;
   const propTrajectory = params.propTrajectory ?? PropTrajectoryMode.STATIC_IN_PLACE;
+  const lookRefs = params.characterLookRefs ?? [];
   const errors: string[] = [];
   const checkedGuards: PromptValidationResult['checkedGuards'] = [];
+
+  const isDisallowedCutInScale =
+    shotScale === ShotScale.CLOSE_UP || shotScale === ShotScale.EXTREME_CLOSE;
+  const isDisallowedInsertComp = params.composition === 'tactile_insert';
+  const cutInGuardPassed = allowCutIns || (!isDisallowedCutInScale && !isDisallowedInsertComp);
+  if (!cutInGuardPassed) {
+    errors.push(
+      `Cut ${params.cutId}: Cut-ins and tight insert lenses (${shotScale}${isDisallowedInsertComp ? ' / tactile_insert' : ''}) are disabled when allowCutIns=false; clamp to wide, medium_wide, medium, or medium_close.`,
+    );
+  }
+  checkedGuards.push({
+    label: 'No Cut-In Scale & Insert Guard',
+    passed: cutInGuardPassed,
+    detail: allowCutIns
+      ? 'Cut-ins explicitly permitted via allowCutIns=true override'
+      : cutInGuardPassed
+        ? `Scale '${shotScale}' keeps full torso/arms and props in frame`
+        : `Blocked cut-in scale/composition (${shotScale}${isDisallowedInsertComp ? ' / tactile_insert' : ''})`,
+  });
 
   const nonEmptyRefs = params.imageRefs.map((r) => r.trim()).filter(Boolean);
   const hasBlankRef = nonEmptyRefs.length !== params.imageRefs.length;
@@ -1808,13 +1930,19 @@ export function validateAndCompileCutPrompt(params: {
   let prefix: string;
   let body: string;
 
+  const castVisualsClause = formatCastVisualsLine(lookRefs);
+
   if (!isEnriched || (!depth && beats.length === 0)) {
     prefix = `${rules.clipDurationSec}-second traditional 2D hand-drawn Studio Ghibli cel animation in a completely stationary locked-off tripod shot (strictly fixed static camera: ${constraints.join(', ')}). `;
-    body = cleanAction;
+    body = castVisualsClause ? `${castVisualsClause} ${cleanAction}` : cleanAction;
   } else {
     const lensTag = params.framingLens ? ` (${params.framingLens})` : '';
     prefix = `${rules.clipDurationSec}-second traditional 2D hand-drawn Studio Ghibli cel animation${lensTag}, ${cadenceCue}, bolted-down tripod frame (${constraints.join(', ')}). `;
-    const parts: string[] = [cleanAction];
+    const parts: string[] = [];
+    if (castVisualsClause) {
+      parts.push(castVisualsClause);
+    }
+    parts.push(cleanAction);
     if (propTrajectory !== PropTrajectoryMode.STATIC_IN_PLACE) {
       parts.push(TRAJECTORY_GUIDANCE_TEXT[propTrajectory]);
     }
@@ -1824,11 +1952,15 @@ export function validateAndCompileCutPrompt(params: {
       );
     }
     if (beats.length > 0) {
-      const beatText = beats.map((b) => `[${b.window}] ${b.instruction}`).join(' ');
+      const beatText = beats
+        .map((b) => `[${b.window}] ${b.instruction}`)
+        .join(' ');
       parts.push(`Timing beats: ${beatText}`);
     }
     if (params.microActingNote?.trim()) {
-      parts.push(`Secondary overlap: ${params.microActingNote.trim()}`);
+      parts.push(
+        `Secondary overlap: ${params.microActingNote.trim()}`,
+      );
     }
     body = parts.join(' ');
   }
@@ -1848,7 +1980,7 @@ export function validateAndCompileCutPrompt(params: {
       rules.voiceContinuityStrategy === VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM
     ) {
       speechSuffix =
-        ' Audio track: quiet natural room tone and subtle diegetic foley only (zero generated speech; continuous Freddie master voice-over stem is mixed in post).';
+        ' Audio track: quiet natural room tone and subtle diegetic foley only (zero generated speech; continuous narrator master voice-over stem is mixed in post).';
     } else {
       const timbreClause = voiceProfile ? ` [${voiceProfile.timbreDescriptor}]` : '';
       speechSuffix = ` Offscreen voice-over narrates${timbreClause}: "${cleanLine}"`;
@@ -1909,6 +2041,12 @@ export function normalizeSafeCliPath(rawPath: string, label = 'Path'): string {
   return trimmed.startsWith('-') ? `./${trimmed}` : trimmed;
 }
 
+export const FRAME_DURATION_24FPS = 1 / 24;
+
+export function snapToFrame24(sec: number): number {
+  return Math.round(sec * 24) / 24;
+}
+
 export function buildFfmpegMasteringPreview(params: {
   clips: ClipInputSimulation[];
   outputPath: string;
@@ -1961,30 +2099,57 @@ export function buildFfmpegMasteringPreview(params: {
 
   let silentFallbackCount = 0;
 
-  const tightenV = tighten > 1.0001 ? `setpts=PTS/${tighten.toFixed(4)},` : '';
-  const tightenA = tighten > 1.0001 ? `,atempo=${tighten.toFixed(4)}` : '';
-
-  let cadenceFilter = 'fps=24';
-  if (celCadence === CelCadence.TWOS_12IN24) {
-    cadenceFilter = 'fps=12,fps=24';
-  } else if (celCadence === CelCadence.ADAPTIVE_TWOS) {
-    cadenceFilter = 'mpdecimate=hi=64:lo=32:frac=0.33:max=1,fps=12,fps=24';
-  }
-
   params.clips.forEach((clip, idx) => {
     if (!Number.isFinite(clip.durationSec) || clip.durationSec <= 0) {
       throw new Error(`Clip ${idx} durationSec must be > 0, got ${clip.durationSec}.`);
     }
-    const effectiveDur = clip.durationSec / tighten;
+
+    const hasTrim = clip.trimStartSec != null || clip.trimEndSec != null;
+    const rawStart = clip.trimStartSec ?? 0;
+    const rawEnd = clip.trimEndSec ?? clip.durationSec;
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
+      throw new Error(`Clip ${idx} trim bounds must be finite numbers.`);
+    }
+    const snappedStart = snapToFrame24(rawStart);
+    const snappedEnd =
+      clip.trimEndSec != null ? Math.min(clip.durationSec, snapToFrame24(rawEnd)) : clip.durationSec;
+    if (snappedStart < 0 || snappedEnd <= snappedStart || snappedEnd > clip.durationSec + 1e-6) {
+      throw new Error(
+        `Clip ${idx} invalid 24fps trim window [${snappedStart.toFixed(4)}s, ${snappedEnd.toFixed(4)}s] for duration ${clip.durationSec}s.`,
+      );
+    }
+
+    const trimmedSpan = snappedEnd - snappedStart;
+    const isLipSync = clip.speechMode === SpeechMode.ONSCREEN_LIP_SYNC;
+    const clipTighten = isLipSync ? 1.0 : tighten;
+    const clipTightenV = clipTighten > 1.0001 ? `setpts=PTS/${clipTighten.toFixed(4)},` : '';
+    const clipTightenA = clipTighten > 1.0001 ? `,atempo=${clipTighten.toFixed(4)}` : '';
+
+    const effectiveCadence = isLipSync ? CelCadence.ONES_24FPS : celCadence;
+    let clipCadenceFilter = 'fps=24';
+    if (effectiveCadence === CelCadence.TWOS_12IN24) {
+      clipCadenceFilter = 'fps=12,fps=24';
+    } else if (effectiveCadence === CelCadence.ADAPTIVE_TWOS) {
+      clipCadenceFilter = 'mpdecimate=hi=64:lo=32:frac=0.33:max=1,fps=12,fps=24';
+    }
+
+    const trimVPrefix = hasTrim
+      ? `trim=start=${snappedStart.toFixed(6)}:end=${snappedEnd.toFixed(6)},setpts=PTS-STARTPTS,`
+      : '';
+    const trimAPrefix = hasTrim
+      ? `atrim=start=${snappedStart.toFixed(6)}:end=${snappedEnd.toFixed(6)},asetpts=PTS-STARTPTS,`
+      : '';
+
+    const effectiveDur = trimmedSpan / clipTighten;
     const hasVoMix = voInputIdxByClip.has(idx);
     const baseAudioLabel = hasVoMix ? `abase${idx}` : `a${idx}`;
 
     stages.push(
-      `[${idx}:v:0]${tightenV}${cadenceFilter},scale=3840:2160:force_original_aspect_ratio=decrease:flags=lanczos,pad=3840:2160:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[v${idx}]`,
+      `[${idx}:v]${trimVPrefix}${clipTightenV}${clipCadenceFilter},scale=3840:2160:force_original_aspect_ratio=increase:flags=lanczos,crop=3840:2160:(iw-3840)/2:(ih-2160)/2,setsar=1,format=yuv420p[v${idx}]`,
     );
     if (clip.hasAudio) {
       stages.push(
-        `[${idx}:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=48000:async=1${tightenA},atrim=0:${effectiveDur.toFixed(6)},asetpts=PTS-STARTPTS[${baseAudioLabel}]`,
+        `[${idx}:a]${trimAPrefix}aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,aresample=48000:async=1${clipTightenA},atrim=0:${effectiveDur.toFixed(6)},asetpts=PTS-STARTPTS[${baseAudioLabel}]`,
       );
     } else {
       silentFallbackCount += 1;
@@ -1996,7 +2161,7 @@ export function buildFfmpegMasteringPreview(params: {
     if (hasVoMix) {
       const voIdx = voInputIdxByClip.get(idx)!;
       stages.push(
-        `[${voIdx}:a:0]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${effectiveDur.toFixed(6)},atrim=0:${effectiveDur.toFixed(6)},asetpts=PTS-STARTPTS[avo${idx}]`,
+        `[${voIdx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=${effectiveDur.toFixed(6)},atrim=0:${effectiveDur.toFixed(6)},asetpts=PTS-STARTPTS[avo${idx}]`,
       );
       stages.push(
         `[${baseAudioLabel}]volume=0.28[abed${idx}];[abed${idx}][avo${idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a${idx}]`,
@@ -2009,7 +2174,7 @@ export function buildFfmpegMasteringPreview(params: {
   stages.push(`${concatLegs.join('')}concat=n=${params.clips.length}:v=1:a=1[vcat][aout]`);
   stages.push('[vcat]unsharp=5:5:0.35:5:5:0.0,format=yuv420p[vout]');
 
-  const filtergraph = stages.join(';\n  ');
+  const filtergraph = stages.join('; ');
   const allInputs = [
     ...params.clips.map((c, idx) =>
       `-i ${posixShellQuote(normalizeSafeCliPath(c.filename, `Clip ${idx} filename`))}`,
@@ -2023,7 +2188,7 @@ export function buildFfmpegMasteringPreview(params: {
     `  -filter_complex ${posixShellQuote(stages.join(';'))} \\`,
     `  -map '[vout]' -map '[aout]' \\`,
     `  -c:v libx264 -preset ${preset} -crf ${crf} -profile:v high -level:v 5.1 \\`,
-    `  -r 24 -fps_mode cfr -video_track_timescale 24000 \\`,
+    `  -r 24 -vsync cfr -video_track_timescale 24000 \\`,
     `  -c:a aac -b:a 256k -ac 2 -movflags +faststart \\`,
     `  ${posixShellQuote(tmpTarget)} && mv -- ${posixShellQuote(tmpTarget)} ${posixShellQuote(safeOutputPath)}`,
   ].join('\n');

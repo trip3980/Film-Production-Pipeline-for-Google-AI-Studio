@@ -1,22 +1,28 @@
 # Film Production Pipeline for Google AI Studio
 
-Interactive 135-scene cinematography shot-decision compiler, locked-2D Studio Ghibli prompt validator, and Python/FFmpeg 4K24 mastering pipeline currently configured for the screenplay adaptation of ***The Me Inside of Me*** (December 4, 2026 draft by Robert M Sawin III, based upon the 1985 novel by T. Ernesto Bethancourt).
+Interactive 135-scene cinematography shot-decision compiler, Coverage-by-Character (`COVERAGE_REELS`) & `1/24`s EDL planner, locked-2D Studio Ghibli prompt validator, optional two-stage `@google/genai` keyframe/Veo runner, and Python/FFmpeg 4K24 (`3840x2160 @ 24fps`) mastering pipeline (v1.3.0), configured for the screenplay adaptation of ***The Me Inside of Me*** (December 4, 2026 draft by Robert M Sawin III, based upon the 1985 novel by T. Ernesto Bethancourt).
 
 ---
 
 ## Architecture Overview
 
-The repository pairs a TypeScript/React directorial workbench (`src/`) with a standalone, zero-web-dependency Python CLI pipeline (`public/flores_animation_pipeline.py`):
+The repository pairs a TypeScript/React + Express full-stack workbench (`src/`, `server.ts`) with a single-source JSON movie bible (`public/movie_bible_135.json`) and a standalone Python 3.10+ CLI pipeline (`public/flores_animation_pipeline.py`):
 
 | Module | Role |
 | :--- | :--- |
-| `src/lib/movieBibleData.ts` | Canonical 135-scene screenplay index (pp. 1–150), 28 reusable Master Locations (`fh-*-4walls-01`), and 32 Character & Voice Turnaround references. |
-| `src/lib/shotDecisionEngine.ts` | Scene-by-scene shot decision compiler separating **Shot Size** (`ShotScale`) from **Composition** (`CompositionType`), timing speech at 150 WPM (`0.4s/word`), and computing the **Four-Decision Shot Evaluation** for every shot. |
+| `public/movie_bible_135.json` | Single-source v1.3.0 canon shared by TypeScript and Python: 135 scenes (pp. 1–150), multi-turn `scriptBeats`, 28 Master Locations (`fh-*-4walls-01`), and 32 Character & Voice Turnaround specs. |
+| `public/reference_manifest.json` | Symbolic reference asset bindings mapping `canonicalRoomRef`, `characterLookRefs`, and `canonicalPropRefs` to PNG/JPG file paths plus `renders/scene_XXX/{keyframes,clips}` templates. |
+| `src/lib/movieBibleData.ts` | Typed loader for `movie_bible_135.json` and single-mention `formatCastVisualsLine` character visual descriptor formatter. |
+| `src/lib/fountainImporter.ts` | Standard `.fountain` screenplay scene parser preserving every multi-speaker exchange, parenthetical, and `(V.O.)` / `(O.S.)` voiceover cue into `ScriptBeatSpec[]`. |
+| `src/lib/coverageReelsPlanner.ts` | `COVERAGE_REELS` planner compiling a locked 24mm Wide Master Reel, per-speaker 15s-chunked Character Coverage Reels (`len(imageReferences) === 1`) + silent reaction plates, `1/24`s-snapped `edl.json`, and `--edl` 4K24 FFmpeg filtergraphs. |
+| `src/lib/shotDecisionEngine.ts` | Scene-by-scene shot decision compiler separating **Shot Size** (`ShotScale`) from **Composition** (`CompositionType`), timing speech at 150 WPM (`0.4s/word`), enforcing `allowCutIns: false`, and computing the **Four-Decision Shot Evaluation**. |
 | `src/lib/cinematographyCompiler.ts` | Full-movie coverage and 150-minute runtime ledger, legacy 567-cut template audit (`17 + 120×4 + 14×5`), screenplay-to-locked-2D prompt sanitizer, and OTIO-aligned JSON manifest builder. |
-| `src/lib/pipelineRules.ts` | Approved 17-cut Scene 001 pilot specification, Frame-0 prop anti-snap-back rules, ballistic exit/entry trajectories, same-room scale-step continuity auditor, and FFmpeg 4K24 (`3840x2160 @ 24fps`) filtergraph generator. |
-| `src/components/MovieDirectorView.tsx` | Full-Movie Director UI across all 135 scenes with Four-Book literature strip, per-shot Four-Decision breakdown, live Shot Size / Composition / Trajectory overrides, Compiler Audit, *Juno* editorial reference, and JSON export. |
-| `src/components/ValidatorLabView.tsx` | Interactive 15s locked-2D prompt guardrail tester, Voiceover Continuity cue sheet exporter, and FFmpeg 4K24 mastering command builder. |
-| `public/flores_animation_pipeline.py` | Hardened Python 3.10+ standard-library CLI for 135-scene compilation, JSON manifest & voiceover cue-sheet export, `ffprobe` inspection, and 4K24 FFmpeg mastering. |
+| `src/lib/pipelineRules.ts` | Approved 17-cut Scene 001 pilot specification, Frame-0 prop anti-snap-back rules, ballistic exit/entry trajectories, same-room scale-step continuity auditor, and `1/24`s-trimmed FFmpeg 4K24 filtergraph builder. |
+| `src/lib/pngLetterboxCrop.ts` | Pure-Buffer `< 28`-luma 16:9 PNG top/bottom letterbox auto-cropper preventing baked black bars on Stage 1 Frame-0 keyframes. |
+| `server.ts` | Express + Vite server (port `3000`) hosting the SPA and path-confined `/api/render/{status,keyframe,video,media}` routes for optional server-side two-stage `@google/genai` generation. |
+| `src/components/MovieDirectorView.tsx` | Full-Movie Director UI with `COVERAGE_REELS` / `INTERCUT_TIMELINE` toggle, `.fountain` scene importer, `edl.json` exporter, two-stage Frame-0 & Veo runner controls, Four-Decision breakdown, and *Juno* editorial reference. |
+| `src/components/ValidatorLabView.tsx` | Interactive 15s locked-2D prompt guardrail tester, Voiceover Continuity cue-sheet exporter, `1/24`s clip-trim controls, and FFmpeg 4K24 mastering command builder. |
+| `public/flores_animation_pipeline.py` | Hardened Python 3.10+ CLI (stdlib-only for compilation, validation, `--export-edl`, and `--edl` / `--master-clips` 4K24 FFmpeg mastering; optional `google-genai` only for `--render-scene`). |
 
 ---
 
@@ -40,23 +46,24 @@ On screenplay PDF p. 43 (`INT. GROBER CHEVROLET - SHOWROOM - DAY`), dealership o
 
 ---
 
-## Locked-2D Studio Ghibli Guardrails
+## Locked-2D Studio Ghibli Guardrails & Coverage Reels (v1.3.0)
 
-Every shot prompt compiled by either TypeScript (`validateAndCompileCutPrompt`) or Python (`validate_cut_prompt`) enforces:
+Every shot prompt compiled by either TypeScript (`validateAndCompileCutPrompt`) or Python (`compile_15s_cut_prompt`) enforces:
 
-- **15-Second Prefix**: Prompts begin with `15-second` for full-plate generation capacity.
-- **Single Keyframe Anchor**: Strictly `1` reference image ID per shot (`len(imageRefs) === 1`) so generative video models never interpolate backward toward a second reference plate (preventing eraser/tissue prop snap-back).
-- **Stationary Tripod Camera**: Rejects live-action pan, tilt, zoom, dolly, crane, tracking, whip-pan, and rack-focus tokens.
-- **Zero Readable Paper Writing**: Converts written text cues into clean graphic silhouettes or static macro inserts without live lettering generation.
-- **Anti-Damping Motion Physics**: Strips velocity-damping adverbs (`slowly`, `gently`, `carefully`, `lazily`, `softly`) that cause floaty AI interpolation, pairing clear ballistic trajectories with 2D cel cadence (`12fps on Twos` or `8fps on Threes` inside a `24.000 fps` container).
+- **15-Second Prefix & Edge-to-Edge 16:9**: Prompts begin with `15-second` for full-plate capacity; Stage 1 Frame-0 PNGs strip `< 28`-luma top/bottom letterbox bars, and FFmpeg 4K mastering uses Lanczos cover scaling + center crop (`3840x2160`) with zero black pad bars.
+- **No Cut-Ins Default (`allowCutIns: false`)**: Clamps generated shot scales across all 135 scenes to `WIDE` (24mm), `MEDIUM_WIDE` (28mm), `MEDIUM` (35mm), and `MEDIUM_CLOSE` (50mm waist/chest-up keeping full arms and handled props in frame), blocking `65mm` / `85mm` / `tactile_insert` object cut-ins unless explicitly opted in.
+- **Single-Mention `Cast visuals:` Header**: Resolves `characterLookRefs` against `CHARACTER_REFERENCE_BIBLE` once per cut (`Cast visuals: Freddie = [descriptor]; Callen = [descriptor].`) so wardrobe never drifts while keeping action prose concise, quoted dialogue verbatim, and location names like `"Callen's Probate Law Office"` intact.
+- **Single Keyframe Anchor (`len(image_references) == 1`)**: Strictly `1` starting Frame-0 image reference per 15s generation so generative video models never interpolate backward toward an end frame (preventing eraser/tissue prop snap-back).
+- **Coverage-by-Character (`COVERAGE_REELS`) & `1/24`s `edl.json`**: Multi-speaker `scriptBeats` scenes default to generating one locked Wide Master Reel plus one locked-camera 15s-chunked Coverage Reel (+ 1–2 silent reaction plates) per speaking character, paired with a `1/24`s-snapped `edl.json` that slices and straight-cuts the conversation in FFmpeg (`--edl`) while locking `onscreen_lip_sync` segments to `1.0x` speed and `ONES_24FPS` (`fps=24`).
+- **Stationary Tripod & Anti-Damping Physics**: Rejects pan, tilt, zoom, dolly, dissolve, indoor blowing-leaves hallucinations, live paper handwriting, and velocity-damping adverbs (`slowly`, `gently`, `calmly`, `hovering`).
 
 ---
 
 ## Honest Workspace & Reference Disclosures
 
-- **Screenplay PDF Verified**: All 135 scenes are indexed directly against the supplied *The Me Inside of Me* screenplay PDF (150 pages, December 4, 2026 draft; binary reference PDFs are kept out of Git source commits).
+- **Screenplay PDF Verified**: All 135 scenes are indexed directly against the supplied *The Me Inside of Me* screenplay PDF (150 pages, December 4, 2026 draft; binary reference PDFs and rendered media are kept out of Git source commits).
 - ***Juno* (2007) Reference Coverage**: Neither timecoded *Juno* video footage nor the *Juno* screenplay text is bundled in this workspace. In accordance with strict source-honesty rules, `JUNO_EDITORIAL_REFERENCE` fabricates zero *Juno* timecodes or shot durations, clearly labels all six editorial takeaways as `Editorial Interpretation`, and grounds all concrete shot-timing math in the supplied *The Me Inside of Me* PDF.
-- **Dialogue Audio Stems**: No pre-recorded dialogue `.wav`/`.mp3` files exist in the workspace; shot speech durations are estimated deterministically from spoken dialogue word counts at `150 WPM` (`0.4s/word`) plus explicit physical action/pause holds, with `21` action/montage scenes flagged as `durationUncertain`.
+- **Dialogue Audio Stems**: No pre-recorded dialogue `.wav`/`.mp3` files are committed to the repository; shot speech durations are estimated deterministically from spoken dialogue word counts at `150 WPM` (`0.4s/word`) plus explicit physical action/pause holds, with `12` action/montage scenes flagged as `durationUncertain`.
 
 ---
 
@@ -73,39 +80,51 @@ Two lightweight, non-breaking architectural patterns were adapted from open-sour
 
 ### Prerequisites
 
-- **Node.js** `>= 20` (or Bun) for the React/Vite workbench and TypeScript test suite.
-- **Python** `>= 3.10` for `public/flores_animation_pipeline.py` and Python `unittest` verification (`ffmpeg` / `ffprobe` optional unless running local 4K24 video mastering).
+- **Node.js** `>= 22` (or Bun) for the React/Vite + Express workbench and TypeScript test suite.
+- **Python** `>= 3.10` for `public/flores_animation_pipeline.py` and Python `unittest` verification (`ffmpeg` / `ffprobe` optional unless running local 4K24 video mastering; `google-genai` optional unless running `--render-scene`).
+
+### Environment Configuration
+
+Copy `.env.example` to `.env` if you plan to use the optional live two-stage keyframe/Veo runner (`GEMINI_API_KEY`); all compilation, validation, EDL planning, and FFmpeg mastering workflows run 100% offline without any API key.
 
 ### Commands
 
 ```bash
-# Start interactive workbench on http://localhost:3000
+# Install dependencies
+npm install
+
+# Start interactive full-stack workbench on http://localhost:3000
 npm run dev
 
-# Run full TypeScript + Python unit test suite
+# Run full TypeScript + Python unit & FFmpeg E2E test suite
 npm test
 
 # Type-check with TypeScript
 npm run lint
 
-# Build production web bundle into dist/
+# Build production web bundle into dist/ and start production Node server
 npm run build
+npm start
 
-# Compile any scene (1..135) via Python CLI & export JSON manifest
-python3 public/flores_animation_pipeline.py --scene 38 --export-manifest scene_038_manifest.json
+# Compile a multi-speaker scene in COVERAGE_REELS mode & export 1/24s edl.json + manifest
+python3 public/flores_animation_pipeline.py --scene 30 --plan-mode COVERAGE_REELS \
+  --export-edl scene_030_edl.json --export-manifest scene_030_manifest.json
 
-# Run built-in Python 135-scene & 17-cut self-test or export the full Master Movie Bible
+# Master 15s character coverage reels to 4K 24fps CFR from edl.json with speaker VO stem
+python3 public/flores_animation_pipeline.py --edl scene_030_edl.json \
+  --vo-tracks freddie=freddie_scene030_vo.wav --output scene_030_master_4k24.mp4
+
+# Run built-in Python 135-scene guardrail, COVERAGE_REELS, & PNG crop self-test
 python3 public/flores_animation_pipeline.py --self-test
-python3 public/flores_animation_pipeline.py --export-movie-bible movie_bible.json
 ```
 
 ---
 
 ## Security & Hygiene Notes
 
-- **Zero Secrets & Offline Execution**: Both the React/Vite workbench and `public/flores_animation_pipeline.py` run deterministically offline with zero hardcoded API keys or external network calls (Python CLI uses the Python `>= 3.10` standard library exclusively).
-- **Subprocess, Preset & Path Hardening**: `master_animated_clips_to_4k_24fps` and `probe_clip_media` in `public/flores_animation_pipeline.py` invoke `ffmpeg` / `ffprobe` via `subprocess.run(..., check=False)` with list `argv` (`shell=False`, `-nostdin`, bounded timeout), validate encoding parameters against `ALLOWED_X264_PRESETS` and strict integer CRF bounds (`not isinstance(crf, bool)` and `0 <= crf <= 51`), reject null/control characters in CLI paths (`_validate_cli_path`), and write mastered outputs to temporary files before atomic `os.replace`.
-- **Clean Static Assets**: `npm test` invokes Python with `-B` so `public/__pycache__` bytecode is never generated inside Vite's static asset directory or bundled into `dist/`.
+- **Zero Hardcoded Secrets**: No API keys or credentials exist anywhere in source control; `.env*` files (except `.env.example`) and `renders/` outputs are gitignored, and `GEMINI_API_KEY` is read strictly server-side from `process.env`.
+- **Path-Confined Endpoints & Subprocess Hardening**: `server.ts` confines all `/api/render/*` file reads/writes strictly to `renders/` (and read-only references in `public/`) with `validateSafeSegment` and `X-Content-Type-Options: nosniff`. In Python, `master_animated_clips_to_4k_24fps` and `_probe_clip_info` invoke `ffmpeg` / `ffprobe` with list `argv` (`shell=False`, `-nostdin`), validate presets against `ALLOWED_X264_PRESETS` and strict integer CRF bounds (`not isinstance(crf, bool)` and `0 <= crf <= 51`), reject control characters via `_validate_safe_fs_path`, and write outputs via atomic `os.replace`.
+- **Clean Static Assets**: `npm test` invokes Python with `-B` so `public/__pycache__` bytecode is never written inside Vite's static directory, and `npm run clean` strips `dist/`, `renders/`, `__pycache__/`, and `.playwright-cli/`.
 
 ---
 

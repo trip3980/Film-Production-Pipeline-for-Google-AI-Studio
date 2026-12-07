@@ -4,6 +4,27 @@ All notable changes to **Film Production Pipeline for Google AI Studio** (*The M
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **Multi-Line `scriptBeats` & `.fountain` Screenplay Importer**: Extended `public/movie_bible_135.json` and `ScreenplaySceneSpec` (`src/lib/movieBibleData.ts`, `public/flores_animation_pipeline.py`) with ordered multi-turn `scriptBeats` (`beatId`, `speakerId`, `speechMode`, `line`, `action`) while keeping summary fields as fallback, and added `src/lib/fountainImporter.ts` plus an interactive `.fountain` scene importer in `MovieDirectorView.tsx`.
+- **Coverage-by-Character Mode (`COVERAGE_REELS` | `INTERCUT_TIMELINE`)**: Added `src/lib/coverageReelsPlanner.ts` and Python `compile_scene_coverage_reels_and_edl` (`--plan-mode COVERAGE_REELS`, `--export-edl`), grouping multi-speaker dialogue scenes into a locked 24mm Wide Master Reel, per-speaker 15s-chunked Character Coverage Reels (`len(image_references) == 1`), 1–2 silent 15s listening reaction plates per speaker, and a `1/24`s-aligned Straight-Cut Intercut EDL (`edl.json`).
+- **4K 24fps `--edl` Straight-Cut Mastering & Per-Speaker `--vo-tracks`**: Extended `master_animated_clips_to_4k_24fps` (`public/flores_animation_pipeline.py`) and `buildEdlFfmpegMasteringPreview` with `--edl <edl.json>`, deduplicated source plate inputs, frame-exact `1/24`s `trim`/`atrim` slicing, continuous speaker-keyed `--vo-tracks` (`SPEAKER_ID=WAV_PATH`), and strict `1.0x` + `ONES_24FPS` (`fps=24`) locks on `onscreen_lip_sync` slices.
+
+### Fixed
+- **Single-Mention `Cast visuals:` Prompt Header (Define Once, Never Repeat)**: Updated `validateAndCompileCutPrompt` (`src/lib/pipelineRules.ts`) and `compile_15s_cut_prompt` (`public/flores_animation_pipeline.py`) to emit `Cast visuals: Name = [descriptor]; ...` once per cut instead of expanding 35-word wardrobe blocks inline 4–5 times across action/depth/timing fields or corrupting possessive location names like `"Callen's Probate Law Office"`.
+- **Node 22 Production Server Entry (`server.ts`)**: Added explicit `.ts` extension on relative server imports so `npm start` (`node server.ts`) executes directly under Node 22+ native TypeScript stripping as well as `tsx server.ts`.
+
+## [1.2.0] - 2026-12-07
+
+### Added
+- **No Cut-In Cinematography Guard (`allowCutIns: false`)**: Clamped generated coverage across all 135 scenes in TypeScript (`shotDecisionEngine.ts`, `cinematographyCompiler.ts`, `pipelineRules.ts`) and Python (`public/flores_animation_pipeline.py`) to `{WIDE (24mm), MEDIUM_WIDE (28mm), MEDIUM (35mm), MEDIUM_CLOSE (50mm)}`, folding tactile prop actions into waist/chest-up character performance shots while preserving the historical 567-cut legacy audit template untouched.
+- **Anonymous Character Visual Descriptor Expansion**: Resolved `characterLookRefs` against the single-source bible (`public/movie_bible_135.json`) in `validateAndCompileCutPrompt` to expand bare character names into era-accurate visual descriptors while preserving verbatim quoted `spokenLine` dialogue.
+- **Symbolic Reference Manifest & Server-Side Two-Stage `@google/genai` Runner**: Added `public/reference_manifest.json`, `src/lib/referenceManifest.ts`, `src/lib/pngLetterboxCrop.ts` (`< 28`-luma 16:9 PNG letterbox auto-cropper), Express + Vite full-stack server (`server.ts` on port `3000`), Director UI runner controls, and Python `--render-scene` enforcing strictly `len(image_references) == 1` on Stage 2 video generation.
+- **Frame-Exact `1/24`s Per-Clip Trimming (`trimStartSec` / `trimEndSec` & `--trims`)**: Snapped clip in/out trims to `1/24`s frame boundaries using FFmpeg `trim`/`atrim` + `setpts=PTS-STARTPTS`/`asetpts=PTS-STARTPTS` prior to straight-cut `concat`.
+- **Onscreen Lip-Sync `1.0x` Lock & Edge-to-Edge `3840x2160` Mastering**: Locked `onscreen_lip_sync` clips to `1.00x` speed (no `atempo`, bypassing `mpdecimate`) and replaced black-pad scaling with `scale=3840:2160:force_original_aspect_ratio=increase:flags=lanczos,crop=3840:2160:(iw-3840)/2:(ih-2160)/2`.
+- **Single-Source 135-Scene Bible (`public/movie_bible_135.json`)**: Unified TypeScript (`src/lib/movieBibleData.ts`) and Python (`public/flores_animation_pipeline.py`) onto a single JSON source of truth.
+
 ## [1.1.0] - 2026-12-07
 
 ### Changed

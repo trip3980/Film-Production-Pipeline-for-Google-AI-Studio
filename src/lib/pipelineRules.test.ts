@@ -15,8 +15,22 @@ import {
   buildFfmpegMasteringPreview,
   detectDampingAdverbs,
   exportVoiceoverCueSheet,
+  snapToFrame24,
   validateAndCompileCutPrompt,
 } from './pipelineRules';
+import {
+  autoCropPngLetterboxBars,
+  buildSolidOrLetterboxedPng,
+} from './pngLetterboxCrop';
+import {
+  SAMPLE_FOUNTAIN_SCENE_030,
+  parseFountainSceneToScriptBeats,
+} from './fountainImporter';
+import {
+  buildEdlFfmpegMasteringPreview,
+  buildSceneCoverageReelsAndEdl,
+} from './coverageReelsPlanner';
+import { SCREENPLAY_135_SCENES } from './movieBibleData';
 
 test('all 17 Scene 01 cuts compile in both Enriched Ghibli and Baseline profiles with zero damping adverbs', () => {
   assert.equal(SCENE_01_17_CUTS.length, 17);
@@ -112,9 +126,10 @@ test('voiceover continuity switches cleanly between EXTERNAL_UNIFIED_STEM and IN
   assert.equal(externalVo.valid, true);
   assert.ok(
     externalVo.compiledPrompt?.includes(
-      'continuous Freddie master voice-over stem is mixed in post',
+      'continuous narrator master voice-over stem is mixed in post',
     ),
   );
+  assert.ok(!/\bFreddie\b/.test(externalVo.compiledPrompt ?? ''));
   assert.ok(!externalVo.compiledPrompt?.includes('Mom says bad sinuses'));
 
   const inlineVo = validateAndCompileCutPrompt({
@@ -292,4 +307,218 @@ test('FFmpeg CLI builder neutralizes shell command injection, option-flag inject
     /CRF must be an integer between 0 and 51/,
   );
 });
+
+test('v1.2.0 Fix 1 & Fix 2: No Cut-In Guard blocks 65mm/85mm/tactile_insert and bare character names expand into anonymous visual descriptors', () => {
+  assert.equal(DEFAULT_ANIMATION_RULES.allowCutIns, false);
+  for (const cut of SCENE_01_17_CUTS) {
+    assert.notEqual(cut.shotScale, ShotScale.CLOSE_UP);
+    assert.notEqual(cut.shotScale, ShotScale.EXTREME_CLOSE);
+    assert.notEqual(cut.framingLens, '65mm');
+    assert.notEqual(cut.framingLens, '85mm');
+  }
+
+  const blockedCutIn = validateAndCompileCutPrompt({
+    cutId: 'CUTIN-65',
+    actionPrompt: 'Locked close-up on hand gripping brass doorknob.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['fh-door-01'],
+    shotScale: ShotScale.CLOSE_UP,
+    framingLens: '65mm',
+    composition: 'tactile_insert',
+  });
+  assert.equal(blockedCutIn.valid, false);
+  assert.ok(blockedCutIn.errors.some((e) => e.includes('allowCutIns=false')));
+
+  const cut11A = SCENE_01_17_CUTS.find((c) => c.cutId === '11A')!;
+  const compiled11A = validateAndCompileCutPrompt({
+    cutId: cut11A.cutId,
+    actionPrompt: cut11A.actionPrompt,
+    spokenLine: cut11A.spokenLine,
+    speechMode: cut11A.speechMode,
+    voiceProfileId: cut11A.voiceProfileId,
+    imageRefs: [cut11A.singleKeyframeRef],
+    framingLens: cut11A.framingLens,
+    shotScale: cut11A.shotScale,
+    characterLookRefs: cut11A.characterLookRefs,
+    isInterior: cut11A.isInterior,
+    propTrajectory: cut11A.propTrajectory,
+    frame0PlateRule: cut11A.frame0PlateRule,
+    depthStaging: cut11A.depthStaging,
+    timedBeats: cut11A.timedBeats,
+    microActingNote: cut11A.microActingNote,
+  });
+  assert.equal(compiled11A.valid, true);
+  const prompt11A = compiled11A.compiledPrompt ?? '';
+  // v1.3.0 Fix 1: Cast visuals header emitted once per cut; descriptors never repeated inline 4-5 times
+  assert.equal(prompt11A.split('Cast visuals:').length - 1, 1);
+  assert.equal(prompt11A.split('12-year-old Mexican-American younger sister').length - 1, 1);
+  assert.equal(prompt11A.split('14-year-old Mexican-American teen sister').length - 1, 1);
+  // Quoted spoken dialogue remains verbatim untouched
+  assert.ok(prompt11A.includes('"Just the pilot one, Mama!'));
+
+  // Possessive character-named locations like "Callen's Probate Law Office" stay intact without wardrobe corruption
+  const scene30 = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 30)!;
+  const callenOfficeCut = validateAndCompileCutPrompt({
+    cutId: 'S030-01',
+    actionPrompt:
+      "Locked 24mm wide two-shot inside Callen's Probate Law Office as Callen taps two probate folders across from Freddie.",
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['callen-office-s030-01'],
+    framingLens: '24mm',
+    shotScale: ShotScale.WIDE,
+    characterLookRefs: scene30.characterKeys,
+    isInterior: true,
+  });
+  assert.equal(callenOfficeCut.valid, true);
+  assert.ok(callenOfficeCut.compiledPrompt?.includes("Callen's Probate Law Office"));
+  assert.equal((callenOfficeCut.compiledPrompt ?? '').split('Cast visuals:').length - 1, 1);
+});
+
+test('v1.2.0 Fix 3, 4 & 5: PNG <28-luma letterbox auto-crop, 1/24s per-clip trims, onscreen lip-sync 1.0x lock, and edge-to-edge 3840x2160 crop', () => {
+  // PNG <28-luma letterbox auto-cropper removes top/bottom black bars and leaves full-bleed frames untouched
+  const letterboxed = buildSolidOrLetterboxedPng({
+    width: 64,
+    height: 36,
+    topBarRows: 4,
+    bottomBarRows: 4,
+    barRgb: [12, 12, 12],
+    bodyRgb: [180, 145, 110],
+  });
+  const cropped = autoCropPngLetterboxBars(letterboxed, 28);
+  assert.equal(cropped.cropped, true);
+  assert.equal(cropped.topRowsRemoved, 4);
+  assert.equal(cropped.bottomRowsRemoved, 4);
+  assert.equal(cropped.croppedWidth, 64);
+  assert.equal(cropped.croppedHeight, 28);
+
+  const fullBleed = buildSolidOrLetterboxedPng({
+    width: 64,
+    height: 36,
+    topBarRows: 0,
+    bottomBarRows: 0,
+    bodyRgb: [140, 160, 190],
+  });
+  const untouched = autoCropPngLetterboxBars(fullBleed, 28);
+  assert.equal(untouched.cropped, false);
+  assert.equal(untouched.croppedHeight, 36);
+
+  // 1/24s frame boundary snapping
+  assert.equal(snapToFrame24(1.0), 1.0);
+  assert.ok(Math.abs(snapToFrame24(0.51) - 12 / 24) < 1e-6);
+
+  // FFmpeg filtergraph protects ONSCREEN_LIP_SYNC at 1.0x (no atempo, no mpdecimate), trims at 1/24s, and crops edge-to-edge 3840x2160
+  const master = buildFfmpegMasteringPreview({
+    clips: [
+      {
+        id: 'vo-clip',
+        filename: 'cut_07_window.mp4',
+        width: 1920,
+        height: 1080,
+        durationSec: 15,
+        hasAudio: true,
+        speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
+        trimStartSec: 0.5,
+        trimEndSec: 12.5,
+      },
+      {
+        id: 'lipsync-clip',
+        filename: 'cut_11a_dialogue.mp4',
+        width: 1920,
+        height: 1080,
+        durationSec: 15,
+        hasAudio: true,
+        speechMode: SpeechMode.ONSCREEN_LIP_SYNC,
+        trimStartSec: 1.0,
+        trimEndSec: 13.0,
+      },
+    ],
+    outputPath: 'scene_01_edge_to_edge.mp4',
+    celCadence: CelCadence.ADAPTIVE_TWOS,
+    motionTightenFactor: 1.08,
+  });
+
+  // Edge-to-edge 4K increase + crop, zero black pad bars
+  assert.ok(
+    master.filtergraph.includes(
+      'scale=3840:2160:force_original_aspect_ratio=increase:flags=lanczos,crop=3840:2160:(iw-3840)/2:(ih-2160)/2',
+    ),
+  );
+  assert.equal(master.filtergraph.includes('pad=3840:2160'), false);
+
+  const lines = master.filtergraph.split('; ');
+  const clip0Video = lines.find((l) => l.startsWith('[0:v]'))!;
+  const clip0Audio = lines.find((l) => l.startsWith('[0:a]'))!;
+  const clip1Video = lines.find((l) => l.startsWith('[1:v]'))!;
+  const clip1Audio = lines.find((l) => l.startsWith('[1:a]'))!;
+
+  // Clip 0 (OFFSCREEN_VOICEOVER): trimmed, uses mpdecimate + 1.08x setpts + atempo=1.08
+  assert.ok(clip0Video.includes('trim=start=0.500000:end=12.500000,setpts=PTS-STARTPTS'));
+  assert.ok(clip0Video.includes('mpdecimate='));
+  assert.ok(clip0Video.includes('setpts=PTS/1.0800'));
+  assert.ok(clip0Audio.includes('atrim=start=0.500000:end=12.500000,asetpts=PTS-STARTPTS'));
+  assert.ok(clip0Audio.includes('atempo=1.0800'));
+
+  // Clip 1 (ONSCREEN_LIP_SYNC): trimmed, locked 1.0x AND ONES_24FPS (fps=24, NO fps=12,fps=24, NO mpdecimate)
+  assert.ok(clip1Video.includes('trim=start=1.000000:end=13.000000,setpts=PTS-STARTPTS'));
+  assert.equal(clip1Video.includes('mpdecimate'), false);
+  assert.equal(clip1Video.includes('fps=12,fps=24'), false);
+  assert.ok(clip1Video.includes(',fps=24,'));
+  assert.equal(clip1Video.includes('PTS/1.08'), false);
+  assert.ok(clip1Audio.includes('atrim=start=1.000000:end=13.000000,asetpts=PTS-STARTPTS'));
+  assert.equal(clip1Audio.includes('atempo='), false);
+});
+
+test('v1.3.0: .fountain scene importer and --edl 1/24s FFmpeg mastering builder preserve multi-speaker exchanges and lip-sync locks', () => {
+  const parsed = parseFountainSceneToScriptBeats(SAMPLE_FOUNTAIN_SCENE_030, {
+    sceneNumber: 30,
+    preferredCharacterKeys: ['freddie_barrio', 'callen'],
+  });
+  assert.equal(parsed.slugline, "INT. JOHN J. CALLEN'S LAW OFFICE - DAY");
+  assert.deepEqual(parsed.distinctSpeakerIds, ['callen', 'freddie']);
+  assert.ok(parsed.scriptBeats.length >= 9);
+  assert.ok(
+    parsed.scriptBeats.some(
+      (b) => b.speakerId === 'freddie' && b.speechMode === SpeechMode.OFFSCREEN_VOICEOVER,
+    ),
+  );
+  assert.ok(
+    parsed.scriptBeats.some(
+      (b) => b.speakerId === 'callen' && b.speechMode === SpeechMode.ONSCREEN_LIP_SYNC,
+    ),
+  );
+
+  const scene30 = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 30)!;
+  const reelsPlan = buildSceneCoverageReelsAndEdl(scene30, {
+    customScriptBeats: parsed.scriptBeats,
+  });
+
+  const edlMaster = buildEdlFfmpegMasteringPreview({
+    edl: reelsPlan.edl,
+    outputPath: 'renders/scene_030/scene_030_edl_master_4k.mp4',
+    celCadence: CelCadence.ADAPTIVE_TWOS,
+    motionTightenFactor: 1.08,
+    voTracksBySpeaker: {
+      freddie: 'renders/vo/freddie_scene030_master.wav',
+    },
+  });
+
+  assert.equal(edlMaster.eventCount, reelsPlan.edl.events.length);
+  assert.ok(edlMaster.uniqueClipInputsCount < edlMaster.eventCount, 'Source coverage reels should be deduplicated across intercut EDL slices');
+  assert.ok(edlMaster.externalVoMixCount >= 1);
+  assert.ok(edlMaster.command.includes("-i 'renders/vo/freddie_scene030_master.wav'"));
+
+  const lipSyncIdx = reelsPlan.edl.events.findIndex(
+    (ev) => ev.speechMode === SpeechMode.ONSCREEN_LIP_SYNC,
+  );
+  assert.ok(lipSyncIdx >= 0);
+  const vStageLip = edlMaster.filtergraph
+    .split('; ')
+    .find((st) => st.endsWith(`[v${lipSyncIdx}]`))!;
+  assert.equal(vStageLip.includes('PTS/1.08'), false);
+  assert.equal(vStageLip.includes('mpdecimate'), false);
+  assert.ok(vStageLip.includes(',fps=24,'));
+});
+
 

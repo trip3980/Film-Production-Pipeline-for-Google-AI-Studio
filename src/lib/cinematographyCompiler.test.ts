@@ -25,11 +25,15 @@ import {
   buildSceneManifestObject,
   compileLegacyTemplateSceneShotList,
   compileSceneCoveragePlan,
+  compileSceneCoverageReels,
   compileSceneShotList,
   countSpokenWords,
   getScenesForLocation,
+  resolveCutReferenceFiles,
+  resolveDefaultPlanMode,
   sanitizeScreenplayTextForLocked2D,
 } from './cinematographyCompiler';
+import { CelCadence, SpeechMode } from './pipelineRules';
 
 test('legacy compiler audit verifies exact 567 cut math (17 + 120x4 + 14x5) and 4-cut Scene 030 bottleneck', () => {
   assert.equal(LEGACY_COMPILED_MOVIE_CUTS, 567);
@@ -98,7 +102,18 @@ test('all 135 screenplay scenes compile shot decisions with separate shotSize & 
       `Scene ${sceneNum} had voiceProfileWarnings: ${continuity.voiceProfileWarnings.join('; ')}`,
     );
 
-    for (const cut of cuts) {
+    for (const shot of plan.shots) {
+      const cut = shot.cutSpec;
+      assert.notEqual(
+        shot.composition,
+        CompositionType.TACTILE_INSERT,
+        `Scene ${sceneNum} cut ${cut.cutId} emitted TACTILE_INSERT with allowCutIns=false`,
+      );
+      assert.notEqual(cut.shotScale, ShotScale.CLOSE_UP);
+      assert.notEqual(cut.shotScale, ShotScale.EXTREME_CLOSE);
+      assert.notEqual(cut.framingLens, '65mm');
+      assert.notEqual(cut.framingLens, '85mm');
+
       const res = validateAndCompileCutPrompt({
         cutId: cut.cutId,
         actionPrompt: cut.actionPrompt,
@@ -108,6 +123,8 @@ test('all 135 screenplay scenes compile shot decisions with separate shotSize & 
         voiceProfileId: cut.voiceProfileId,
         framingLens: cut.framingLens,
         shotScale: cut.shotScale,
+        composition: shot.composition,
+        characterLookRefs: cut.characterLookRefs,
         isInterior: cut.isInterior,
         propTrajectory: cut.propTrajectory,
         frame0PlateRule: cut.frame0PlateRule,
@@ -122,6 +139,19 @@ test('all 135 screenplay scenes compile shot decisions with separate shotSize & 
         `Scene ${sceneNum} cut ${cut.cutId} failed validation: ${res.errors.join(', ')}`,
       );
       assert.ok(res.compiledPrompt?.startsWith('15-second'));
+      if (cut.characterLookRefs.length > 0) {
+        assert.equal(
+          (res.compiledPrompt ?? '').split('Cast visuals:').length - 1,
+          1,
+          `Scene ${sceneNum} cut ${cut.cutId} must define Cast visuals strictly once`,
+        );
+      }
+      if (sceneNum === 30) {
+        assert.ok(
+          res.compiledPrompt?.includes("Callen's Probate Law Office"),
+          `Scene 030 cut ${cut.cutId} corrupted possessive location name "Callen's Probate Law Office"`,
+        );
+      }
       assert.deepEqual(
         res.motionAudit.dampingAdverbs,
         [],
@@ -281,5 +311,95 @@ test('Scene 120 manifest separates OTIO multi-plate rawPlateCapacitySec from fin
   assert.equal(manifest.rawPlateCapacitySec, s120Plan.generatedClipsCount * 15);
   assert.ok(manifest.rawPlateCapacitySec > s120Cuts.length * 15);
   assert.ok(manifest.cuts.every((c) => c.shotDecision?.fourDecisions !== undefined));
+  assert.ok(
+    manifest.cuts.every(
+      (c) =>
+        c.referenceFiles?.roomFilePath.endsWith('.png') &&
+        c.referenceFiles?.keyframeFilePath.endsWith('.png') &&
+        c.referenceFiles?.renderedClipFilePath.endsWith('.mp4'),
+    ),
+  );
 });
+
+test('reference_manifest.json resolves canonical rooms, character looks, props, and Stage 1/2 render paths across all 135 scenes', () => {
+  for (const sceneNum of [1, 30, 38, 60, 120, 135]) {
+    const cuts = compileSceneShotList(sceneNum);
+    for (const cut of cuts) {
+      const refs = resolveCutReferenceFiles(cut, sceneNum);
+      assert.ok(refs.roomFilePath.endsWith('.png'));
+      assert.equal(refs.characterFilePaths.length, cut.characterLookRefs.length);
+      assert.ok(refs.characterFilePaths.every((p) => p.endsWith('.png')));
+      assert.equal(refs.propFilePaths.length, cut.canonicalPropRefs.length);
+      assert.ok(refs.keyframeFilePath.endsWith(`${cut.cutId}.png`));
+      assert.ok(refs.renderedClipFilePath.endsWith(`${cut.cutId}.mp4`));
+    }
+  }
+});
+
+test('v1.3.0: multi-speaker scriptBeats default to COVERAGE_REELS with 1-ref character reels, silent reaction clips, and 1/24s EDL', () => {
+  const scene30Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 30)!;
+  const scene15Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 15)!;
+  assert.ok((scene30Spec.scriptBeats?.length ?? 0) >= 8);
+  assert.equal(resolveDefaultPlanMode(scene30Spec), 'COVERAGE_REELS');
+  assert.equal(resolveDefaultPlanMode(scene15Spec), 'INTERCUT_TIMELINE');
+
+  const s30DefaultPlan = compileSceneCoveragePlan(30);
+  assert.equal(s30DefaultPlan.defaultPlanMode, 'COVERAGE_REELS');
+  assert.equal(s30DefaultPlan.planMode, 'COVERAGE_REELS');
+  assert.ok(s30DefaultPlan.coverageReelsPlan);
+
+  const reels = compileSceneCoverageReels(30);
+  assert.deepEqual(reels.distinctSpeakerIds, ['callen', 'freddie']);
+  assert.equal(reels.wideMasterReel.reelType, 'WIDE_MASTER');
+  assert.equal(reels.wideMasterReel.clips.length, 1);
+  assert.equal(reels.characterReels.length, 2);
+
+  for (const charReel of reels.characterReels) {
+    assert.ok(charReel.speakingClipCount >= 1);
+    assert.ok(charReel.reactionClipCount >= 1 && charReel.reactionClipCount <= 2);
+    assert.ok(
+      charReel.clips.some(
+        (c) => c.clipRole === 'listening_reaction' && c.speechMode === SpeechMode.NONE,
+      ),
+    );
+  }
+
+  for (const clip of reels.allReelClips) {
+    assert.equal(clip.imageReferences.length, 1);
+    assert.notEqual(clip.cutSpec.shotScale, ShotScale.CLOSE_UP);
+    assert.notEqual(clip.cutSpec.shotScale, ShotScale.EXTREME_CLOSE);
+    const compiled = validateAndCompileCutPrompt({
+      cutId: clip.cutSpec.cutId,
+      actionPrompt: clip.cutSpec.actionPrompt,
+      spokenLine: clip.cutSpec.spokenLine,
+      speechMode: clip.cutSpec.speechMode,
+      voiceProfileId: clip.cutSpec.voiceProfileId,
+      imageRefs: clip.imageReferences,
+      framingLens: clip.cutSpec.framingLens,
+      shotScale: clip.cutSpec.shotScale,
+      characterLookRefs: clip.cutSpec.characterLookRefs,
+      isInterior: clip.cutSpec.isInterior,
+      propTrajectory: clip.cutSpec.propTrajectory,
+      frame0PlateRule: clip.cutSpec.frame0PlateRule,
+      depthStaging: clip.cutSpec.depthStaging,
+      timedBeats: clip.cutSpec.timedBeats,
+      microActingNote: clip.cutSpec.microActingNote,
+      recommendedCelCadence: clip.cutSpec.recommendedCelCadence,
+    });
+    assert.equal(compiled.valid, true, `Reel clip ${clip.clipId} failed validation: ${compiled.errors.join('; ')}`);
+    assert.equal((compiled.compiledPrompt ?? '').split('Cast visuals:').length - 1, 1);
+  }
+
+  assert.ok(reels.edl.events.length >= reels.scriptBeatsUsed.length);
+  for (const ev of reels.edl.events) {
+    assert.ok(Math.abs(ev.inSec * 24 - Math.round(ev.inSec * 24)) < 1e-4);
+    assert.ok(Math.abs(ev.outSec * 24 - Math.round(ev.outSec * 24)) < 1e-4);
+    assert.ok(ev.outSec - ev.inSec >= 1 / 24 - 1e-6);
+    if (ev.speechMode === SpeechMode.ONSCREEN_LIP_SYNC) {
+      assert.equal(ev.motionTighten, 1.0);
+      assert.equal(ev.celCadence, CelCadence.ONES_24FPS);
+    }
+  }
+});
+
 

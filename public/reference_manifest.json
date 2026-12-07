@@ -1,0 +1,895 @@
+{
+  "version": "1.3.0",
+  "keyframePathTemplate": "renders/{sceneDir}/keyframes/{cutId}.png",
+  "clipPathTemplate": "renders/{sceneDir}/clips/{cutId}.mp4",
+  "rooms": {
+    "fh-freddie-bedroom-4walls-01": {
+      "filePath": "public/references/rooms/fh-freddie-bedroom-4walls-01.png",
+      "description": "Flores House — Freddie's Bedroom (Santa Amelia, CA) — Warm 1981 Southern California plaster bedroom, scarred oak desk under car-free sunlit casement window, unplugged wall A/C, three-quarter bed"
+    },
+    "fh-hallway-sisters-4walls-01": {
+      "filePath": "public/references/rooms/fh-hallway-sisters-4walls-01.png",
+      "description": "Flores House — Hallway, Bathroom & Bedrooms (Santa Amelia, CA) — Spotless polished oak hallway linking three bedrooms and tiled bathroom; twin beds with Erik Estrada poster and lined-up Snoopy plush shelf; parents' crocheted double bed with brass crucifix"
+    },
+    "fh-kitchen-4walls-01": {
+      "filePath": "public/references/rooms/fh-kitchen-4walls-01.png",
+      "description": "Flores House — Family Kitchen & Captain's Chair (Santa Amelia, CA) — Heart of the Flores house: scarred five-chair oak table with four armless side chairs and Jose's curved-arm wooden Captain's Chair at the head, Frigidaire, high cupboard with Canadian Club and Kraft jar glasses, humming electric wall clock, sepia Wilfredo-Matilda photo"
+    },
+    "fh-porch-driveway-ext-01": {
+      "filePath": "public/references/rooms/fh-porch-driveway-ext-01.png",
+      "description": "Flores House — Living Room, Front Porch & Maple Street Driveway (Santa Amelia, CA) — Modest well-kept one-story 1981 Santa Amelia stucco bungalow, concrete driveway apron, jacaranda shade trees, screen door, and front sala with vinyl recliner"
+    },
+    "loc-sa-high-art-room-01": {
+      "filePath": "public/references/rooms/loc-sa-high-art-room-01.png",
+      "description": "Santa Amelia High School — Art Room (Santa Amelia, CA (June 1981)) — Public high-school art room with scarred Formica tables, cracked plaster Roman foot cast, jars of dried tempera, and overhead fluorescent fixture with rhythmic blinking tube"
+    },
+    "loc-mexico-historical-memory-01": {
+      "filePath": "public/references/rooms/loc-mexico-historical-memory-01.png",
+      "description": "Historical Flashbacks — 1920s Mexico City, 1955 Estate & 1969 Watts Towers (Mexico City / Santa Amelia / Watts) — Period painterly outdoor memory tableaux: colonial Mexico City train platform, emerald 1955 Anglo hydrangea lawn, and sunlit 1969 Simon Rodia mosaic spires of broken green 7-Up glass and seashells"
+    },
+    "loc-lax-flight245-01": {
+      "filePath": "public/references/rooms/loc-lax-flight245-01.png",
+      "description": "LAX Terminal 2, Flight 245 Cabin & Valley of Mexico Ridge (Los Angeles / Airspace / Mexico City) — 1981 LAX terrazzo concourse with glowing flight-insurance vending machine and plate-glass tarmac view; dimmed tri-jet night cabin with oval windows; distant nocturnal industrial hills"
+    },
+    "loc-tilda-mexico-house-01": {
+      "filePath": "public/references/rooms/loc-tilda-mexico-house-01.png",
+      "description": "Aunt Tilda's Courtyard House & Panteón Familiar (Mexico City) — Colonial stone courtyard gallery and velvet parlor with rain-streaked glass shutters and fountain; misty cypress cemetery with Wilfredo's mossy stone and four bronze urns"
+    },
+    "loc-callen-law-office-01": {
+      "filePath": "public/references/rooms/loc-callen-law-office-01.png",
+      "description": "John J. Callen's Probate Law Office (Downtown Santa Amelia, CA) — Second-story 1920s brick suite kept fifty years: heavy mahogany desk, brass desk clock, worn Oriental rug, leather swivel chair, dusty tall windows overlooking pawn shops"
+    },
+    "loc-laras-drivein-01": {
+      "filePath": "public/references/rooms/loc-laras-drivein-01.png",
+      "description": "Lara's Drive-In (Santa Amelia, CA) — 1981 barrio hangout bathed in pink and turquoise neon: red vinyl booths, Formica tabletops, fry baskets, plate-glass view of primer-gray Chevys on asphalt"
+    },
+    "loc-grober-chevrolet-01": {
+      "filePath": "public/references/rooms/loc-grober-chevrolet-01.png",
+      "description": "Grober Chevrolet — Showroom, Office & Harbor Blvd (Downtown Santa Amelia, CA) — Waxed terrazzo showroom with canary-yellow Corvette Stingray under spotlights, wood-paneled Chamber-of-Commerce office, and sun-baked Harbor Boulevard lot with snapping plastic pennants"
+    },
+    "loc-santa-amelia-downtown-01": {
+      "filePath": "public/references/rooms/loc-santa-amelia-downtown-01.png",
+      "description": "Santa Amelia Downtown — Bank, Cortez Men's Wear, Pawn Shop & Alley (Santa Amelia, CA) — Brass bank teller cage, chrome Qiana shirt racks, scratched pawnshop jewelry counter, sunlit service alley with steel barrels, and parish church steps"
+    },
+    "loc-palacio-san-martin-01": {
+      "filePath": "public/references/rooms/loc-palacio-san-martin-01.png",
+      "description": "Palacio Nacional — Colonnade, State Salon & Study (Ciudad San Martín) — Neoclassical limestone colonnades above tropical harbor with three lit offshore oil derricks; Zurich-like mahogany state dining salon and ceiling-fan study with Velázquez portraits"
+    },
+    "loc-valverde-gates-quad-01": {
+      "filePath": "public/references/rooms/loc-valverde-gates-quad-01.png",
+      "description": "Valverde Academy — Main Gates, Eucalyptus Quad & Brice Walkway (Palos Verdes Peninsula, CA) — Manicured coastal headland prep campus: wrought-iron stone arch, peeling silver eucalyptus groves, low limestone walls, brick paths, and misty cast-iron streetlamps outside Brice House"
+    },
+    "loc-valverde-schuler-office-01": {
+      "filePath": "public/references/rooms/loc-valverde-schuler-office-01.png",
+      "description": "Valverde Academy — Dean Schuler's Office & Admin Corridor (Palos Verdes Peninsula, CA) — Twin double windows blasting glare onto an unpadded wooden 'hot seat' chair before Schuler's shadowed desk; oak-paneled reception and glass midterm-roster case"
+    },
+    "loc-harbour-house-common-01": {
+      "filePath": "public/references/rooms/loc-harbour-house-common-01.png",
+      "description": "Harbour House — Cedar Foyer, Dining Room & Service Pantry (Valverde Academy) — Two-story California contemporary cedar-and-glass lodge with stone fireplace, candlelit crystal-and-sterling dining room, and moonlit stainless-steel commercial pantry"
+    },
+    "loc-harbour-house-room208-01": {
+      "filePath": "public/references/rooms/loc-harbour-house-room208-01.png",
+      "description": "Harbour House — Room 208 (Freddie & Roddie's Dorm) (Valverde Academy) — Split double dorm: hospital-bare narrow twin bed and desk on left; Scandinavian rosewood wall unit, swivel ceiling Trinitron TV, top-loading VCR, alpaca fur coverlet, and Generalissimo portrait on right"
+    },
+    "loc-harbour-house-room204-01": {
+      "filePath": "public/references/rooms/loc-harbour-house-room204-01.png",
+      "description": "Harbour House — Room 204 (Lenny's Moog & Chess Sanctum) (Valverde Academy) — Keep-Out door opening onto laundry drifts surrounding two immaculate islands: inlaid rosewood chess table under plaster Bach bust, and modular Moog synthesizer rack with giant monitor speakers and sliding balcony glass"
+    },
+    "loc-valverde-seminar-rooms-01": {
+      "filePath": "public/references/rooms/loc-valverde-seminar-rooms-01.png",
+      "description": "Valverde Academy — Math, Humanities & Little Theater (Valverde Academy) — Twenty-foot green slate math room, polished oak seminar table with Central America wall map and brass school clock, and darkened 16mm Little Theater screening room"
+    },
+    "loc-valverde-life-studio-01": {
+      "filePath": "public/references/rooms/loc-valverde-life-studio-01.png",
+      "description": "Valverde Arts Building — North-Light Life Drawing Studio (Valverde Academy) — Soaring glass-and-cedar pavilion with thirty-foot north wall of floor-to-ceiling glass and angled skylights, twenty wooden easels around timber dais, and Schwartzberg's stacked-canvas corner"
+    },
+    "loc-levinson-pavilion-01": {
+      "filePath": "public/references/rooms/loc-levinson-pavilion-01.png",
+      "description": "Benjamin Levinson Theater Pavilion & Ocean Terrace (Valverde Academy) — Timbered glass pavilion lit with glowing Japanese paper lanterns above moonlit Palos Verdes surf and stone balustrade"
+    },
+    "loc-beverly-hills-rodeo-01": {
+      "filePath": "public/references/rooms/loc-beverly-hills-rodeo-01.png",
+      "description": "Beverly Hills — Rodeo Drive, Guido's, Lorenzo's, Le Bistro & Hilton (Beverly Hills / La Cienega, CA) — Palm-lined Rodeo Drive luxury boutiques, marble hair salon, gilded three-way tailor mirror, crystal-chandeliered Le Bistro corner booth, and lit turquoise Beverly Hilton diving board"
+    },
+    "loc-galactic-century-city-01": {
+      "filePath": "public/references/rooms/loc-galactic-century-city-01.png",
+      "description": "Galactic Pictures / Melody Tower & Hollywood Soundstage (Century City / Hollywood, CA) — Plush thirty-seat screening room, forty-foot walnut boardroom thirty stories above Avenue of the Stars, brushed-bronze elevator lobby, and neon-lit music-video soundstage with Moog rack"
+    },
+    "loc-bel-air-rosenfeld-01": {
+      "filePath": "public/references/rooms/loc-bel-air-rosenfeld-01.png",
+      "description": "Rosenfeld Bel-Air Estate, Freeway & Westwood Clinic (1976–1977) (Bel-Air / I-405 / Westwood, CA) — Cantilevered glass-and-travertine mansion with Steinway grand conservatory above torch-lit pool terrace, rain-streaked study, six-car garage with silver Jaguar XJS, sodium-lit freeway, and wired-glass detox corridor"
+    },
+    "loc-coastal-lacma-bluffs-01": {
+      "filePath": "public/references/rooms/loc-coastal-lacma-bluffs-01.png",
+      "description": "Pacific Coast Highway, LACMA Gallery & Palisades Bluffs (Malibu / Wilshire / Santa Monica, CA) — Sunlit PCH cliffs above crashing surf, cool travertine LACMA gallery housing monumental Diego Rivera quarrymen canvas, and golden-hour Palisades Park bluffs overlooking pelicans"
+    },
+    "loc-simpson-view-park-01": {
+      "filePath": "public/references/rooms/loc-simpson-view-park-01.png",
+      "description": "Simpson Residence (View Park) & UCLA Law Moot Court (View Park / Westwood, Los Angeles) — Sweeping Paul R. Williams mid-century View Park residence with garden loggia, candlelit heirloom dining room, mahogany study lined with eight unmounted portraits, and tiered mahogany UCLA Moot Court"
+    },
+    "loc-high-sierras-395-01": {
+      "filePath": "public/references/rooms/loc-high-sierras-395-01.png",
+      "description": "Highway 395, Mammoth Lakes, Bear Lodge & Sierra Granite Overlook (Mojave / Eastern Sierra, CA) — Arrow-straight Mojave blacktop toward jagged Sierra granite wall, pine-lined Mammoth street, rustic Bear Lodge Cabin Four by glass-still alpine lake, frosted timber footbridge, waterfall, and vast timberline granite overlook"
+    },
+    "loc-nyc-village-league-01": {
+      "filePath": "public/references/rooms/loc-nyc-village-league-01.png",
+      "description": "New York City — Art Students League, Bleecker Stoop & Greenwich Village Walk-Up (Manhattan, NY (Aug 1982)) — Soot-streaked Manhattan north-light studio with forty easels; twilight Bleecker Street brownstone stoop with domino crate; clean whitewashed third-floor walk-up with no TV, drawing board under open sycamore window, Gaudí monograph, Wilfredo-Matilda sepia photo, and yellow manuscript pads"
+    },
+    "fh-freddie-desk-window-01": {
+      "filePath": "public/references/rooms/fh-freddie-desk-window-01.png",
+      "description": "Flores House — Teen Bedroom Oak Desk & Sunlit Casement Window Sub-Angle"
+    },
+    "fh-window-pov-01": {
+      "filePath": "public/references/rooms/fh-window-pov-01.png",
+      "description": "Flores House — Exterior Casement Window Sightline Across Car-Free Summer Lawn"
+    },
+    "fh-mamas-bedroom-4walls-01": {
+      "filePath": "public/references/rooms/fh-mamas-bedroom-4walls-01.png",
+      "description": "Flores House — Parents Bedroom Packing Plate with Crocheted Bedspread"
+    },
+    "fh-hallway-4walls-01": {
+      "filePath": "public/references/rooms/fh-hallway-4walls-01.png",
+      "description": "Flores House — Central Bedroom Hallway & Doorframe Threshold Plate"
+    },
+    "fh-sisters-bedroom-4walls-01": {
+      "filePath": "public/references/rooms/fh-sisters-bedroom-4walls-01.png",
+      "description": "Flores House — Sisters Shared Twin-Bed Bedroom Plate"
+    }
+  },
+  "characters": {
+    "look-freddie-17-barrio-tee-01": {
+      "filePath": "public/references/characters/look-freddie-17-barrio-tee-01.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_barrio": {
+      "filePath": "public/references/characters/look-freddie-17-barrio-tee-01.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-17-mourning-suit-01": {
+      "filePath": "public/references/characters/look-freddie-17-mourning-suit-01.png",
+      "characterKey": "freddie_suit",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and thick dark hair in a dark wool mourning suit slightly short at the cuffs over a white dress shirt and thin black tie",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_suit": {
+      "filePath": "public/references/characters/look-freddie-17-mourning-suit-01.png",
+      "characterKey": "freddie_suit",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and thick dark hair in a dark wool mourning suit slightly short at the cuffs over a white dress shirt and thin black tie",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-17-qiana-chains-01": {
+      "filePath": "public/references/characters/look-freddie-17-qiana-chains-01.png",
+      "characterKey": "freddie_qiana",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and slicked dark ducktail hair wearing a glossy electric-patterned polyester shirt open at the collar over two gold chains, a gold-toned wristwatch, razor-cut slacks, and stacked dress heels",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_qiana": {
+      "filePath": "public/references/characters/look-freddie-17-qiana-chains-01.png",
+      "characterKey": "freddie_qiana",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and slicked dark ducktail hair wearing a glossy electric-patterned polyester shirt open at the collar over two gold chains, a gold-toned wristwatch, razor-cut slacks, and stacked dress heels",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-17-rodeo-suede-01": {
+      "filePath": "public/references/characters/look-freddie-17-rodeo-suede-01.png",
+      "characterKey": "freddie_westside",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and feathered dark hair wearing a dove-gray suede sport coat over a crisp white knit turtleneck, charcoal wool slacks, and leather loafers",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_westside": {
+      "filePath": "public/references/characters/look-freddie-17-rodeo-suede-01.png",
+      "characterKey": "freddie_westside",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and feathered dark hair wearing a dove-gray suede sport coat over a crisp white knit turtleneck, charcoal wool slacks, and leather loafers",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-17-flannel-sierra-01": {
+      "filePath": "public/references/characters/look-freddie-17-flannel-sierra-01.png",
+      "characterKey": "freddie_sierra",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and layered dark hair wearing a soft plaid flannel work shirt under a navy fleece-lined ski jacket, faded khaki chinos, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_sierra": {
+      "filePath": "public/references/characters/look-freddie-17-flannel-sierra-01.png",
+      "characterKey": "freddie_sierra",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and layered dark hair wearing a soft plaid flannel work shirt under a navy fleece-lined ski jacket, faded khaki chinos, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-18-nyc-chambray-01": {
+      "filePath": "public/references/characters/look-freddie-18-nyc-chambray-01.png",
+      "characterKey": "freddie_nyc",
+      "visualDescriptor": "18-year-old lean five-foot-ten Mexican-American young man with observant dark eyes and natural relaxed dark hair wearing an oil-paint-splattered chambray work shirt, worn blue jeans, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_nyc": {
+      "filePath": "public/references/characters/look-freddie-18-nyc-chambray-01.png",
+      "characterKey": "freddie_nyc",
+      "visualDescriptor": "18-year-old lean five-foot-ten Mexican-American young man with observant dark eyes and natural relaxed dark hair wearing an oil-paint-splattered chambray work shirt, worn blue jeans, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-freddie-child-memory-01": {
+      "filePath": "public/references/characters/look-freddie-child-memory-01.png",
+      "characterKey": "freddie_child",
+      "visualDescriptor": "young Mexican-American boy with dark eyes and dark hair wearing a striped cotton T-shirt, cuffed denim jeans, and small canvas sneakers",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "freddie_child": {
+      "filePath": "public/references/characters/look-freddie-child-memory-01.png",
+      "characterKey": "freddie_child",
+      "visualDescriptor": "young Mexican-American boy with dark eyes and dark hair wearing a striped cotton T-shirt, cuffed denim jeans, and small canvas sneakers",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-irene-navy-suit-01": {
+      "filePath": "public/references/characters/look-irene-navy-suit-01.png",
+      "characterKey": "irene",
+      "visualDescriptor": "early-40s warm-eyed Mexican-American mother with dark hair styled neatly, wearing a tailored navy-blue travel skirt suit over a cream blouse and carrying a dark leather purse with a snapped rosary case",
+      "sourcePdf": "public/assets/IreneFloresCharacterReferenceSheets (1).pdf"
+    },
+    "irene": {
+      "filePath": "public/references/characters/look-irene-navy-suit-01.png",
+      "characterKey": "irene",
+      "visualDescriptor": "early-40s warm-eyed Mexican-American mother with dark hair styled neatly, wearing a tailored navy-blue travel skirt suit over a cream blouse and carrying a dark leather purse with a snapped rosary case",
+      "sourcePdf": "public/assets/IreneFloresCharacterReferenceSheets (1).pdf"
+    },
+    "look-esperanza-14-travel-01": {
+      "filePath": "public/references/characters/look-esperanza-14-travel-01.png",
+      "characterKey": "esperanza",
+      "visualDescriptor": "14-year-old Mexican-American teenage girl with shoulder-length dark hair wearing a neat travel blouse, pleated skirt, and a thin silver charm bracelet on her wrist",
+      "sourcePdf": "public/assets/EsperanzaFloresCharacterReferenceSheets.pdf"
+    },
+    "esperanza": {
+      "filePath": "public/references/characters/look-esperanza-14-travel-01.png",
+      "characterKey": "esperanza",
+      "visualDescriptor": "14-year-old Mexican-American teenage girl with shoulder-length dark hair wearing a neat travel blouse, pleated skirt, and a thin silver charm bracelet on her wrist",
+      "sourcePdf": "public/assets/EsperanzaFloresCharacterReferenceSheets.pdf"
+    },
+    "look-lorene-12-travel-01": {
+      "filePath": "public/references/characters/look-lorene-12-travel-01.png",
+      "characterKey": "lorene",
+      "visualDescriptor": "12-year-old Mexican-American girl with dark braided hair wearing a collared travel dress and white ankle socks",
+      "sourcePdf": "public/assets/LoreneFloresCharacterReferenceSheets.pdf"
+    },
+    "lorene": {
+      "filePath": "public/references/characters/look-lorene-12-travel-01.png",
+      "characterKey": "lorene",
+      "visualDescriptor": "12-year-old Mexican-American girl with dark braided hair wearing a collared travel dress and white ankle socks",
+      "sourcePdf": "public/assets/LoreneFloresCharacterReferenceSheets.pdf"
+    },
+    "look-jose-mechanic-shirt-01": {
+      "filePath": "public/references/characters/look-jose-mechanic-shirt-01.png",
+      "characterKey": "jose",
+      "visualDescriptor": "mid-40s broad-shouldered Mexican-American factory mechanic with corded forearms, dark oil-creased knuckles, and dark hair wearing a short-sleeved gray work shirt and dark work trousers",
+      "sourcePdf": null
+    },
+    "jose": {
+      "filePath": "public/references/characters/look-jose-mechanic-shirt-01.png",
+      "characterKey": "jose",
+      "visualDescriptor": "mid-40s broad-shouldered Mexican-American factory mechanic with corded forearms, dark oil-creased knuckles, and dark hair wearing a short-sleeved gray work shirt and dark work trousers",
+      "sourcePdf": null
+    },
+    "look-wilfredo-abogado-01": {
+      "filePath": "public/references/characters/look-wilfredo-abogado-01.png",
+      "characterKey": "wilfredo",
+      "visualDescriptor": "dignified Mexican gentleman with dark eyes, iron-straight posture, and work-weathered hands wearing an immaculate dark three-piece wool suit with a stiff white collar and necktie",
+      "sourcePdf": null
+    },
+    "wilfredo": {
+      "filePath": "public/references/characters/look-wilfredo-abogado-01.png",
+      "characterKey": "wilfredo",
+      "visualDescriptor": "dignified Mexican gentleman with dark eyes, iron-straight posture, and work-weathered hands wearing an immaculate dark three-piece wool suit with a stiff white collar and necktie",
+      "sourcePdf": null
+    },
+    "look-landesman-art-teacher-01": {
+      "filePath": "public/references/characters/look-landesman-art-teacher-01.png",
+      "characterKey": "landesman",
+      "visualDescriptor": "late-40s high-school art teacher with tired observant eyes wearing a rolled-up short-sleeve white dress shirt with an ink-stained plastic pocket protector",
+      "sourcePdf": null
+    },
+    "landesman": {
+      "filePath": "public/references/characters/look-landesman-art-teacher-01.png",
+      "characterKey": "landesman",
+      "visualDescriptor": "late-40s high-school art teacher with tired observant eyes wearing a rolled-up short-sleeve white dress shirt with an ink-stained plastic pocket protector",
+      "sourcePdf": null
+    },
+    "look-consuelo-apron-01": {
+      "filePath": "public/references/characters/look-consuelo-apron-01.png",
+      "characterKey": "consuelo",
+      "visualDescriptor": "50s four-foot-eleven Mexican-American neighbor woman with her silver-streaked dark hair in a neat bun, wearing a floral apron over a modest cotton housedress",
+      "sourcePdf": null
+    },
+    "consuelo": {
+      "filePath": "public/references/characters/look-consuelo-apron-01.png",
+      "characterKey": "consuelo",
+      "visualDescriptor": "50s four-foot-eleven Mexican-American neighbor woman with her silver-streaked dark hair in a neat bun, wearing a floral apron over a modest cotton housedress",
+      "sourcePdf": null
+    },
+    "look-aunt-tilda-mourning-01": {
+      "filePath": "public/references/characters/look-aunt-tilda-mourning-01.png",
+      "characterKey": "tilda",
+      "visualDescriptor": "74-year-old tiny ramrod-straight Mexican matriarch with parchment-pale skin wearing black mourning wool, a knotted black silk headscarf, and white medical gauze peeking under her cuff",
+      "sourcePdf": null
+    },
+    "tilda": {
+      "filePath": "public/references/characters/look-aunt-tilda-mourning-01.png",
+      "characterKey": "tilda",
+      "visualDescriptor": "74-year-old tiny ramrod-straight Mexican matriarch with parchment-pale skin wearing black mourning wool, a knotted black silk headscarf, and white medical gauze peeking under her cuff",
+      "sourcePdf": null
+    },
+    "look-callen-three-piece-01": {
+      "filePath": "public/references/characters/look-callen-three-piece-01.png",
+      "characterKey": "callen",
+      "visualDescriptor": "early-70s rotund Anglo probate attorney with thinning snow-white hair over a pink scalp and sharp eyes behind wire-rimmed bifocals, wearing an impeccably tailored dark three-piece suit vest and gold signet ring",
+      "sourcePdf": null
+    },
+    "callen": {
+      "filePath": "public/references/characters/look-callen-three-piece-01.png",
+      "characterKey": "callen",
+      "visualDescriptor": "early-70s rotund Anglo probate attorney with thinning snow-white hair over a pink scalp and sharp eyes behind wire-rimmed bifocals, wearing an impeccably tailored dark three-piece suit vest and gold signet ring",
+      "sourcePdf": null
+    },
+    "look-ray-artie-santa-amelia-01": {
+      "filePath": "public/references/characters/look-ray-artie-santa-amelia-01.png",
+      "characterKey": "ray_artie",
+      "visualDescriptor": "two 17-year-old Mexican-American high-school boys — one affable teen in a high-school letterman jacket and one wiry teen in a rolled-sleeve cotton T-shirt",
+      "sourcePdf": null
+    },
+    "ray_artie": {
+      "filePath": "public/references/characters/look-ray-artie-santa-amelia-01.png",
+      "characterKey": "ray_artie",
+      "visualDescriptor": "two 17-year-old Mexican-American high-school boys — one affable teen in a high-school letterman jacket and one wiry teen in a rolled-sleeve cotton T-shirt",
+      "sourcePdf": null
+    },
+    "look-george-fleischer-sales-01": {
+      "filePath": "public/references/characters/look-george-fleischer-sales-01.png",
+      "characterKey": "george",
+      "visualDescriptor": "50s beefy ruddy-cheeked Anglo car salesman with short thinning hair wearing a short-sleeved white polyester dress shirt, tight dark slacks, and a rectangular plastic lapel badge",
+      "sourcePdf": null
+    },
+    "george": {
+      "filePath": "public/references/characters/look-george-fleischer-sales-01.png",
+      "characterKey": "george",
+      "visualDescriptor": "50s beefy ruddy-cheeked Anglo car salesman with short thinning hair wearing a short-sleeved white polyester dress shirt, tight dark slacks, and a rectangular plastic lapel badge",
+      "sourcePdf": null
+    },
+    "look-andy-grober-owner-01": {
+      "filePath": "public/references/characters/look-andy-grober-owner-01.png",
+      "characterKey": "grober",
+      "visualDescriptor": "early-70s six-foot-two rail-thin Anglo auto-dealership owner with neatly combed silver hair wearing a crisp light-gray summer business suit",
+      "sourcePdf": null
+    },
+    "grober": {
+      "filePath": "public/references/characters/look-andy-grober-owner-01.png",
+      "characterKey": "grober",
+      "visualDescriptor": "early-70s six-foot-two rail-thin Anglo auto-dealership owner with neatly combed silver hair wearing a crisp light-gray summer business suit",
+      "sourcePdf": null
+    },
+    "look-generalissimo-castillo-01": {
+      "filePath": "public/references/characters/look-generalissimo-castillo-01.png",
+      "characterKey": "castillo",
+      "visualDescriptor": "62-year-old silver-templed compact Latin American head of state wearing a bespoke charcoal wool suit, crisp white shirt, dark silk tie, and heavy gold class ring",
+      "sourcePdf": null
+    },
+    "castillo": {
+      "filePath": "public/references/characters/look-generalissimo-castillo-01.png",
+      "characterKey": "castillo",
+      "visualDescriptor": "62-year-old silver-templed compact Latin American head of state wearing a bespoke charcoal wool suit, crisp white shirt, dark silk tie, and heavy gold class ring",
+      "sourcePdf": null
+    },
+    "look-roddie-valverde-01": {
+      "filePath": "public/references/characters/look-roddie-valverde-01.png",
+      "characterKey": "roddie",
+      "visualDescriptor": "18-year-old five-foot-eight Latin American prep-school senior with a compact weightlifter build and neatly combed dark hair, wearing a fine cashmere cardigan over an embroidered polo shirt, a solid-gold block wristwatch, a gold religious-medal chain, and custom leather boots",
+      "sourcePdf": null
+    },
+    "roddie": {
+      "filePath": "public/references/characters/look-roddie-valverde-01.png",
+      "characterKey": "roddie",
+      "visualDescriptor": "18-year-old five-foot-eight Latin American prep-school senior with a compact weightlifter build and neatly combed dark hair, wearing a fine cashmere cardigan over an embroidered polo shirt, a solid-gold block wristwatch, a gold religious-medal chain, and custom leather boots",
+      "sourcePdf": null
+    },
+    "look-dean-schuler-gray-01": {
+      "filePath": "public/references/characters/look-dean-schuler-gray-01.png",
+      "characterKey": "schuler",
+      "visualDescriptor": "late-50s sallow iron-gray-haired prep-school dean wearing a gray three-piece wool suit, gray dress shirt, maroon-and-black striped tie, and a small gold honor-society key on a vest chain",
+      "sourcePdf": null
+    },
+    "schuler": {
+      "filePath": "public/references/characters/look-dean-schuler-gray-01.png",
+      "characterKey": "schuler",
+      "visualDescriptor": "late-50s sallow iron-gray-haired prep-school dean wearing a gray three-piece wool suit, gray dress shirt, maroon-and-black striped tie, and a small gold honor-society key on a vest chain",
+      "sourcePdf": null
+    },
+    "look-lester-izod-prep-01": {
+      "filePath": "public/references/characters/look-lester-izod-prep-01.png",
+      "characterKey": "lester",
+      "visualDescriptor": "18-year-old six-foot muscular blond prep-school senior wearing a pastel polo shirt, pressed chinos, and leather boat shoes",
+      "sourcePdf": null
+    },
+    "lester": {
+      "filePath": "public/references/characters/look-lester-izod-prep-01.png",
+      "characterKey": "lester",
+      "visualDescriptor": "18-year-old six-foot muscular blond prep-school senior wearing a pastel polo shirt, pressed chinos, and leather boat shoes",
+      "sourcePdf": null
+    },
+    "look-mrs-hargrove-tweed-01": {
+      "filePath": "public/references/characters/look-mrs-hargrove-tweed-01.png",
+      "characterKey": "hargrove",
+      "visualDescriptor": "40s short plump blond dormitory houseparent with stiffly lacquered blond hair wearing a sensible tan tweed skirt suit and low-heeled leather brogues",
+      "sourcePdf": null
+    },
+    "hargrove": {
+      "filePath": "public/references/characters/look-mrs-hargrove-tweed-01.png",
+      "characterKey": "hargrove",
+      "visualDescriptor": "40s short plump blond dormitory houseparent with stiffly lacquered blond hair wearing a sensible tan tweed skirt suit and low-heeled leather brogues",
+      "sourcePdf": null
+    },
+    "look-lenny-20-sandals-01": {
+      "filePath": "public/references/characters/look-lenny-20-sandals-01.png",
+      "characterKey": "lenny_scruffy",
+      "visualDescriptor": "20-year-old six-foot-four lanky young man with greasy shoulder-length dark hair, a scraggly beard, and piercing blue eyes wearing a rumpled work shirt, faded jeans, and worn tire-tread sandals",
+      "sourcePdf": null
+    },
+    "lenny_scruffy": {
+      "filePath": "public/references/characters/look-lenny-20-sandals-01.png",
+      "characterKey": "lenny_scruffy",
+      "visualDescriptor": "20-year-old six-foot-four lanky young man with greasy shoulder-length dark hair, a scraggly beard, and piercing blue eyes wearing a rumpled work shirt, faded jeans, and worn tire-tread sandals",
+      "sourcePdf": null
+    },
+    "look-lenny-21-bespoke-open-01": {
+      "filePath": "public/references/characters/look-lenny-21-bespoke-open-01.png",
+      "characterKey": "lenny_boardroom",
+      "visualDescriptor": "21-year-old six-foot-four lanky young man with washed collar-length dark hair, a clean-shaven jaw, and piercing blue eyes wearing a dark bespoke wool suit, white shirt, and knotted maroon silk necktie",
+      "sourcePdf": null
+    },
+    "lenny_boardroom": {
+      "filePath": "public/references/characters/look-lenny-21-bespoke-open-01.png",
+      "characterKey": "lenny_boardroom",
+      "visualDescriptor": "21-year-old six-foot-four lanky young man with washed collar-length dark hair, a clean-shaven jaw, and piercing blue eyes wearing a dark bespoke wool suit, white shirt, and knotted maroon silk necktie",
+      "sourcePdf": null
+    },
+    "look-lenny-15-savile-row-01": {
+      "filePath": "public/references/characters/look-lenny-15-savile-row-01.png",
+      "characterKey": "lenny_teen",
+      "visualDescriptor": "15-year-old lanky clean-shaven teenage boy with neatly parted dark hair and blue eyes wearing a tailored dark wool school blazer and silk necktie",
+      "sourcePdf": null
+    },
+    "lenny_teen": {
+      "filePath": "public/references/characters/look-lenny-15-savile-row-01.png",
+      "characterKey": "lenny_teen",
+      "visualDescriptor": "15-year-old lanky clean-shaven teenage boy with neatly parted dark hair and blue eyes wearing a tailored dark wool school blazer and silk necktie",
+      "sourcePdf": null
+    },
+    "look-harry-rosenfeld-charvet-01": {
+      "filePath": "public/references/characters/look-harry-rosenfeld-charvet-01.png",
+      "characterKey": "harry",
+      "visualDescriptor": "52-year-old lean silver-templed film-studio chairman wearing a razor-cut gray worsted suit, French-cuffed white dress shirt, and pale-blue silk tie",
+      "sourcePdf": null
+    },
+    "harry": {
+      "filePath": "public/references/characters/look-harry-rosenfeld-charvet-01.png",
+      "characterKey": "harry",
+      "visualDescriptor": "52-year-old lean silver-templed film-studio chairman wearing a razor-cut gray worsted suit, French-cuffed white dress shirt, and pale-blue silk tie",
+      "sourcePdf": null
+    },
+    "look-dong-white-coat-01": {
+      "filePath": "public/references/characters/look-dong-white-coat-01.png",
+      "characterKey": "dong",
+      "visualDescriptor": "21-year-old slender Vietnamese university student with short dark hair wearing a crisp white dining-hall serving jacket over rolled-up shirt sleeves",
+      "sourcePdf": null
+    },
+    "dong": {
+      "filePath": "public/references/characters/look-dong-white-coat-01.png",
+      "characterKey": "dong",
+      "visualDescriptor": "21-year-old slender Vietnamese university student with short dark hair wearing a crisp white dining-hall serving jacket over rolled-up shirt sleeves",
+      "sourcePdf": null
+    },
+    "look-schwartzberg-smock-01": {
+      "filePath": "public/references/characters/look-schwartzberg-smock-01.png",
+      "characterKey": "schwartzberg",
+      "visualDescriptor": "early-50s six-foot-three gaunt completely bald painting instructor wearing a paint-crusted linen studio smock over a rumpled corduroy jacket",
+      "sourcePdf": null
+    },
+    "schwartzberg": {
+      "filePath": "public/references/characters/look-schwartzberg-smock-01.png",
+      "characterKey": "schwartzberg",
+      "visualDescriptor": "early-50s six-foot-three gaunt completely bald painting instructor wearing a paint-crusted linen studio smock over a rumpled corduroy jacket",
+      "sourcePdf": null
+    },
+    "look-natalie-17-valverde-01": {
+      "filePath": "public/references/characters/look-natalie-17-valverde-01.png",
+      "characterKey": "natalie",
+      "visualDescriptor": "17-year-old five-foot-eight poised Black and Cantonese-American teenage girl with luminous upward-tilted dark eyes and dark hair wearing a tailored prep-school blazer and thin gold wrist bangle",
+      "sourcePdf": null
+    },
+    "natalie": {
+      "filePath": "public/references/characters/look-natalie-17-valverde-01.png",
+      "characterKey": "natalie",
+      "visualDescriptor": "17-year-old five-foot-eight poised Black and Cantonese-American teenage girl with luminous upward-tilted dark eyes and dark hair wearing a tailored prep-school blazer and thin gold wrist bangle",
+      "sourcePdf": null
+    },
+    "look-arthur-eleanor-simpson-01": {
+      "filePath": "public/references/characters/look-arthur-eleanor-simpson-01.png",
+      "characterKey": "simpson_parents",
+      "visualDescriptor": "distinguished 52-year-old tall Black bank president with a silver mustache in a charcoal pinstripe suit beside a poised 49-year-old Black and Cantonese-American woman in a tailored silk knit suit",
+      "sourcePdf": null
+    },
+    "simpson_parents": {
+      "filePath": "public/references/characters/look-arthur-eleanor-simpson-01.png",
+      "characterKey": "simpson_parents",
+      "visualDescriptor": "distinguished 52-year-old tall Black bank president with a silver mustache in a charcoal pinstripe suit beside a poised 49-year-old Black and Cantonese-American woman in a tailored silk knit suit",
+      "sourcePdf": null
+    },
+    "look-alfredo-freddie-flores-01": {
+      "filePath": "public/references/characters/look-alfredo-freddie-flores-01.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "fh-freddie-full-arms-01": {
+      "filePath": "public/references/characters/fh-freddie-full-arms-01.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+    },
+    "look-irene-flores-01": {
+      "filePath": "public/references/characters/look-irene-flores-01.png",
+      "characterKey": "irene",
+      "visualDescriptor": "early-40s warm-eyed Mexican-American mother with dark hair styled neatly, wearing a tailored navy-blue travel skirt suit over a cream blouse and carrying a dark leather purse with a snapped rosary case",
+      "sourcePdf": "public/assets/IreneFloresCharacterReferenceSheets (1).pdf"
+    },
+    "look-lorene-flores-01": {
+      "filePath": "public/references/characters/look-lorene-flores-01.png",
+      "characterKey": "lorene",
+      "visualDescriptor": "12-year-old Mexican-American girl with dark braided hair wearing a collared travel dress and white ankle socks",
+      "sourcePdf": "public/assets/LoreneFloresCharacterReferenceSheets.pdf"
+    },
+    "look-esperanza-flores-01": {
+      "filePath": "public/references/characters/look-esperanza-flores-01.png",
+      "characterKey": "esperanza",
+      "visualDescriptor": "14-year-old Mexican-American teenage girl with shoulder-length dark hair wearing a neat travel blouse, pleated skirt, and a thin silver charm bracelet on her wrist",
+      "sourcePdf": "public/assets/EsperanzaFloresCharacterReferenceSheets.pdf"
+    }
+  },
+  "props": {
+    "fh-freddie-desk-window-01": {
+      "filePath": "public/references/props/fh-freddie-desk-window-01.png",
+      "description": "Scene 001 Cut 00 canonical prop (fh-freddie-desk-window-01)"
+    },
+    "fh-prop-grocery-sack-01": {
+      "filePath": "public/references/props/fh-prop-grocery-sack-01.png",
+      "description": "Scene 001 Cut 00 canonical prop (fh-prop-grocery-sack-01)"
+    },
+    "fh-prop-vine-charcoal-01": {
+      "filePath": "public/references/props/fh-prop-vine-charcoal-01.png",
+      "description": "Scene 001 Cut 01 canonical prop (fh-prop-vine-charcoal-01)"
+    },
+    "fh-prop-charcoal-sketch-01": {
+      "filePath": "public/references/props/fh-prop-charcoal-sketch-01.png",
+      "description": "Scene 001 Cut 01 canonical prop (fh-prop-charcoal-sketch-01)"
+    },
+    "fh-prop-kneaded-eraser-01": {
+      "filePath": "public/references/props/fh-prop-kneaded-eraser-01.png",
+      "description": "Scene 001 Cut 02 canonical prop (fh-prop-kneaded-eraser-01)"
+    },
+    "fh-prop-yellow-pencil-01": {
+      "filePath": "public/references/props/fh-prop-yellow-pencil-01.png",
+      "description": "Scene 001 Cut 02 canonical prop (fh-prop-yellow-pencil-01)"
+    },
+    "fh-prop-tissue-box-01": {
+      "filePath": "public/references/props/fh-prop-tissue-box-01.png",
+      "description": "Scene 001 Cut 05 canonical prop (fh-prop-tissue-box-01)"
+    },
+    "fh-prop-wadded-tissue-01": {
+      "filePath": "public/references/props/fh-prop-wadded-tissue-01.png",
+      "description": "Scene 001 Cut 05 canonical prop (fh-prop-wadded-tissue-01)"
+    },
+    "fh-exterior-street-01": {
+      "filePath": "public/references/props/fh-exterior-street-01.png",
+      "description": "Scene 001 Cut 07 canonical prop (fh-exterior-street-01)"
+    },
+    "fh-prop-mamas-suitcase-01": {
+      "filePath": "public/references/props/fh-prop-mamas-suitcase-01.png",
+      "description": "Scene 001 Cut 10A canonical prop (fh-prop-mamas-suitcase-01)"
+    },
+    "fh-prop-parents-wedding-portrait-01": {
+      "filePath": "public/references/props/fh-prop-parents-wedding-portrait-01.png",
+      "description": "Scene 001 Cut 10A canonical prop (fh-prop-parents-wedding-portrait-01)"
+    },
+    "fh-prop-sisters-red-suitcase-01": {
+      "filePath": "public/references/props/fh-prop-sisters-red-suitcase-01.png",
+      "description": "Scene 001 Cut 10D canonical prop (fh-prop-sisters-red-suitcase-01)"
+    },
+    "fh-prop-lorene-school-portrait-01": {
+      "filePath": "public/references/props/fh-prop-lorene-school-portrait-01.png",
+      "description": "Scene 001 Cut 10D canonical prop (fh-prop-lorene-school-portrait-01)"
+    },
+    "fh-prop-esperanza-school-portrait-01": {
+      "filePath": "public/references/props/fh-prop-esperanza-school-portrait-01.png",
+      "description": "Scene 001 Cut 10D canonical prop (fh-prop-esperanza-school-portrait-01)"
+    },
+    "look-aviator-snoopy-01": {
+      "filePath": "public/references/props/look-aviator-snoopy-01.png",
+      "description": "Scene 001 Cut 10D canonical prop (look-aviator-snoopy-01)"
+    },
+    "fh-vine-charcoal-sketch-01": {
+      "filePath": "public/references/props/fh-vine-charcoal-sketch-01.png",
+      "description": "Flores House — Freddie's Bedroom canonical prop (fh-vine-charcoal-sketch-01)"
+    },
+    "fh-kneaded-eraser-01": {
+      "filePath": "public/references/props/fh-kneaded-eraser-01.png",
+      "description": "Flores House — Freddie's Bedroom canonical prop (fh-kneaded-eraser-01)"
+    },
+    "fh-kleenex-box-01": {
+      "filePath": "public/references/props/fh-kleenex-box-01.png",
+      "description": "Flores House — Freddie's Bedroom canonical prop (fh-kleenex-box-01)"
+    },
+    "fh-wall-ac-unplugged-01": {
+      "filePath": "public/references/props/fh-wall-ac-unplugged-01.png",
+      "description": "Flores House — Freddie's Bedroom canonical prop (fh-wall-ac-unplugged-01)"
+    },
+    "fh-aviator-snoopy-01": {
+      "filePath": "public/references/props/fh-aviator-snoopy-01.png",
+      "description": "Flores House — Hallway, Bathroom & Bedrooms canonical prop (fh-aviator-snoopy-01)"
+    },
+    "fh-red-plaid-suitcase-01": {
+      "filePath": "public/references/props/fh-red-plaid-suitcase-01.png",
+      "description": "Flores House — Hallway, Bathroom & Bedrooms canonical prop (fh-red-plaid-suitcase-01)"
+    },
+    "fh-hall-rotary-phone-01": {
+      "filePath": "public/references/props/fh-hall-rotary-phone-01.png",
+      "description": "Flores House — Hallway, Bathroom & Bedrooms canonical prop (fh-hall-rotary-phone-01)"
+    },
+    "fh-captains-chair-01": {
+      "filePath": "public/references/props/fh-captains-chair-01.png",
+      "description": "Flores House — Family Kitchen & Captain's Chair canonical prop (fh-captains-chair-01)"
+    },
+    "fh-kraft-jar-glass-01": {
+      "filePath": "public/references/props/fh-kraft-jar-glass-01.png",
+      "description": "Flores House — Family Kitchen & Captain's Chair canonical prop (fh-kraft-jar-glass-01)"
+    },
+    "fh-wilfredo-matilda-sepia-01": {
+      "filePath": "public/references/props/fh-wilfredo-matilda-sepia-01.png",
+      "description": "Flores House — Family Kitchen & Captain's Chair canonical prop (fh-wilfredo-matilda-sepia-01)"
+    },
+    "fh-69-oldsmobile-keys-01": {
+      "filePath": "public/references/props/fh-69-oldsmobile-keys-01.png",
+      "description": "Flores House — Living Room, Front Porch & Maple Street Driveway canonical prop (fh-69-oldsmobile-keys-01)"
+    },
+    "prop-yellow-corvette-01": {
+      "filePath": "public/references/props/prop-yellow-corvette-01.png",
+      "description": "Flores House — Living Room, Front Porch & Maple Street Driveway canonical prop (prop-yellow-corvette-01)"
+    },
+    "prop-savon-pasteup-board-01": {
+      "filePath": "public/references/props/prop-savon-pasteup-board-01.png",
+      "description": "Santa Amelia High School — Art Room canonical prop (prop-savon-pasteup-board-01)"
+    },
+    "prop-wilfredo-leather-briefcase-01": {
+      "filePath": "public/references/props/prop-wilfredo-leather-briefcase-01.png",
+      "description": "Historical Flashbacks — 1920s Mexico City, 1955 Estate & 1969 Watts Towers canonical prop (prop-wilfredo-leather-briefcase-01)"
+    },
+    "prop-watts-mosaic-glass-01": {
+      "filePath": "public/references/props/prop-watts-mosaic-glass-01.png",
+      "description": "Historical Flashbacks — 1920s Mexico City, 1955 Estate & 1969 Watts Towers canonical prop (prop-watts-mosaic-glass-01)"
+    },
+    "prop-flight-insurance-machine-01": {
+      "filePath": "public/references/props/prop-flight-insurance-machine-01.png",
+      "description": "LAX Terminal 2, Flight 245 Cabin & Valley of Mexico Ridge canonical prop (prop-flight-insurance-machine-01)"
+    },
+    "prop-irene-rosary-case-01": {
+      "filePath": "public/references/props/prop-irene-rosary-case-01.png",
+      "description": "LAX Terminal 2, Flight 245 Cabin & Valley of Mexico Ridge canonical prop (prop-irene-rosary-case-01)"
+    },
+    "prop-bakelite-phone-01": {
+      "filePath": "public/references/props/prop-bakelite-phone-01.png",
+      "description": "Aunt Tilda's Courtyard House & Panteón Familiar canonical prop (prop-bakelite-phone-01)"
+    },
+    "prop-spanish-red-pencil-letter-01": {
+      "filePath": "public/references/props/prop-spanish-red-pencil-letter-01.png",
+      "description": "Aunt Tilda's Courtyard House & Panteón Familiar canonical prop (prop-spanish-red-pencil-letter-01)"
+    },
+    "prop-callen-10th-watch-01": {
+      "filePath": "public/references/props/prop-callen-10th-watch-01.png",
+      "description": "John J. Callen's Probate Law Office canonical prop (prop-callen-10th-watch-01)"
+    },
+    "prop-probate-folders-01": {
+      "filePath": "public/references/props/prop-probate-folders-01.png",
+      "description": "John J. Callen's Probate Law Office canonical prop (prop-probate-folders-01)"
+    },
+    "prop-grober-card-01": {
+      "filePath": "public/references/props/prop-grober-card-01.png",
+      "description": "John J. Callen's Probate Law Office canonical prop (prop-grober-card-01)"
+    },
+    "prop-muscle-salt-napkin-01": {
+      "filePath": "public/references/props/prop-muscle-salt-napkin-01.png",
+      "description": "Lara's Drive-In canonical prop (prop-muscle-salt-napkin-01)"
+    },
+    "prop-green-diner-check-01": {
+      "filePath": "public/references/props/prop-green-diner-check-01.png",
+      "description": "Lara's Drive-In canonical prop (prop-green-diner-check-01)"
+    },
+    "prop-crisp-hundreds-01": {
+      "filePath": "public/references/props/prop-crisp-hundreds-01.png",
+      "description": "Grober Chevrolet — Showroom, Office & Harbor Blvd canonical prop (prop-crisp-hundreds-01)"
+    },
+    "prop-twine-clothes-bundle-01": {
+      "filePath": "public/references/props/prop-twine-clothes-bundle-01.png",
+      "description": "Santa Amelia Downtown — Bank, Cortez Men's Wear, Pawn Shop & Alley canonical prop (prop-twine-clothes-bundle-01)"
+    },
+    "prop-diplomatic-pouch-key-01": {
+      "filePath": "public/references/props/prop-diplomatic-pouch-key-01.png",
+      "description": "Palacio Nacional — Colonnade, State Salon & Study canonical prop (prop-diplomatic-pouch-key-01)"
+    },
+    "prop-natalie-leather-portfolio-01": {
+      "filePath": "public/references/props/prop-natalie-leather-portfolio-01.png",
+      "description": "Valverde Academy — Main Gates, Eucalyptus Quad & Brice Walkway canonical prop (prop-natalie-leather-portfolio-01)"
+    },
+    "prop-schuler-phi-beta-key-01": {
+      "filePath": "public/references/props/prop-schuler-phi-beta-key-01.png",
+      "description": "Valverde Academy — Dean Schuler's Office & Admin Corridor canonical prop (prop-schuler-phi-beta-key-01)"
+    },
+    "prop-freddie-charcoal-portfolio-01": {
+      "filePath": "public/references/props/prop-freddie-charcoal-portfolio-01.png",
+      "description": "Valverde Academy — Dean Schuler's Office & Admin Corridor canonical prop (prop-freddie-charcoal-portfolio-01)"
+    },
+    "prop-sears-suitcases-01": {
+      "filePath": "public/references/props/prop-sears-suitcases-01.png",
+      "description": "Harbour House — Cedar Foyer, Dining Room & Service Pantry canonical prop (prop-sears-suitcases-01)"
+    },
+    "prop-dong-calculus-notebook-01": {
+      "filePath": "public/references/props/prop-dong-calculus-notebook-01.png",
+      "description": "Harbour House — Cedar Foyer, Dining Room & Service Pantry canonical prop (prop-dong-calculus-notebook-01)"
+    },
+    "prop-roddie-vcr-unit-01": {
+      "filePath": "public/references/props/prop-roddie-vcr-unit-01.png",
+      "description": "Harbour House — Room 208 (Freddie & Roddie's Dorm) canonical prop (prop-roddie-vcr-unit-01)"
+    },
+    "prop-moog-modular-rack-01": {
+      "filePath": "public/references/props/prop-moog-modular-rack-01.png",
+      "description": "Harbour House — Room 204 (Lenny's Moog & Chess Sanctum) canonical prop (prop-moog-modular-rack-01)"
+    },
+    "prop-rosewood-chess-set-01": {
+      "filePath": "public/references/props/prop-rosewood-chess-set-01.png",
+      "description": "Harbour House — Room 204 (Lenny's Moog & Chess Sanctum) canonical prop (prop-rosewood-chess-set-01)"
+    },
+    "prop-gaudi-monograph-01": {
+      "filePath": "public/references/props/prop-gaudi-monograph-01.png",
+      "description": "Harbour House — Room 204 (Lenny's Moog & Chess Sanctum) canonical prop (prop-gaudi-monograph-01)"
+    },
+    "prop-calder-16mm-screen-01": {
+      "filePath": "public/references/props/prop-calder-16mm-screen-01.png",
+      "description": "Valverde Academy — Math, Humanities & Little Theater canonical prop (prop-calder-16mm-screen-01)"
+    },
+    "prop-palette-knife-01": {
+      "filePath": "public/references/props/prop-palette-knife-01.png",
+      "description": "Valverde Arts Building — North-Light Life Drawing Studio canonical prop (prop-palette-knife-01)"
+    },
+    "prop-schuler-easter-island-sketch-01": {
+      "filePath": "public/references/props/prop-schuler-easter-island-sketch-01.png",
+      "description": "Benjamin Levinson Theater Pavilion & Ocean Terrace canonical prop (prop-schuler-easter-island-sketch-01)"
+    },
+    "prop-platinum-card-accordion-01": {
+      "filePath": "public/references/props/prop-platinum-card-accordion-01.png",
+      "description": "Beverly Hills — Rodeo Drive, Guido's, Lorenzo's, Le Bistro & Hilton canonical prop (prop-platinum-card-accordion-01)"
+    },
+    "prop-soda-cans-toast-01": {
+      "filePath": "public/references/props/prop-soda-cans-toast-01.png",
+      "description": "Beverly Hills — Rodeo Drive, Guido's, Lorenzo's, Le Bistro & Hilton canonical prop (prop-soda-cans-toast-01)"
+    },
+    "prop-maroon-silk-necktie-01": {
+      "filePath": "public/references/props/prop-maroon-silk-necktie-01.png",
+      "description": "Galactic Pictures / Melody Tower & Hollywood Soundstage canonical prop (prop-maroon-silk-necktie-01)"
+    },
+    "prop-suite-1420-keycard-01": {
+      "filePath": "public/references/props/prop-suite-1420-keycard-01.png",
+      "description": "Galactic Pictures / Melody Tower & Hollywood Soundstage canonical prop (prop-suite-1420-keycard-01)"
+    },
+    "prop-steinway-score-notebook-01": {
+      "filePath": "public/references/props/prop-steinway-score-notebook-01.png",
+      "description": "Rosenfeld Bel-Air Estate, Freeway & Westwood Clinic (1976–1977) canonical prop (prop-steinway-score-notebook-01)"
+    },
+    "prop-silver-jaguar-xjs-01": {
+      "filePath": "public/references/props/prop-silver-jaguar-xjs-01.png",
+      "description": "Rosenfeld Bel-Air Estate, Freeway & Westwood Clinic (1976–1977) canonical prop (prop-silver-jaguar-xjs-01)"
+    },
+    "prop-rivera-quarrymen-canvas-01": {
+      "filePath": "public/references/props/prop-rivera-quarrymen-canvas-01.png",
+      "description": "Pacific Coast Highway, LACMA Gallery & Palisades Bluffs canonical prop (prop-rivera-quarrymen-canvas-01)"
+    },
+    "prop-white-orchids-box-01": {
+      "filePath": "public/references/props/prop-white-orchids-box-01.png",
+      "description": "Simpson Residence (View Park) & UCLA Law Moot Court canonical prop (prop-white-orchids-box-01)"
+    },
+    "prop-natalie-eight-portraits-01": {
+      "filePath": "public/references/props/prop-natalie-eight-portraits-01.png",
+      "description": "Simpson Residence (View Park) & UCLA Law Moot Court canonical prop (prop-natalie-eight-portraits-01)"
+    },
+    "prop-sarah-lawrence-trunk-01": {
+      "filePath": "public/references/props/prop-sarah-lawrence-trunk-01.png",
+      "description": "Simpson Residence (View Park) & UCLA Law Moot Court canonical prop (prop-sarah-lawrence-trunk-01)"
+    },
+    "prop-cabin-four-brass-key-01": {
+      "filePath": "public/references/props/prop-cabin-four-brass-key-01.png",
+      "description": "Highway 395, Mammoth Lakes, Bear Lodge & Sierra Granite Overlook canonical prop (prop-cabin-four-brass-key-01)"
+    },
+    "prop-captains-chair-oil-canvas-01": {
+      "filePath": "public/references/props/prop-captains-chair-oil-canvas-01.png",
+      "description": "New York City — Art Students League, Bleecker Stoop & Greenwich Village Walk-Up canonical prop (prop-captains-chair-oil-canvas-01)"
+    },
+    "prop-natalie-cream-letter-01": {
+      "filePath": "public/references/props/prop-natalie-cream-letter-01.png",
+      "description": "New York City — Art Students League, Bleecker Stoop & Greenwich Village Walk-Up canonical prop (prop-natalie-cream-letter-01)"
+    }
+  },
+  "keyframes": {
+    "fh-freddie-bedroom-master": {
+      "filePath": "renders/scene_001/keyframes/00.png",
+      "cutId": "00"
+    },
+    "fh-cut01-charcoal-tip": {
+      "filePath": "renders/scene_001/keyframes/01.png",
+      "cutId": "01"
+    },
+    "fh-cut02-overhead-drawing": {
+      "filePath": "renders/scene_001/keyframes/02.png",
+      "cutId": "02"
+    },
+    "fh-cut03-studies-hand": {
+      "filePath": "renders/scene_001/keyframes/03.png",
+      "cutId": "03"
+    },
+    "fh-cut04-kneaded-eraser": {
+      "filePath": "renders/scene_001/keyframes/04.png",
+      "cutId": "04"
+    },
+    "fh-cut05-sneeze": {
+      "filePath": "renders/scene_001/keyframes/05.png",
+      "cutId": "05"
+    },
+    "fh-cut06-floor-toss": {
+      "filePath": "renders/scene_001/keyframes/06.png",
+      "cutId": "06"
+    },
+    "fh-window-pov-01": {
+      "filePath": "renders/scene_001/keyframes/07.png",
+      "cutId": "07"
+    },
+    "fh-cut08-unplugged-ac": {
+      "filePath": "renders/scene_001/keyframes/08.png",
+      "cutId": "08"
+    },
+    "fh-cut09-nightstand-meds": {
+      "filePath": "renders/scene_001/keyframes/09.png",
+      "cutId": "09"
+    },
+    "fh-mamas-bedroom-packing": {
+      "filePath": "renders/scene_001/keyframes/10A.png",
+      "cutId": "10A"
+    },
+    "fh-cut10b-irene-calling": {
+      "filePath": "renders/scene_001/keyframes/10B.png",
+      "cutId": "10B"
+    },
+    "fh-cut10c-doorway-hall": {
+      "filePath": "renders/scene_001/keyframes/10C.png",
+      "cutId": "10C"
+    },
+    "fh-cut10d-hallway-boombox": {
+      "filePath": "renders/scene_001/keyframes/10D.png",
+      "cutId": "10D"
+    },
+    "fh-cut11a-sisters-room": {
+      "filePath": "renders/scene_001/keyframes/11A.png",
+      "cutId": "11A"
+    },
+    "fh-cut11b-pilot-snoopy": {
+      "filePath": "renders/scene_001/keyframes/11B.png",
+      "cutId": "11B"
+    },
+    "fh-cut12-freddie-wry-smile": {
+      "filePath": "renders/scene_001/keyframes/12.png",
+      "cutId": "12"
+    }
+  }
+}

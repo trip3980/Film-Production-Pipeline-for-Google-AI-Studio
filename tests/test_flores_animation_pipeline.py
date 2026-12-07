@@ -50,7 +50,8 @@ class FloresAnimationPipelineTests(unittest.TestCase):
                 voice_continuity_strategy=pipeline.VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM
             ),
         )
-        self.assertIn("zero generated speech; continuous Freddie master voice-over stem is mixed in post", ext_prompt)
+        self.assertIn("zero generated speech; continuous narrator master voice-over stem is mixed in post", ext_prompt)
+        self.assertNotIn("Freddie", ext_prompt)
         self.assertNotIn("Mom says bad sinuses", ext_prompt)
 
         # Inline locked timbre injects Freddie's full 17yo congested vocal identity
@@ -164,15 +165,31 @@ class FloresAnimationPipelineTests(unittest.TestCase):
         ]
         self.assertEqual(kitchen_scenes, [6, 10, 18, 23, 101, 113, 120])
 
-        # Audit all 135 scenes for prompt guardrails and zero continuity warnings
+        # Audit all 135 scenes for no-cut-in clamping, anonymous descriptor expansion, and zero continuity warnings
+        allowed_scales = {
+            pipeline.ShotScale.WIDE,
+            pipeline.ShotScale.MEDIUM_WIDE,
+            pipeline.ShotScale.MEDIUM,
+            pipeline.ShotScale.MEDIUM_CLOSE,
+        }
         for num in range(1, 136):
             cuts = pipeline.compile_scene_shot_list(num)
             audit = pipeline.audit_scene_continuity(cuts)
             self.assertEqual(audit["scale_step_warnings"], [], f"Scene {num} had scale warnings")
             self.assertEqual(audit["voice_profile_warnings"], [], f"Scene {num} had voice warnings")
             for cut in cuts:
+                self.assertIn(cut.shot_scale, allowed_scales, f"Scene {num} {cut.cut_id} emitted cut-in scale")
+                self.assertNotEqual(cut.composition, "tactile_insert")
+                self.assertNotIn(cut.framing_lens, {"65mm", "85mm"})
                 compiled = pipeline.compile_15s_cut_prompt(cut, [cut.single_keyframe_ref])
                 self.assertTrue(compiled.startswith("15-second"))
+                if cut.character_look_refs:
+                    self.assertEqual(compiled.count("Cast visuals:"), 1)
+                if num == 30:
+                    self.assertIn("Callen's Probate Law Office", compiled)
+                refs = pipeline.resolve_cut_reference_files(num, cut)
+                self.assertTrue(refs["room_file_path"].endswith(".png"))
+                self.assertTrue(refs["rendered_clip_file_path"].endswith(f"{cut.cut_id}.mp4"))
 
     def test_screenplay_hazard_sanitizer_neutralizes_banned_tokens(self) -> None:
         raw = (
@@ -227,8 +244,286 @@ class FloresAnimationPipelineTests(unittest.TestCase):
         rc = pipeline.main(["--scene", "1", "--export-manifest", "bad\npath.json"])
         self.assertEqual(rc, 1)
 
+    def test_v120_no_cut_in_guard_descriptor_expansion_png_crop_and_trims(self) -> None:
+        # 1. Cut-in scale rejected when allow_cut_ins=False
+        cut_in = pipeline.CutAnimationSpec(
+            "CI-01",
+            "Disallowed Cut-In",
+            "fh-ci-01",
+            "Locked close-up on hand turning brass key.",
+            shot_scale=pipeline.ShotScale.CLOSE_UP,
+            framing_lens="65mm",
+            composition="tactile_insert",
+        )
+        with self.assertRaises(pipeline.PipelineValidationError):
+            pipeline.compile_15s_cut_prompt(cut_in, ["fh-ci-01"])
+
+        # 2. v1.3.0: Cast visuals defined strictly once per cut while quoted spoken_line stays verbatim
+        cut_11a = next(c for c in pipeline.SCENE_01_17_CUTS if c.cut_id == "11A")
+        prompt_11a = pipeline.compile_15s_cut_prompt(cut_11a, [cut_11a.single_keyframe_ref])
+        lorene_desc = pipeline.CHARACTER_REFERENCE_BIBLE["lorene"].visual_descriptor.rstrip(".")
+        esperanza_desc = pipeline.CHARACTER_REFERENCE_BIBLE["esperanza"].visual_descriptor.rstrip(".")
+        self.assertEqual(prompt_11a.count("Cast visuals:"), 1)
+        self.assertEqual(prompt_11a.count(lorene_desc), 1)
+        self.assertEqual(prompt_11a.count(esperanza_desc), 1)
+        self.assertIn('"Just the pilot one, Mama!', prompt_11a)
+
+        # 3. 1/24s frame snapping & CLI trim parsing
+        self.assertAlmostEqual(pipeline.snap_to_frame_24(0.51), 12 / 24, places=6)
+        parsed_trims = pipeline.parse_cli_trims(["0=0.5:12.5", "1=:14.0"])
+        self.assertAlmostEqual(parsed_trims[0][0] or 0.0, 0.5, places=6)
+        self.assertAlmostEqual(parsed_trims[0][1] or 0.0, 12.5, places=6)
+        self.assertIsNone(parsed_trims[1][0])
+        self.assertAlmostEqual(parsed_trims[1][1] or 0.0, 14.0, places=6)
+
+        # 4. PNG <28-luma top/bottom letterbox bar auto-cropper
+        import struct
+        import zlib
+
+        def make_test_png(w: int, h: int, bar_rows: int) -> bytes:
+            rows = []
+            for y in range(h):
+                rgb = (10, 10, 10) if (y < bar_rows or y >= h - bar_rows) else (180, 150, 110)
+                rows.append(b"\x00" + bytes(rgb) * w)
+            raw = b"".join(rows)
+
+            def chunk(tag: bytes, payload: bytes) -> bytes:
+                return (
+                    struct.pack(">I", len(payload))
+                    + tag
+                    + payload
+                    + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+                )
+
+            return (
+                b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b"")
+            )
+
+        cropped_bytes, crop_meta = pipeline.auto_crop_png_letterbox_bars(make_test_png(32, 20, 3), 28)
+        self.assertTrue(crop_meta["cropped"])
+        self.assertEqual(crop_meta["top_rows_removed"], 3)
+        self.assertEqual(crop_meta["bottom_rows_removed"], 3)
+        self.assertEqual(crop_meta["cropped_height"], 14)
+        self.assertTrue(cropped_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg/ffprobe not installed in environment",
+    )
+    def test_e2e_trim_lipsync_lock_and_edge_to_edge_4k_crop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            lipsync_clip = tmp / "cut11a_lipsync.mp4"
+            master_out = tmp / "scene01_trimmed_4k.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=teal:s=640x360:r=24:d=1.0",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1.0",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-ac", "2", str(lipsync_clip),
+                ],
+                check=True,
+            )
+            report = pipeline.master_animated_clips_to_4k_24fps(
+                [lipsync_clip],
+                master_out,
+                preset="ultrafast",
+                cel_cadence=pipeline.CelCadence.ADAPTIVE_TWOS,
+                motion_tighten_factor=1.08,
+                clip_trims={0: (0.25, 0.75)},
+                clip_speech_modes={0: pipeline.SpeechMode.ONSCREEN_LIP_SYNC},
+            )
+            self.assertEqual(report["width"], 3840)
+            self.assertEqual(report["height"], 2160)
+            # Trimmed 0.25 -> 0.75 = 0.50s, and ONSCREEN_LIP_SYNC locks speed to 1.0x + ONES_24FPS (fps=24)
+            self.assertAlmostEqual(report["duration_sec"], 0.50, delta=0.08)
+            self.assertIn(",fps=24,", report["filter_complex"])
+            self.assertNotIn("mpdecimate", report["filter_complex"])
+
+    def test_v130_coverage_reels_script_beats_and_edl_cli_export(self) -> None:
+        s30 = pipeline.resolve_screenplay_scene(30)
+        self.assertGreaterEqual(len(s30.script_beats), 8)
+        self.assertEqual(pipeline.resolve_default_plan_mode(s30), pipeline.PlanMode.COVERAGE_REELS)
+
+        bundle = pipeline.compile_scene_coverage_reels_and_edl(30)
+        self.assertEqual(bundle["distinct_speaker_ids"], ["callen", "freddie"])
+        self.assertEqual(bundle["wide_master_reel"]["reelType"], "WIDE_MASTER")
+        self.assertEqual(len(bundle["character_reels"]), 2)
+        for char_reel in bundle["character_reels"]:
+            roles = [c["clipRole"] for c in char_reel["clips"]]
+            self.assertIn("dialogue_chunk", roles)
+            self.assertIn("listening_reaction", roles)
+            for clip in char_reel["clips"]:
+                self.assertEqual(len(clip["imageReferences"]), 1)
+
+        edl = bundle["edl"]
+        self.assertGreaterEqual(len(edl["events"]), len(s30.script_beats))
+        for ev in edl["events"]:
+            self.assertAlmostEqual(ev["inSec"] * 24, round(ev["inSec"] * 24), places=4)
+            self.assertAlmostEqual(ev["outSec"] * 24, round(ev["outSec"] * 24), places=4)
+            if ev["speechMode"] == pipeline.SpeechMode.ONSCREEN_LIP_SYNC.value:
+                self.assertEqual(ev["motionTighten"], 1.0)
+                self.assertEqual(ev["celCadence"], pipeline.CelCadence.ONES_24FPS.value)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            edl_out = Path(tmpdir) / "scene_030_edl.json"
+            manifest_out = Path(tmpdir) / "scene_030_manifest.json"
+            rc = pipeline.main(
+                [
+                    "--scene",
+                    "30",
+                    "--plan-mode",
+                    "COVERAGE_REELS",
+                    "--export-edl",
+                    str(edl_out),
+                    "--export-manifest",
+                    str(manifest_out),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(edl_out.is_file())
+            self.assertTrue(manifest_out.is_file())
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg/ffprobe not installed in environment",
+    )
+    def test_v130_e2e_edl_mastering_1_24s_slices_lipsync_lock_and_speaker_vo_tracks(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            master_plate = tmp / "S030-MASTER-C00.mp4"
+            callen_plate = tmp / "S030-CALLEN-C00.mp4"
+            freddie_plate = tmp / "S030-FREDDIE-C00.mp4"
+            freddie_vo = tmp / "freddie_vo_master.wav"
+            edl_path = tmp / "scene_030_mini_edl.json"
+            out_mp4 = tmp / "scene_030_edl_master_4k.mp4"
+
+            for clip_p, color_name, freq in (
+                (master_plate, "darkslateblue", 180),
+                (callen_plate, "darkolivegreen", 320),
+                (freddie_plate, "saddlebrown", 420),
+            ):
+                subprocess.run(
+                    [
+                        "ffmpeg", "-nostdin", "-y", "-v", "error",
+                        "-f", "lavfi", "-i", f"color=c={color_name}:s=640x360:r=24:d=2.0",
+                        "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration=2.0",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-ac", "2", str(clip_p),
+                    ],
+                    check=True,
+                )
+
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=1.5",
+                    str(freddie_vo),
+                ],
+                check=True,
+            )
+
+            mini_edl = {
+                "version": "1.3.0",
+                "planMode": "COVERAGE_REELS",
+                "sceneNumber": 30,
+                "fps": 24,
+                "resolution": "3840x2160",
+                "events": [
+                    {
+                        "editIndex": 0,
+                        "beatId": "S030-B01",
+                        "sliceRole": "master_establish",
+                        "reelId": "S030-REEL-MASTER",
+                        "clipIndex": 0,
+                        "globalClipIndex": 0,
+                        "clipId": "S030-MASTER-C00",
+                        "clipFile": str(master_plate),
+                        "inSec": 0.0,
+                        "outSec": 0.5,
+                        "speakerId": None,
+                        "speechMode": "silent",
+                    },
+                    {
+                        "editIndex": 1,
+                        "beatId": "S030-B02",
+                        "sliceRole": "spoken_turn",
+                        "reelId": "S030-REEL-CALLEN",
+                        "clipIndex": 0,
+                        "globalClipIndex": 1,
+                        "clipId": "S030-CALLEN-C00",
+                        "clipFile": str(callen_plate),
+                        "inSec": 0.25,
+                        "outSec": 0.75,
+                        "speakerId": "callen",
+                        "speechMode": "onscreen_lip_sync",
+                    },
+                    {
+                        "editIndex": 2,
+                        "beatId": "S030-B03",
+                        "sliceRole": "spoken_turn",
+                        "reelId": "S030-REEL-FREDDIE",
+                        "clipIndex": 0,
+                        "globalClipIndex": 2,
+                        "clipId": "S030-FREDDIE-C00",
+                        "clipFile": str(freddie_plate),
+                        "inSec": 0.5,
+                        "outSec": 1.0,
+                        "speakerId": "freddie",
+                        "speechMode": "offscreen_voiceover",
+                    },
+                ],
+            }
+            edl_path.write_text(json.dumps(mini_edl, indent=2), encoding="utf-8")
+
+            rc = pipeline.main(
+                [
+                    "--edl",
+                    str(edl_path),
+                    "--output",
+                    str(out_mp4),
+                    "--preset",
+                    "ultrafast",
+                    "--cel-cadence",
+                    "adaptive_twos",
+                    "--motion-tighten",
+                    "1.08",
+                    "--vo-tracks",
+                    f"freddie={freddie_vo}",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_mp4.is_file())
+
+            report = pipeline.master_animated_clips_to_4k_24fps(
+                edl=edl_path,
+                output_path=out_mp4,
+                preset="ultrafast",
+                cel_cadence=pipeline.CelCadence.ADAPTIVE_TWOS,
+                motion_tighten_factor=1.08,
+                vo_tracks_by_speaker={"freddie": freddie_vo},
+            )
+            self.assertEqual(report["width"], 3840)
+            self.assertEqual(report["height"], 2160)
+            self.assertEqual(report["edl_event_count"], 3)
+            self.assertEqual(report["external_vo_stems_mixed"], 1)
+            # Event 1 (onscreen_lip_sync) must lock to 1.0x + fps=24 (no PTS/1.0800, no mpdecimate)
+            v1_chain = next(
+                c for c in report["filter_complex"].split(";") if c.endswith("[v1]")
+            )
+            self.assertIn(",fps=24,", v1_chain)
+            self.assertNotIn("PTS/1.0800", v1_chain)
+            self.assertNotIn("mpdecimate", v1_chain)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 

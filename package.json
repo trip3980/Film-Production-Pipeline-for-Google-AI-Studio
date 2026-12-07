@@ -1,0 +1,34 @@
+{
+  "name": "film-production-pipeline-for-google-ai-studio",
+  "description": "Film Production Pipeline for Google AI Studio — 135-scene shot-decision compiler, locked-camera 2D prompt validator, and 4K 24fps FFmpeg mastering pipeline",
+  "license": "Apache-2.0",
+  "private": true,
+  "version": "1.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "clean": "rm -rf dist public/__pycache__ tests/__pycache__ .playwright-cli",
+    "lint": "tsc --noEmit",
+    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts && python3 -B -m unittest discover -s tests -v"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}

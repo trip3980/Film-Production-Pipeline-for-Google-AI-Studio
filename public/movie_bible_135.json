@@ -1,5 +1,44 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
+  "engineeringProtocol": {
+    "strict4k15s24fpsOnly": true,
+    "currentSceneNumber": 3,
+    "approvedScenes": {
+      "1": {
+        "status": "LOCKED_APPROVED",
+        "locationKey": "fh_freddie_bedroom",
+        "canonicalRoomRef": "fh-freddie-bedroom-4walls-01",
+        "approvedCharacterRefs": [
+          "look-freddie-17-barrio-tee-01",
+          "look-irene-navy-suit-01",
+          "look-lorene-12-travel-01"
+        ],
+        "approvedPropRefs": [
+          "fh-vine-charcoal-sketch-01",
+          "fh-kneaded-eraser-01",
+          "fh-kleenex-box-01",
+          "fh-wall-ac-unplugged-01",
+          "fh-freddie-desk-window-01",
+          "fh-prop-grocery-sack-01",
+          "fh-prop-tissue-box-01",
+          "fh-prop-mamas-suitcase-01"
+        ]
+      },
+      "2": {
+        "status": "LOCKED_APPROVED",
+        "locationKey": "sa_high_art_room",
+        "canonicalRoomRef": "loc-sa-high-art-room-01",
+        "approvedCharacterRefs": [
+          "look-freddie-17-barrio-tee-01",
+          "look-landesman-art-teacher-01"
+        ],
+        "approvedPropRefs": [
+          "fh-vine-charcoal-sketch-01",
+          "prop-savon-pasteup-board-01"
+        ]
+      }
+    }
+  },
   "characters": {
     "freddie_barrio": {
       "key": "freddie_barrio",
@@ -1137,14 +1176,22 @@
           "speakerId": "freddie",
           "speechMode": "offscreen_voiceover",
           "line": "If you've never spent July in Santa Amelia, California, with a summer head cold and the air conditioner unplugged, you haven't missed much.",
-          "action": "July heat shimmers outside the open casement window while weighted sketch paper stirs at the desk corner."
+          "action": "July heat shimmers outside the open casement window past the desk chair while weighted sketch paper stirs at the desk corner.",
+          "cutawayTier": "OPTIONAL_MOTIF",
+          "saySeeTrigger": "July in Santa Amelia, California",
+          "bridgePurpose": "Visualizes blinding barrio summer glare outside the casement window without exposing an empty desk chair.",
+          "referenceHighlightRef": "fh-window-pov-01"
         },
         {
           "beatId": "S001-B03",
           "speakerId": "freddie",
           "speechMode": "offscreen_voiceover",
           "line": "Even healthy, air conditioning stuffs me right up. Mom says bad sinuses are the one heirloom the Flores family brought intact across the border.",
-          "action": "Unplugged wall A/C cord hangs coiled beside three amber pharmacy bottles and nasal sprays on the nightstand."
+          "action": "Unplugged wall A/C cord hangs coiled beside three amber pharmacy bottles and nasal sprays on the nightstand.",
+          "cutawayTier": "OPTIONAL_MOTIF",
+          "saySeeTrigger": "air conditioner unplugged / bad sinuses",
+          "bridgePurpose": "Grounds Freddie's voiceover in tactile family artifacts: coiled A/C plug and Irene's lined-up cold remedies.",
+          "referenceHighlightRef": "fh-wall-ac-unplugged-01"
         },
         {
           "beatId": "S001-B04",
@@ -1507,7 +1554,60 @@
       "dialogueLine": null,
       "insertPropDetail": "Aviator Snoopy tumbling across vibrating cabin carpet between two pairs of children's shoes while Jose and Irene's fingers lock white-knuckled.",
       "closingCoda": null,
-      "scriptHazardNote": "Sanitizes 'lazily', 'calmly', and 'GRADUALLY' into sharp real-time physical beats."
+      "scriptHazardNote": "Sanitizes 'lazily', 'calmly', and 'GRADUALLY' into sharp real-time physical beats.",
+      "scenePacingMode": "CRISIS_MONTAGE",
+      "scriptBeats": [
+        {
+          "beatId": "S014-B01",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "Dimmed night-flight cabin hums above the amber city grid outside the oval window with soft-focus blurred passengers seated in background rows as water in a plastic tray cup trembles in tight concentric rings.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] calm dimmed cabin hum over amber city grid -> Stage 2 [4.50s-10.50s] tray-cup water shivers in tight concentric rings -> Stage 3 [10.50s-15.00s] hard metallic airframe shudder rattles seatbacks"
+        },
+        {
+          "beatId": "S014-B02",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "In the dimmed tri-jet aisle with soft-focus blurred passengers behind her, a uniformed flight attendant checks overhead latches in routine calm, freezes in sudden alarm at a sharp drop beneath the floorboards, and grips a seatback headrest in silent dread.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] routine calm aisle check -> Stage 2 [4.50s-10.50s] sudden alarm as floor drops -> Stage 3 [10.50s-15.00s] white-knuckled dread gripping seatback headrest"
+        },
+        {
+          "beatId": "S014-B03",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "In their window row, Esperanza and Lorene sit buckled side by side with their shoes suspended above the vibrating cabin carpet as Esperanza wraps both arms around Lorene's shoulders.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] sisters peering toward oval window -> Stage 2 [4.50s-10.50s] sudden jolt lifts their shoes above vibrating carpet -> Stage 3 [10.50s-15.00s] Esperanza locks both arms tight around Lorene"
+        },
+        {
+          "beatId": "S014-B04",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "As the cabin pitches steeply, the single goggled white plush pilot beagle slips from Lorene's lap, drops cleanly onto the vibrating cabin carpet beside her white ankle socks, and slides to rest against the metal seat track.",
+          "cutawayTier": "CORE",
+          "referenceHighlightRef": "fh-aviator-snoopy-01",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] goggled white plush pilot beagle balanced on Lorene's lap -> Stage 2 [4.50s-10.50s] plush beagle slips and drops onto cabin carpet -> Stage 3 [10.50s-15.00s] plush beagle settles motionless beside vibrating seat rail"
+        },
+        {
+          "beatId": "S014-B05",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "Across the aisle row, Jose taps twice against Irene's knuckles over her snapped rosary purse before their fingers lock white-knuckled together as the overhead cabin lamps snap dark.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] Jose's oil-creased thumb taps Irene's knuckles twice -> Stage 2 [4.50s-10.50s] fingers lock white-knuckled around rosary purse -> Stage 3 [10.50s-15.00s] overhead cabin lamps snap dark"
+        },
+        {
+          "beatId": "S014-B06",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "In amber emergency aisle glow with blurred cabin silhouettes behind them, Jose braces his corded mechanic forearm firmly across Irene's chest and holds fast in silence into the steep descent.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] amber emergency strips illuminate row -> Stage 2 [4.50s-10.50s] Jose braces corded forearm across Irene's chest -> Stage 3 [10.50s-15.00s] Irene presses both hands over his forearm in silent stillness"
+        }
+      ]
     },
     {
       "sceneNumber": 15,
@@ -1525,7 +1625,34 @@
       "dialogueLine": null,
       "insertPropDetail": "Amber-orange horizon reflection pulsing once across dark industrial hillside scrub before straight editorial cut.",
       "closingCoda": null,
-      "scriptHazardNote": "Replaces SMASH CUT TO with straight cut."
+      "scriptHazardNote": "Replaces SMASH CUT TO with straight cut.",
+      "scenePacingMode": "CRISIS_MONTAGE",
+      "scriptBeats": [
+        {
+          "beatId": "S015-B01",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "Wide nocturnal industrial hills north of Mexico City stand dark and motionless beneath a low heavy cloud ceiling.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] dark industrial ridge under low cloud deck -> Stage 2 [4.50s-10.50s] distant wing strobes pierce cloud base -> Stage 3 [10.50s-15.00s] strobes angle sharply toward black ridge"
+        },
+        {
+          "beatId": "S015-B02",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "Tiny distant aircraft wing lights descend steeply across the night sky and drop cleanly out of sight behind the black industrial ridge.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] tiny wing lights descending -> Stage 2 [4.50s-10.50s] wing lights drop behind black ridge out of sight -> Stage 3 [10.50s-15.00s] half-beat of pitch-black silence along ridge crest"
+        },
+        {
+          "beatId": "S015-B03",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "A silent sheet of amber-orange flame blooms behind the dark ridge, illuminating the underside of the low clouds without sound.",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] dark ridge silhouette -> Stage 2 [4.50s-10.50s] silent orange flame blooms against low cloud belly -> Stage 3 [10.50s-15.00s] amber horizon glow holds across hillside scrub"
+        }
+      ]
     },
     {
       "sceneNumber": 16,
@@ -1585,7 +1712,31 @@
       "dialogueLine": "Funny what your hands do when your head stops working. You pour milk. You cut cake. Like if you act normal hard enough, somebody'll walk in the back door.",
       "insertPropDetail": "Full Kraft glass of milk and untouched iced coffee-cake square resting two feet from Jose's empty wooden Captain's Chair.",
       "closingCoda": "Freddie pushes back his side chair and walks out under the humming stove clock.",
-      "scriptHazardNote": "Sanitizes 'Slowly sets' into deliberate real-time placement."
+      "scriptHazardNote": "Sanitizes 'Slowly sets' into deliberate real-time placement.",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD",
+      "scriptBeats": [
+        {
+          "beatId": "S018-B01",
+          "speakerId": "freddie",
+          "speechMode": "offscreen_voiceover",
+          "line": "Funny what your hands do when your head stops working. You pour milk. You cut cake. Like if you act normal hard enough, somebody'll walk in the back door.",
+          "action": "Under the humming kitchen wall clock beside Jose's empty wooden Captain's Chair, Freddie pours cold milk into a Kraft jar glass, slices a square of iced coffee cake onto a saucer, and sets his fork down untouched.",
+          "referenceHighlightRef": "fh-captains-chair-01",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] Freddie pours cold milk into Kraft jar glass -> Stage 2 [4.50s-10.50s] slices coffee cake onto saucer beside empty Captain's Chair -> Stage 3 [10.50s-15.00s] sets fork down untouched and stares in stillness"
+        },
+        {
+          "beatId": "S018-B02",
+          "speakerId": null,
+          "speechMode": "none",
+          "line": null,
+          "action": "The full Kraft jar glass of milk and untouched coffee-cake square rest motionless on the scarred oak table two feet from Jose's empty curved-arm Captain's Chair as Freddie pushes back his side chair and walks out of frame.",
+          "cutawayTier": "OPTIONAL_MOTIF",
+          "saySeeTrigger": "somebody'll walk in the back door",
+          "bridgePurpose": "Grave of the Fireflies Ma pillow-shot holding on untouched domestic food beside Jose's empty Captain's Chair.",
+          "referenceHighlightRef": "fh-kraft-jar-glass-01",
+          "threeStageArc": "Stage 1 [0.00s-4.50s] Freddie sits motionless before untouched milk and cake -> Stage 2 [4.50s-10.50s] Freddie rises and walks cleanly out of frame -> Stage 3 [10.50s-15.00s] empty kitchen holds on untouched milk and Captain's Chair"
+        }
+      ]
     },
     {
       "sceneNumber": 19,
@@ -1605,7 +1756,8 @@
       "dialogueLine": null,
       "insertPropDetail": "Unplugged chrome curling iron resting neatly on the wooden bureau beside Esperanza's hairbrush.",
       "closingCoda": "Freddie retreats into the hall, leaving the bedroom light burning.",
-      "scriptHazardNote": "Avoids duplicate Snoopy quantifier phrasing."
+      "scriptHazardNote": "Avoids duplicate Snoopy quantifier phrasing.",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD"
     },
     {
       "sceneNumber": 20,
@@ -1625,7 +1777,8 @@
       "dialogueLine": "Mama! Papa!",
       "insertPropDetail": "Three dime-store school photo frames sitting undisturbed on the wooden bureau in pale streetlight.",
       "closingCoda": null,
-      "scriptHazardNote": "Replaces DISSOLVE TO and 'slowly pales' with straight cut."
+      "scriptHazardNote": "Replaces DISSOLVE TO and 'slowly pales' with straight cut.",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD"
     },
     {
       "sceneNumber": 21,
@@ -1645,7 +1798,8 @@
       "dialogueLine": "For one crazy minute, I didn't know whose room I was in. Then I knew. I was alone in that house. And I always would be.",
       "insertPropDetail": "Freddie's open hand resting flat on Irene's sunlit linen pillowcase.",
       "closingCoda": null,
-      "scriptHazardNote": ""
+      "scriptHazardNote": "",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD"
     },
     {
       "sceneNumber": 22,
@@ -1726,7 +1880,8 @@
       "dialogueLine": null,
       "insertPropDetail": "Torn charcoal forearm halves settling inside the brown paper sack beside Jose's worn vinyl address book.",
       "closingCoda": null,
-      "scriptHazardNote": "Sanitizes 'Slowly, deliberately' into decisive real-time tear."
+      "scriptHazardNote": "Sanitizes 'Slowly, deliberately' into decisive real-time tear.",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD"
     },
     {
       "sceneNumber": 26,
@@ -1747,7 +1902,8 @@
       "dialogueLine": "Tan valiente, como un hombre.",
       "insertPropDetail": "Four small bronze urns glistening with droplets of holy water beside mossy carved stone.",
       "closingCoda": null,
-      "scriptHazardNote": "Sanitizes 'quietly' into hushed graveside stillness."
+      "scriptHazardNote": "Sanitizes 'quietly' into hushed graveside stillness.",
+      "scenePacingMode": "CONTEMPLATIVE_HOLD"
     },
     {
       "sceneNumber": 27,
@@ -1853,7 +2009,11 @@
           "speakerId": "freddie",
           "speechMode": "offscreen_voiceover",
           "line": "Quarter of a million cash right off the top from Mom's quarters in those airport machines, plus fifteen million Callen was suing West Coastal for -- at least a million-five guaranteed if we settled out of court.",
-          "action": "Callen taps two thick manila airline-claim folders beside his brass desk clock."
+          "action": "Callen taps two thick manila airline-claim folders beside his brass desk clock.",
+          "cutawayTier": "OPTIONAL_MOTIF",
+          "saySeeTrigger": "Mom's quarters in those airport machines / fifteen million Callen was suing West Coastal for",
+          "bridgePurpose": "Bridges Freddie's voiceover arithmetic onto the physical probate and airline-claim folders on Callen's mahogany blotter.",
+          "referenceHighlightRef": "prop-probate-folders-watch-01"
         },
         {
           "beatId": "S030-B04",
@@ -1923,7 +2083,11 @@
           "speakerId": "freddie",
           "speechMode": "offscreen_voiceover",
           "line": "I didn't have the heart to tell him why I hadn't spent ten bucks in a month. Staying locked inside watching daytime reruns is cheap. Especially after the newspapers printed how much my dead family was worth.",
-          "action": "Freddie picks up Grober's card between two fingers and gazes out the dusty second-story window."
+          "action": "Freddie picks up Grober's card between two fingers and gazes out the dusty second-story window past the desk chairs.",
+          "cutawayTier": "OPTIONAL_MOTIF",
+          "saySeeTrigger": "watching daytime reruns / newspapers printed how much my dead family was worth",
+          "bridgePurpose": "Visualizes Freddie's self-imposed isolation through the dusty downtown window sightline as he holds Grober's card.",
+          "referenceHighlightRef": "prop-grober-card-01"
         }
       ]
     },
@@ -2085,7 +2249,7 @@
         "grober"
       ],
       "establishingBeat": "Beefy salesman George Fleischer refuses to unlock the Corvette for Freddie and tells him used junkers are out back by the alley.",
-      "stagingActionBeat": "Smiling dangerously, Freddie plucks one crisp hundred-dollar bill from his fan of five, rips it methodically into eighths, tosses the green confetti into the air, presses Callen's card into George's palm, and greets owner Andy Grober.",
+      "stagingActionBeat": "Smiling dangerously, Freddie plucks one crisp hundred-dollar bill from his fan of five, rips it methodically into eighths, tosses the green confetti into the air so it flutters down onto George's polished shoes, presses Callen's card into George's palm, and greets owner Andy Grober.",
       "dialogueSpeakerId": "freddie",
       "dialogueMode": "onscreen_lip_sync",
       "dialogueLine": "Confetti. Now you walk back there and get Mr. Grober. Oh, yeah -- tell him Mister Flores is waiting.",
@@ -2126,7 +2290,7 @@
           "speakerId": "freddie",
           "speechMode": "onscreen_lip_sync",
           "line": "Confetti. Now you walk back there and get Mr. Grober. Tell him I came in to buy this car and you wouldn't unlock the door. Oh, yeah -- tell him Mister Flores is waiting.",
-          "action": "Freddie tosses the shredded green confetti above the Corvette hood and presses Callen's engraved card into George's slack palm."
+          "action": "Freddie tosses the shredded green confetti above the Corvette hood so it flutters down onto George's polished shoes, then presses Callen's engraved card into George's slack palm."
         },
         {
           "beatId": "S038-B06",

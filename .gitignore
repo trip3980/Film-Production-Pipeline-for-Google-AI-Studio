@@ -16,3 +16,4 @@ venv/
 *.tmp.mp4
 *.tmp.*
 renders/
+production_drive/

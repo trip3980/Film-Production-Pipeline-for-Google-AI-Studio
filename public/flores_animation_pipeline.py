@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Film Production Pipeline for Google AI Studio — Python CLI & Mastering Engine (v1.3.0).
+"""Film Production Pipeline for Google AI Studio — Python CLI & Mastering Engine (v1.4.0).
 
 Single-sources the 135-scene screenplay, 32 character look sheets, and 28 master
 locations from ``movie_bible_135.json`` and symbolic asset bindings from
 ``reference_manifest.json`` alongside the TypeScript workbench.
 
-Key v1.3.0 capabilities (building on v1.2.0):
-  1. Single-Mention ``Cast visuals:`` Line (Define Once, Never Repeat):
-     Resolves ``cut.character_look_refs`` against ``CHARACTER_REFERENCE_BIBLE`` and emits
-     a single concise ``Cast visuals: Freddie = [descriptor]; Callen = [descriptor].``
-     line once per cut without repeating 35-word wardrobe blocks across ``action_prompt``,
-     ``depth_staging``, or ``timed_beats`` or mangling location names like
-     ``"Callen's Probate Law Office"``.
-  2. Multi-Line ``script_beats`` Support in ``movie_bible_135.json``:
-     Preserves full multi-speaker dialogue turns (``beat_id``, ``speaker_id``,
-     ``speech_mode``, ``line``, ``action``) with summary-field fallback.
-  3. Coverage-by-Character Mode (``PlanMode.COVERAGE_REELS`` | ``PlanMode.INTERCUT_TIMELINE``):
-     Groups multi-speaker dialogue scenes into a locked Wide Master Reel, per-speaker
-     15s-chunked Character Coverage Reels (+ 1-2 silent 15s reaction plates, strictly
-     ``len(image_references) == 1``), and a ``1/24``s-aligned Straight-Cut Intercut EDL
-     (``edl.json``).
-  4. ``--edl <edl.json>`` 4K 24fps Mastering & Per-Speaker ``--vo-tracks``:
-     Slices exact ``1/24``s ``trim``/``atrim`` segments from each speaker's 15s coverage
-     clips, joins them with straight cuts at ``3840x2160 @ 24fps``, mixes continuous
-     per-speaker ``--vo-tracks`` stems, and locks ``motion_tighten=1.0`` + ``ONES_24FPS``
-     (``fps=24``) on ``onscreen_lip_sync`` segments.
+Key v1.4.0 capabilities (building on v1.3.1, v1.3.0 & v1.2.0):
+  1. Dual Editorial Reference Model (``EditorialLens.JUNO`` + ``EditorialLens.GRAVE_OF_THE_FIREFLIES``):
+     Pairs *Juno* (sharp dialogue turns, deadpan teen reactions) with *Grave of the Fireflies*
+     (memory-carrying domestic objects, restrained crisis framing, ``CONTEMPLATIVE_HOLD`` *Ma*
+     aftermath beats) with strict non-fabricated timecode disclosure.
+  2. Continuous 15s 3-Stage Scrubbing Rolls & Multi-Slice EDL Reuse:
+     Compiles 15.0s raw takes as 3-stage progressions (``Stage 1 -> Stage 2 -> Stage 3``)
+     with 6-12 frame (``0.25s-0.50s``) head/tail handles, allowing ``edl.json`` to slice
+     multiple non-overlapping ``inSec -> outSec`` segments from the same ``clipIndex``.
+  3. ``ScenePacingMode`` & Flight 245 ``CRISIS_MONTAGE`` Fragmentation (Scenes 14-15):
+     Separates 15.0s raw camera roll from editorial cut rhythm: ``STANDARD_DIALOGUE``
+     (``2.5s-6.5s``), ``CRISIS_MONTAGE`` (``1.5s-3.5s``), ``CONTEMPLATIVE_HOLD`` (``8.0s-14.5s``).
+  4. Purposeful Bridge Cutaway Tiers, Empty-Chair POV Guard & Completed-Movement Physics Guard:
+     Tags ``CORE`` vs ``OPTIONAL_MOTIF`` bridges (requiring ``say_see_trigger`` / ``bridge_purpose``),
+     blocks exposed empty seats in non-character room/window POV cutaways, and rejects truncated
+     mid-air movement or incomplete ``EXIT_FRAME_CLEAN`` / ``ENTER_FROM_OFFSCREEN`` arcs.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -41,10 +41,11 @@ import shutil
 import struct
 import subprocess
 import sys
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
+from xml.sax.saxutils import escape as xml_escape
 import zlib
 
-PIPELINE_VERSION = "1.3.0"
+PIPELINE_VERSION = "1.4.0"
 MODULE_DIR = Path(__file__).resolve().parent
 WORKSPACE_ROOT = MODULE_DIR.parent
 MOVIE_BIBLE_JSON_PATH = MODULE_DIR / "movie_bible_135.json"
@@ -94,6 +95,98 @@ class PlanMode(str, Enum):
     INTERCUT_TIMELINE = "INTERCUT_TIMELINE"
 
 
+class ScenePacingMode(str, Enum):
+    STANDARD_DIALOGUE = "STANDARD_DIALOGUE"
+    CONTEMPLATIVE_HOLD = "CONTEMPLATIVE_HOLD"
+    CRISIS_MONTAGE = "CRISIS_MONTAGE"
+    SPREE_MONTAGE = "SPREE_MONTAGE"
+
+
+STRICT_4K_15S_24FPS_ONLY: bool = True
+
+
+class CutawayTier(str, Enum):
+    CORE = "CORE"
+    OPTIONAL_MOTIF = "OPTIONAL_MOTIF"
+
+
+class EditorialLens(str, Enum):
+    JUNO = "JUNO"
+    GRAVE_OF_THE_FIREFLIES = "GRAVE_OF_THE_FIREFLIES"
+
+
+JUNO_EDITORIAL_REFERENCE: dict[str, Any] = {
+    "lens": EditorialLens.JUNO.value,
+    "filmTitle": "Juno (2007, dir. Jason Reitman, ed. Dana E. Glauberman, written by Diablo Cody)",
+    "coverageAvailabilityStatement": (
+        "No finished Juno film video file, timecoded footage, or licensed Juno screenplay excerpt is "
+        "present in the workspace filesystem. Zero unverified film timecodes or shot-by-shot camera "
+        "measurements from Juno are fabricated."
+    ),
+    "editorialPatterns": (
+        {
+            "patternId": "JUNO-PAT-01",
+            "title": "Pre-Lap Reaction Cut Before Dialogue Period",
+            "editorialInterpretation": (
+                "Editorial Interpretation: Cutting to the listener before or immediately at a rhetorical "
+                "turn reveals silent cognitive impact rather than redundant lip motion."
+            ),
+        },
+        {
+            "patternId": "JUNO-PAT-02",
+            "title": "Two-Shot Shared Comedic/Awkward Space Hold",
+            "editorialInterpretation": (
+                "Editorial Interpretation: Holding two characters in the same medium-wide frame lets posture "
+                "contrast and deadpan silence play in real time without manufactured cut pace."
+            ),
+        },
+    ),
+}
+
+GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE: dict[str, Any] = {
+    "lens": EditorialLens.GRAVE_OF_THE_FIREFLIES.value,
+    "filmTitle": "Grave of the Fireflies (1988, dir. & written by Isao Takahata, ed. Takeshi Seyama)",
+    "coverageAvailabilityStatement": (
+        "No finished Grave of the Fireflies film video file, timecoded footage, or licensed script file "
+        "is present in the workspace filesystem. Zero unverified film timecodes or shot-by-shot camera "
+        "measurements from Grave of the Fireflies are fabricated."
+    ),
+    "editorialPatterns": (
+        {
+            "patternId": "FIREFLIES-PAT-01",
+            "title": "Memory-Carrying Domestic Object Pillow Bridge",
+            "editorialInterpretation": (
+                "Editorial Interpretation: Holding on an ordinary domestic object charged by prior life "
+                "(goggled plush pilot beagle on cabin carpet, untouched milk and coffee cake, amber pharmacy "
+                "bottles, Jose's empty Captain's Chair) lets physical absence speak without melodrama."
+            ),
+        },
+        {
+            "patternId": "FIREFLIES-PAT-02",
+            "title": "Restrained Crisis Fragmentation (Hands, Posture & Sudden Silence)",
+            "editorialInterpretation": (
+                "Editorial Interpretation: Fragmenting sudden catastrophe into rapid 1.5s-3.5s non-cut-in "
+                "human details (trembling water rings, clasped hands, bracing forearm, silent distant flame) "
+                "conveys irreversible shock while preserving human dignity."
+            ),
+        },
+        {
+            "patternId": "FIREFLIES-PAT-03",
+            "title": "Contemplative Ma Aftermath Hold (8.0s-14.5s Stillness)",
+            "editorialInterpretation": (
+                "Editorial Interpretation: Extending locked aftermath frames to 8.0s-14.5s gives grief room "
+                "to settle inside still 1981 rooms without restless cutting."
+            ),
+        },
+    ),
+}
+
+EDITORIAL_REFERENCE_MODELS: dict[str, dict[str, Any]] = {
+    EditorialLens.JUNO.value: JUNO_EDITORIAL_REFERENCE,
+    EditorialLens.GRAVE_OF_THE_FIREFLIES.value: GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE,
+}
+
+
 ALLOWED_NON_CUTIN_SCALES: tuple[ShotScale, ...] = (
     ShotScale.WIDE,
     ShotScale.MEDIUM_WIDE,
@@ -141,6 +234,16 @@ class AnimationRulesConfig:
     voice_continuity_strategy: VoiceContinuityStrategy = (
         VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM
     )
+    strict_4k_15s_24fps_only: bool = STRICT_4K_15S_24FPS_ONLY
+    allow_slow_motion_in_generation: bool = False
+    linear_chronological_generation: bool = True
+    enforce_composed_keyframe_bridge: bool = True
+    multiplane_2d_lock: bool = True
+    mid_motion_negative_surface_lock: bool = True
+    single_micro_stroke_insert_lock: bool = True
+    diegetic_foley_only_lock: bool = True
+    video_spec_override: Mapping[str, Any] | None = None
+    negative_surface_locks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -179,6 +282,11 @@ class CutAnimationSpec:
     character_look_refs: Sequence[str] = ()
     canonical_prop_refs: Sequence[str] = ()
     exit_or_entry_vector: str | None = None
+    cutaway_tier: CutawayTier | str = CutawayTier.CORE
+    say_see_trigger: str | None = None
+    bridge_purpose: str | None = None
+    reference_highlight_ref: str | None = None
+    editorial_lens: EditorialLens | str = EditorialLens.JUNO
 
 
 @dataclass(frozen=True)
@@ -211,6 +319,11 @@ class ScriptBeatSpec:
     speech_mode: SpeechMode
     line: str | None
     action: str
+    cutaway_tier: CutawayTier = CutawayTier.CORE
+    say_see_trigger: str | None = None
+    bridge_purpose: str | None = None
+    reference_highlight_ref: str | None = None
+    three_stage_arc: str | None = None
 
 
 @dataclass(frozen=True)
@@ -231,6 +344,7 @@ class ScreenplaySceneSpec:
     dialogue_line: str | None
     closing_beat: str | None = None
     script_beats: tuple[ScriptBeatSpec, ...] = ()
+    scene_pacing_mode: ScenePacingMode = ScenePacingMode.STANDARD_DIALOGUE
 
 
 VOICE_PROFILE_REGISTRY: dict[str, str] = {
@@ -358,9 +472,26 @@ def _load_single_source_movie_bible() -> tuple[
                 speech_mode=_map_json_dialogue_mode(b.get("speechMode")),
                 line=str(b["line"]) if b.get("line") is not None else None,
                 action=str(b.get("action") or ""),
+                cutaway_tier=(
+                    CutawayTier(str(b["cutawayTier"]))
+                    if b.get("cutawayTier") in (CutawayTier.CORE.value, CutawayTier.OPTIONAL_MOTIF.value)
+                    else CutawayTier.CORE
+                ),
+                say_see_trigger=str(b["saySeeTrigger"]) if b.get("saySeeTrigger") else None,
+                bridge_purpose=str(b["bridgePurpose"]) if b.get("bridgePurpose") else None,
+                reference_highlight_ref=(
+                    str(b["referenceHighlightRef"]) if b.get("referenceHighlightRef") else None
+                ),
+                three_stage_arc=str(b["threeStageArc"]) if b.get("threeStageArc") else None,
             )
             for b in raw_beats
             if isinstance(b, Mapping) and b.get("beatId")
+        )
+        raw_pacing = str(s.get("scenePacingMode") or ScenePacingMode.STANDARD_DIALOGUE.value)
+        pacing_mode = (
+            ScenePacingMode(raw_pacing)
+            if raw_pacing in {m.value for m in ScenePacingMode}
+            else ScenePacingMode.STANDARD_DIALOGUE
         )
         scenes.append(
             ScreenplaySceneSpec(
@@ -380,6 +511,7 @@ def _load_single_source_movie_bible() -> tuple[
                 dialogue_line=s.get("dialogueLine"),
                 closing_beat=s.get("closingBeat") or s.get("closingCoda"),
                 script_beats=parsed_beats,
+                scene_pacing_mode=pacing_mode,
             )
         )
 
@@ -804,6 +936,11 @@ LEGACY_SCENE_01_17_CUTS: tuple[CutAnimationSpec, ...] = (
         canonical_room_ref="fh-bedroom-4walls-01",
         character_look_refs=(),
         canonical_prop_refs=("prop-open-window-screen",),
+        cutaway_tier=CutawayTier.OPTIONAL_MOTIF,
+        say_see_trigger="spent July in Santa Amelia, California ... you don't breathe air, you chew it",
+        bridge_purpose="Say-see environmental VO bridge illustrating oppressive Santa Amelia July heat outside the open window screen while excluding the occupied desk chair.",
+        reference_highlight_ref="fh-window-pov-01",
+        editorial_lens=EditorialLens.JUNO,
     ),
     CutAnimationSpec(
         cut_id="08",
@@ -825,6 +962,11 @@ LEGACY_SCENE_01_17_CUTS: tuple[CutAnimationSpec, ...] = (
         canonical_room_ref="fh-bedroom-4walls-01",
         character_look_refs=(),
         canonical_prop_refs=("prop-unplugged-wall-ac",),
+        cutaway_tier=CutawayTier.OPTIONAL_MOTIF,
+        say_see_trigger="the air conditioner unplugged ... air conditioning stuffs me right up",
+        bridge_purpose="Say-see environmental VO bridge visually verifying the unplugged wall A/C cord.",
+        reference_highlight_ref="fh-wall-ac-unplugged-01",
+        editorial_lens=EditorialLens.JUNO,
     ),
     CutAnimationSpec(
         cut_id="09",
@@ -846,6 +988,11 @@ LEGACY_SCENE_01_17_CUTS: tuple[CutAnimationSpec, ...] = (
         canonical_room_ref="fh-bedroom-4walls-01",
         character_look_refs=(),
         canonical_prop_refs=("prop-nightstand-meds",),
+        cutaway_tier=CutawayTier.OPTIONAL_MOTIF,
+        say_see_trigger="bad sinuses are the one heirloom the Flores family brought intact",
+        bridge_purpose="Grave of the Fireflies domestic object bridge pairing amber pharmacy bottles with family memory.",
+        reference_highlight_ref="prop-nightstand-meds",
+        editorial_lens=EditorialLens.GRAVE_OF_THE_FIREFLIES,
     ),
     CutAnimationSpec(
         cut_id="10A",
@@ -904,6 +1051,11 @@ LEGACY_SCENE_01_17_CUTS: tuple[CutAnimationSpec, ...] = (
         canonical_room_ref="fh-hallway-4walls-01",
         character_look_refs=(),
         canonical_prop_refs=(),
+        cutaway_tier=CutawayTier.OPTIONAL_MOTIF,
+        say_see_trigger="Hallway acoustic call-and-response spatial bridge between Irene and the sisters' bedroom",
+        bridge_purpose="Spatial breathing pillow shot bridging hallway doorway geography via complete feline left-to-right exit.",
+        reference_highlight_ref="fh-hallway-4walls-01",
+        editorial_lens=EditorialLens.GRAVE_OF_THE_FIREFLIES,
     ),
     CutAnimationSpec(
         cut_id="10D",
@@ -1297,6 +1449,33 @@ def _resolve_character_spec_for_speaker(
     return None
 
 
+def resolve_scene_pacing_mode(scene: ScreenplaySceneSpec) -> ScenePacingMode:
+    if isinstance(scene.scene_pacing_mode, ScenePacingMode):
+        return scene.scene_pacing_mode
+    return ScenePacingMode.STANDARD_DIALOGUE
+
+
+def resolve_scene_editorial_lens(scene: ScreenplaySceneSpec) -> EditorialLens:
+    pacing = resolve_scene_pacing_mode(scene)
+    if pacing in (ScenePacingMode.CRISIS_MONTAGE, ScenePacingMode.CONTEMPLATIVE_HOLD):
+        return EditorialLens.GRAVE_OF_THE_FIREFLIES
+    grief_text = f"{scene.title} {scene.establishing_beat} {scene.insert_prop_detail}".lower()
+    if re.search(
+        r"\b(?:grief|funeral|cemetery|mourning|untouched|captain's\s+chair|memorial|crash|empty\s+house|torn\s+charcoal)\b",
+        grief_text,
+    ):
+        return EditorialLens.GRAVE_OF_THE_FIREFLIES
+    return EditorialLens.JUNO
+
+
+def get_pacing_duration_bounds_sec(mode: ScenePacingMode) -> tuple[float, float]:
+    if mode in (ScenePacingMode.CRISIS_MONTAGE, ScenePacingMode.SPREE_MONTAGE):
+        return (1.5, 3.5)
+    if mode == ScenePacingMode.CONTEMPLATIVE_HOLD:
+        return (8.0, 14.5)
+    return (2.5, 6.5)
+
+
 def compile_scene_coverage_reels_and_edl(
     scene_query: int | str,
     allow_cut_ins: bool = False,
@@ -1304,12 +1483,15 @@ def compile_scene_coverage_reels_and_edl(
     default_motion_tighten: float = 1.08,
     default_cel_cadence: CelCadence = CelCadence.TWOS_12IN24,
 ) -> dict[str, Any]:
-    """Compiles COVERAGE_REELS (Wide Master + per-speaker 15s reels + silent reactions) and 1/24s edl.json."""
+    """Compiles COVERAGE_REELS (3-stage 15s raw rolls + multi-slice 1/24s edl.json with 6-12f handles)."""
     _ = allow_cut_ins  # COVERAGE_REELS always clamps to non-cut-in scales (24mm/28mm/35mm/50mm)
     scene = resolve_screenplay_scene(scene_query)
     loc = MASTER_LOCATION_BIBLE[scene.location_key]
     pad3 = f"{scene.scene_number:03d}"
     prefix = f"S{pad3}"
+    pacing_mode = resolve_scene_pacing_mode(scene)
+    editorial_lens = resolve_scene_editorial_lens(scene)
+    min_slice_sec, max_slice_sec = get_pacing_duration_bounds_sec(pacing_mode)
     effective_beats = (
         scene.script_beats if scene.script_beats else synthesize_fallback_script_beats(scene)
     )
@@ -1322,25 +1504,37 @@ def compile_scene_coverage_reels_and_edl(
 
     all_reel_cuts: list[CutAnimationSpec] = []
     next_global_clip_idx = 0
+    head_handle_sec = snap_to_frame_24(6.0 / 24.0)  # 0.25s = 6 frames
+    tail_limit_sec = snap_to_frame_24(14.75)  # >= 6 frames tail handle inside 15.0s take
+    gap_pad_sec = snap_to_frame_24(6.0 / 24.0)
 
-    # 1. Wide Master Reel (locked 24mm 15s anchor, strictly 1 image_reference)
+    # 1. Wide Master Reel (locked 24mm 15s 3-stage anchor + stepped crisis/motif plates when needed)
     master_reel_id = f"{prefix}-REEL-MASTER"
-    master_clip_id = f"{prefix}-MASTER-C00"
-    master_clip_file = f"renders/scene_{pad3}/clips/{master_clip_id}.mp4"
-    master_kf = f"build/scenes/s{pad3}/keyframes/{master_clip_id.lower()}.png"
     master_comp = (
         "group_tableau"
         if len(scene.character_keys) >= 3
         else ("two_shot" if len(scene.character_keys) == 2 else "shared_depth_frame")
     )
     est_clean = sanitize_screenplay_text_for_locked_2d(scene.establishing_beat)
+    act_clean = sanitize_screenplay_text_for_locked_2d(scene.staging_action_beat)
+    prop_clean = sanitize_screenplay_text_for_locked_2d(scene.insert_prop_detail)
+    master_arc = (
+        "Stage 1 (0.0s-5.0s, 6f head handle): room geography settles -> "
+        "Stage 2 (5.0s-10.0s): spatial blocking shift across depth planes -> "
+        "Stage 3 (10.0s-15.0s, 6f tail handle): sustained room hold for clean match-on-action cutting"
+    )
+
+    master_clips: list[dict[str, Any]] = []
+    master_clip_id = f"{prefix}-MASTER-C00"
+    master_clip_file = f"renders/scene_{pad3}/clips/{master_clip_id}.mp4"
+    master_kf = f"build/scenes/s{pad3}/keyframes/{master_clip_id.lower()}.png"
     master_cut = CutAnimationSpec(
         cut_id=master_clip_id,
-        label=f"Scene {pad3} — Wide Master Anchor ({loc.name})",
+        label=f"Scene {pad3} — Wide Master 3-Stage Roll ({loc.name})",
         single_keyframe_ref=master_kf,
         action_prompt=(
-            f"Locked 24mm wide ({master_comp.replace('_', '-')}) master anchor inside {loc.name} ({scene.era}). "
-            f"{est_clean}"
+            f"Locked 24mm wide ({master_comp.replace('_', '-')}) 3-stage master roll inside {loc.name} ({scene.era}). "
+            f"{est_clean} Continuous 3-stage progression: {master_arc}."
         ),
         spoken_line=None,
         speech_mode=SpeechMode.SILENT,
@@ -1351,9 +1545,15 @@ def compile_scene_coverage_reels_and_edl(
         is_interior=loc.is_interior,
         prop_trajectory=PropTrajectoryMode.STATIC_IN_PLACE,
         frame0_plate_rule=f"Frame 0 locks full 16:9 spatial geography and blocking in {loc.name}.",
+        timed_beats=(
+            TimedActionBeat("0.00s-5.00s", est_clean),
+            TimedActionBeat("5.00s-10.00s", act_clean),
+            TimedActionBeat("10.00s-15.00s", prop_clean),
+        ),
         canonical_room_ref=loc.canonical_room_ref,
         character_look_refs=scene_look_refs,
         canonical_prop_refs=loc.canonical_props[:2],
+        editorial_lens=editorial_lens,
     )
     all_reel_cuts.append(master_cut)
     master_clip_dict: dict[str, Any] = {
@@ -1366,8 +1566,75 @@ def compile_scene_coverage_reels_and_edl(
         "durationSec": 15.0,
         "speechMode": SpeechMode.SILENT.value,
         "imageReferences": [master_kf],
+        "threeStageArc": master_arc,
     }
+    master_clips.append(master_clip_dict)
     next_global_clip_idx += 1
+
+    # Additional stepped non-cut-in crisis / motif roll on master reel so CRISIS_MONTAGE or OPTIONAL_MOTIF beats
+    # intercut across distinct locked scales while reusing multiple non-overlapping slices per 15s take.
+    is_rapid_montage = pacing_mode in (
+        ScenePacingMode.CRISIS_MONTAGE,
+        ScenePacingMode.SPREE_MONTAGE,
+    )
+    secondary_master_clip_dict: dict[str, Any] | None = None
+    if is_rapid_montage or pacing_mode == ScenePacingMode.CONTEMPLATIVE_HOLD:
+        sec_clip_id = f"{prefix}-MASTER-C01"
+        sec_clip_file = f"renders/scene_{pad3}/clips/{sec_clip_id}.mp4"
+        sec_kf = f"build/scenes/s{pad3}/keyframes/{sec_clip_id.lower()}.png"
+        sec_arc = (
+            "Stage 1 (0.0s-5.0s): upbeat kinetic setup -> "
+            "Stage 2 (5.0s-10.0s): brisk spree handoff or prop reveal -> "
+            "Stage 3 (10.0s-15.0s): buoyant aftermath hold with 6-12f tail handle"
+            if pacing_mode == ScenePacingMode.SPREE_MONTAGE
+            else (
+                "Stage 1 (0.0s-5.0s): routine calm poise -> "
+                "Stage 2 (5.0s-10.0s): sudden physical shift or tactile alarm -> "
+                "Stage 3 (10.0s-15.0s): silent aftermath stillness with 6-12f tail handle"
+            )
+        )
+        sec_cut = CutAnimationSpec(
+            cut_id=sec_clip_id,
+            label=f"Scene {pad3} — Stepped 35mm Detail/Crisis 3-Stage Roll ({loc.name})",
+            single_keyframe_ref=sec_kf,
+            action_prompt=(
+                f"Locked 35mm medium performance/detail 3-stage roll in {loc.name} keeping torso, hands, and active props in frame. "
+                f"{act_clean} {prop_clean} Continuous 3-stage progression: {sec_arc}."
+            ),
+            spoken_line=None,
+            speech_mode=SpeechMode.SILENT,
+            voice_profile_id=scene.dialogue_speaker_key or "freddie",
+            framing_lens="35mm",
+            shot_scale=ShotScale.MEDIUM,
+            composition="two_shot" if len(scene_look_refs) >= 2 else "single",
+            is_interior=loc.is_interior,
+            prop_trajectory=PropTrajectoryMode.RETAINED_IN_HAND,
+            frame0_plate_rule=f"Frame 0 steps cleanly from 24mm wide to 35mm medium inside {loc.name} with zero cut-in cropping.",
+            timed_beats=(
+                TimedActionBeat("0.00s-5.00s", act_clean),
+                TimedActionBeat("5.00s-10.00s", prop_clean),
+                TimedActionBeat("10.00s-15.00s", sanitize_screenplay_text_for_locked_2d(scene.closing_beat or prop_clean)),
+            ),
+            canonical_room_ref=loc.canonical_room_ref,
+            character_look_refs=scene_look_refs,
+            canonical_prop_refs=loc.canonical_props[:2],
+            editorial_lens=editorial_lens,
+        )
+        all_reel_cuts.append(sec_cut)
+        secondary_master_clip_dict = {
+            "reelId": master_reel_id,
+            "clipIndex": 1,
+            "globalClipIndex": next_global_clip_idx,
+            "clipId": sec_clip_id,
+            "clipRole": "motif_bridge",
+            "clipFile": sec_clip_file,
+            "durationSec": 15.0,
+            "speechMode": SpeechMode.SILENT.value,
+            "imageReferences": [sec_kf],
+            "threeStageArc": sec_arc,
+        }
+        master_clips.append(secondary_master_clip_dict)
+        next_global_clip_idx += 1
 
     wide_master_reel: dict[str, Any] = {
         "reelId": master_reel_id,
@@ -1377,16 +1644,13 @@ def compile_scene_coverage_reels_and_edl(
         "cameraSetupId": f"SETUP-{prefix}-MASTER-WIDE",
         "shotScale": ShotScale.WIDE.value,
         "composition": master_comp,
-        "clips": [master_clip_dict],
+        "clips": master_clips,
     }
 
-    # 2. Character Coverage Reels (one locked-camera 15s-chunked reel per speaking character + 1-2 silent reactions)
+    # 2. Character Coverage Reels (3-stage 15s rolls + 6-12f handles)
     character_reels: list[dict[str, Any]] = []
     speaker_slice_lookup: dict[str, list[dict[str, Any]]] = {}
     non_cutin_scales = (ShotScale.MEDIUM_CLOSE, ShotScale.MEDIUM, ShotScale.MEDIUM_WIDE)
-    head_pad = snap_to_frame_24(6.0 / 24.0)
-    gap_pad = snap_to_frame_24(6.0 / 24.0)
-    max_usable_sec = snap_to_frame_24(14.75)
 
     for s_idx, speaker_id in enumerate(distinct_speakers):
         char_spec = _resolve_character_spec_for_speaker(speaker_id, scene.character_keys)
@@ -1422,23 +1686,23 @@ def compile_scene_coverage_reels_and_edl(
         chunks: list[dict[str, Any]] = []
         for beat in speaker_beats:
             for seg_line in _split_long_line_into_chunks(beat.line.strip(), 28):  # type: ignore[union-attr]
-                raw_dur = min(14.0, max(1.5, _count_spoken_words(seg_line) * 0.4 + 0.5))
+                raw_dur = min(13.5, max(min_slice_sec, _count_spoken_words(seg_line) * 0.4 + 0.6))
                 seg_dur = snap_to_frame_24(raw_dur)
                 if (
                     not chunks
                     or chunks[-1]["speech_mode"] != beat.speech_mode
-                    or snap_to_frame_24(chunks[-1]["cursor_sec"] + seg_dur) > max_usable_sec
+                    or snap_to_frame_24(chunks[-1]["cursor_sec"] + seg_dur) > tail_limit_sec
                 ):
                     chunks.append(
                         {
                             "speech_mode": beat.speech_mode,
-                            "cursor_sec": head_pad,
+                            "cursor_sec": head_handle_sec,
                             "items": [],
                         }
                     )
                 cur_chunk = chunks[-1]
                 in_sec = snap_to_frame_24(cur_chunk["cursor_sec"])
-                out_sec = snap_to_frame_24(min(15.0, in_sec + seg_dur))
+                out_sec = snap_to_frame_24(min(tail_limit_sec, in_sec + seg_dur))
                 cur_chunk["items"].append(
                     {
                         "beat_id": beat.beat_id,
@@ -1447,9 +1711,10 @@ def compile_scene_coverage_reels_and_edl(
                         "duration_sec": snap_to_frame_24(out_sec - in_sec),
                         "spoken_line": seg_line,
                         "action": beat.action,
+                        "three_stage_arc": beat.three_stage_arc,
                     }
                 )
-                cur_chunk["cursor_sec"] = snap_to_frame_24(min(15.0, out_sec + gap_pad))
+                cur_chunk["cursor_sec"] = snap_to_frame_24(min(tail_limit_sec, out_sec + gap_pad_sec))
 
         reel_clips: list[dict[str, Any]] = []
         for c_idx, ch in enumerate(chunks):
@@ -1460,17 +1725,23 @@ def compile_scene_coverage_reels_and_edl(
             combined_action = sanitize_screenplay_text_for_locked_2d(
                 " ".join(it["action"] for it in ch["items"])
             )
+            dlg_arc = (
+                ch["items"][0].get("three_stage_arc")
+                or f"Stage 1 (0.0s-0.5s, 6-12f head handle): {short_label} inhales and locks eyeline -> "
+                f"Stage 2 (0.5s-12.5s): continuous spoken delivery and upper-body weight shift -> "
+                f"Stage 3 (12.5s-15.0s, 6-12f tail handle): post-line listening settle with closed mouth"
+            )
             g_idx = next_global_clip_idx
             next_global_clip_idx += 1
 
             cut_spec = CutAnimationSpec(
                 cut_id=clip_id,
-                label=f"Scene {pad3} — {short_label} Coverage Reel Clip {c_idx + 1}",
+                label=f"Scene {pad3} — {short_label} Coverage 3-Stage Roll {c_idx + 1}",
                 single_keyframe_ref=kf_ref,
                 action_prompt=(
                     f"Locked {reel_lens} {reel_scale.value.replace('_', '-')} ({reel_comp.replace('_', '-')}) "
-                    f"coverage plate on {short_label} inside {loc.name} keeping torso, arms, and props in frame. "
-                    f"{combined_action}"
+                    f"3-stage coverage roll on {short_label} inside {loc.name} keeping torso, arms, and props in frame. "
+                    f"{combined_action} Continuous 3-stage progression: {dlg_arc}."
                 ),
                 spoken_line=combined_spoken,
                 speech_mode=ch["speech_mode"],
@@ -1480,7 +1751,7 @@ def compile_scene_coverage_reels_and_edl(
                 composition=reel_comp,
                 is_interior=loc.is_interior,
                 prop_trajectory=PropTrajectoryMode.RETAINED_IN_HAND,
-                frame0_plate_rule=f"Frame 0 locks {short_label} in {setup_id} for straight-cut intercutting.",
+                frame0_plate_rule=f"Frame 0 locks {short_label} in {setup_id} with 6-12f head/tail handles for straight-cut scrubbing.",
                 timed_beats=tuple(
                     TimedActionBeat(
                         f"{it['in_sec']:.2f}s-{it['out_sec']:.2f}s",
@@ -1496,6 +1767,7 @@ def compile_scene_coverage_reels_and_edl(
                 canonical_room_ref=loc.canonical_room_ref,
                 character_look_refs=look_refs,
                 canonical_prop_refs=loc.canonical_props[:2],
+                editorial_lens=editorial_lens,
             )
             all_reel_cuts.append(cut_spec)
 
@@ -1512,6 +1784,7 @@ def compile_scene_coverage_reels_and_edl(
                         "durationSec": it["duration_sec"],
                         "speechMode": ch["speech_mode"].value,
                         "spokenLine": it["spoken_line"],
+                        "threeStageArc": dlg_arc,
                     }
                 )
 
@@ -1526,6 +1799,7 @@ def compile_scene_coverage_reels_and_edl(
                     "durationSec": 15.0,
                     "speechMode": ch["speech_mode"].value,
                     "imageReferences": [kf_ref],
+                    "threeStageArc": dlg_arc,
                 }
             )
 
@@ -1535,16 +1809,22 @@ def compile_scene_coverage_reels_and_edl(
             clip_id = f"{prefix}-{speaker_id.upper()}-RX{r_idx + 1:02d}"
             clip_file = f"renders/scene_{pad3}/clips/{clip_id}.mp4"
             kf_ref = f"build/scenes/s{pad3}/keyframes/{clip_id.lower()}.png"
+            rx_arc = (
+                f"Stage 1 (0.0s-5.0s): {short_label} listens in guarded stillness -> "
+                f"Stage 2 (5.0s-10.0s): subtle brow/eye-line recognition shift -> "
+                f"Stage 3 (10.0s-15.0s): quiet exhale settle with closed mouth and 6-12f tail handle"
+            )
             g_idx = next_global_clip_idx
             next_global_clip_idx += 1
 
             rx_cut = CutAnimationSpec(
                 cut_id=clip_id,
-                label=f"Scene {pad3} — {short_label} Silent Reaction Plate {r_idx + 1}",
+                label=f"Scene {pad3} — {short_label} Silent 3-Stage Reaction Roll {r_idx + 1}",
                 single_keyframe_ref=kf_ref,
                 action_prompt=(
                     f"Locked {reel_lens} {reel_scale.value.replace('_', '-')} ({reel_comp.replace('_', '-')}) "
-                    f"silent listening reaction plate on {short_label} inside {loc.name} with attentive blink and closed mouth."
+                    f"silent 3-stage listening reaction roll on {short_label} inside {loc.name} with closed mouth. "
+                    f"Continuous 3-stage progression: {rx_arc}."
                 ),
                 spoken_line=None,
                 speech_mode=SpeechMode.SILENT,
@@ -1554,10 +1834,11 @@ def compile_scene_coverage_reels_and_edl(
                 composition=reel_comp,
                 is_interior=loc.is_interior,
                 prop_trajectory=PropTrajectoryMode.STATIC_IN_PLACE,
-                frame0_plate_rule=f"Frame 0 matches {setup_id} framing and lighting identically for reaction cutaways.",
+                frame0_plate_rule=f"Frame 0 matches {setup_id} framing identically so multiple non-overlapping reaction slices scrub cleanly.",
                 canonical_room_ref=loc.canonical_room_ref,
                 character_look_refs=look_refs,
                 canonical_prop_refs=loc.canonical_props[:1],
+                editorial_lens=editorial_lens,
             )
             all_reel_cuts.append(rx_cut)
             reel_clips.append(
@@ -1571,6 +1852,7 @@ def compile_scene_coverage_reels_and_edl(
                     "durationSec": 15.0,
                     "speechMode": SpeechMode.SILENT.value,
                     "imageReferences": [kf_ref],
+                    "threeStageArc": rx_arc,
                 }
             )
 
@@ -1587,11 +1869,25 @@ def compile_scene_coverage_reels_and_edl(
             }
         )
 
-    # 3. Straight-Cut Intercut EDL (edl.json) aligned strictly to 1/24s frame boundaries
+    # 3. Straight-Cut Intercut EDL (edl.json) enforcing scenePacingMode bounds & non-overlapping multi-slice reuse
     events: list[dict[str, Any]] = []
     timeline_cursor = 0.0
-    master_cursor = 0.0
-    rx_cursor_by_speaker: dict[str, float] = {}
+    used_windows_by_clip_id: dict[str, list[tuple[float, float]]] = {}
+
+    def _allocate_non_overlapping_window(clip_id: str, desired_dur: float) -> tuple[float, float]:
+        dur = snap_to_frame_24(min(14.5, max(1.0 / 24.0, desired_dur)))
+        existing = sorted(used_windows_by_clip_id.get(clip_id, []), key=lambda pair: pair[0])
+        cursor = head_handle_sec
+        for w_start, w_end in existing:
+            if snap_to_frame_24(cursor + dur) <= snap_to_frame_24(w_start - gap_pad_sec + 1e-6):
+                break
+            cursor = snap_to_frame_24(w_end + gap_pad_sec)
+        if snap_to_frame_24(cursor + dur) > tail_limit_sec:
+            cursor = head_handle_sec
+            dur = snap_to_frame_24(min(dur, tail_limit_sec - cursor))
+        out_s = snap_to_frame_24(cursor + dur)
+        used_windows_by_clip_id.setdefault(clip_id, []).append((cursor, out_s))
+        return cursor, out_s
 
     def _append_event(
         *,
@@ -1603,10 +1899,16 @@ def compile_scene_coverage_reels_and_edl(
         speaker_id: str | None,
         speech_mode_str: str,
         spoken_line: str | None,
+        cutaway_tier: CutawayTier = CutawayTier.CORE,
+        say_see_trigger: str | None = None,
+        bridge_purpose: str | None = None,
+        reference_highlight_ref: str | None = None,
     ) -> None:
         nonlocal timeline_cursor
-        s_in = snap_to_frame_24(in_sec)
-        s_out = snap_to_frame_24(out_sec)
+        s_in = snap_to_frame_24(max(head_handle_sec, in_sec))
+        s_out = snap_to_frame_24(min(tail_limit_sec, out_sec))
+        if s_out - s_in < (1.0 / 24.0) - 1e-6:
+            s_out = snap_to_frame_24(min(tail_limit_sec, s_in + min_slice_sec))
         raw_dur = snap_to_frame_24(max(1.0 / 24.0, s_out - s_in))
         is_lip = speech_mode_str == SpeechMode.ONSCREEN_LIP_SYNC.value
         tighten = 1.0 if is_lip else float(default_motion_tighten)
@@ -1615,6 +1917,8 @@ def compile_scene_coverage_reels_and_edl(
         tl_in = snap_to_frame_24(timeline_cursor)
         tl_out = snap_to_frame_24(tl_in + post_dur)
         timeline_cursor = tl_out
+        head_frames = max(6, int(round(s_in * 24)))
+        tail_frames = max(6, int(round((15.0 - s_out) * 24)))
         events.append(
             {
                 "editIndex": len(events),
@@ -1628,6 +1932,8 @@ def compile_scene_coverage_reels_and_edl(
                 "inSec": s_in,
                 "outSec": s_out,
                 "durationSec": raw_dur,
+                "handleHeadFrames": head_frames,
+                "handleTailFrames": tail_frames,
                 "timelineInSec": tl_in,
                 "timelineOutSec": tl_out,
                 "speakerId": speaker_id,
@@ -1635,7 +1941,50 @@ def compile_scene_coverage_reels_and_edl(
                 "spokenLine": spoken_line,
                 "motionTighten": tighten,
                 "celCadence": cadence.value,
+                "cutawayTier": cutaway_tier.value,
+                "saySeeTrigger": say_see_trigger,
+                "bridgePurpose": bridge_purpose,
+                "referenceHighlightRef": reference_highlight_ref,
+                "threeStageArc": clip_dict.get("threeStageArc", master_arc),
             }
+        )
+
+    def _emit_listener_reaction(after_beat_id: str, current_speaker_id: str | None, turn_idx: int) -> None:
+        if len(distinct_speakers) < 2:
+            return
+        listener_id = next((s for s in distinct_speakers if s != current_speaker_id), None)
+        if not listener_id:
+            return
+        listener_reel = next((r for r in character_reels if r["speakerId"] == listener_id), None)
+        rx_clips = (
+            [c for c in listener_reel["clips"] if c["clipRole"] == "listening_reaction"]
+            if listener_reel
+            else []
+        )
+        if not rx_clips:
+            return
+        rx_target = snap_to_frame_24(max(min_slice_sec, min(max_slice_sec, 2.5)))
+        chosen_clip = None
+        for off in range(len(rx_clips)):
+            cand = rx_clips[(turn_idx + off) % len(rx_clips)]
+            existing = sorted(used_windows_by_clip_id.get(cand["clipId"], []), key=lambda pair: pair[0])
+            last_end = existing[-1][1] if existing else 0.0
+            next_start = snap_to_frame_24(last_end + gap_pad_sec) if existing else head_handle_sec
+            if snap_to_frame_24(next_start + rx_target) <= tail_limit_sec:
+                chosen_clip = cand
+                break
+        if chosen_clip is None:
+            return
+        rx_in, rx_out = _allocate_non_overlapping_window(chosen_clip["clipId"], rx_target)
+        _append_event(
+            beat_id=f"{after_beat_id}-RX",
+            slice_role="listener_reaction",
+            clip_dict=chosen_clip,
+            in_sec=rx_in,
+            out_sec=rx_out,
+            speaker_id=listener_id,
+            speech_mode_str=SpeechMode.SILENT.value,
+            spoken_line=None,
         )
 
     first_is_action = bool(
@@ -1643,103 +1992,203 @@ def compile_scene_coverage_reels_and_edl(
         and (not effective_beats[0].speaker_id or not effective_beats[0].line)
     )
     if not first_is_action:
-        est_end = snap_to_frame_24(2.5)
+        est_dur = snap_to_frame_24(
+            9.0
+            if pacing_mode == ScenePacingMode.CONTEMPLATIVE_HOLD
+            else (2.0 if is_rapid_montage else 2.75)
+        )
+        e_in, e_out = _allocate_non_overlapping_window(master_clip_dict["clipId"], est_dur)
         _append_event(
             beat_id=f"{prefix}-ESTABLISH",
             slice_role="master_establish",
             clip_dict=master_clip_dict,
-            in_sec=0.0,
-            out_sec=est_end,
+            in_sec=e_in,
+            out_sec=e_out,
             speaker_id=None,
             speech_mode_str=SpeechMode.SILENT.value,
             spoken_line=None,
         )
-        master_cursor = est_end
 
     spoken_turn_count = 0
     for b_idx, beat in enumerate(effective_beats):
         if not beat.speaker_id or not beat.line or not beat.line.strip() or beat.speech_mode == SpeechMode.SILENT:
-            span = snap_to_frame_24(3.0)
-            if master_cursor + span > 14.75:
-                master_cursor = 0.0
-            m_in = snap_to_frame_24(master_cursor)
-            m_out = snap_to_frame_24(m_in + span)
-            master_cursor = m_out
+            if is_rapid_montage:
+                frag_dur = snap_to_frame_24(2.0 + (b_idx % 3) * 0.5)  # 2.0s, 2.5s, 3.0s within [1.5s, 3.5s]
+                target_plate = (
+                    secondary_master_clip_dict
+                    if (secondary_master_clip_dict is not None and b_idx % 2 == 1)
+                    else master_clip_dict
+                )
+                f_in, f_out = _allocate_non_overlapping_window(target_plate["clipId"], frag_dur)
+                _append_event(
+                    beat_id=beat.beat_id,
+                    slice_role="spree_fragment" if pacing_mode == ScenePacingMode.SPREE_MONTAGE else "crisis_fragment",
+                    clip_dict=target_plate,
+                    in_sec=f_in,
+                    out_sec=f_out,
+                    speaker_id=None,
+                    speech_mode_str=SpeechMode.SILENT.value,
+                    spoken_line=None,
+                    cutaway_tier=beat.cutaway_tier,
+                    say_see_trigger=beat.say_see_trigger,
+                    bridge_purpose=beat.bridge_purpose,
+                    reference_highlight_ref=beat.reference_highlight_ref,
+                )
+                continue
+
+            if pacing_mode == ScenePacingMode.CONTEMPLATIVE_HOLD:
+                hold_dur = snap_to_frame_24(9.5 if b_idx == 0 else 8.5)
+                target_plate = (
+                    secondary_master_clip_dict
+                    if (secondary_master_clip_dict is not None and b_idx % 2 == 1)
+                    else master_clip_dict
+                )
+                h_in, h_out = _allocate_non_overlapping_window(target_plate["clipId"], hold_dur)
+                _append_event(
+                    beat_id=beat.beat_id,
+                    slice_role="contemplative_hold",
+                    clip_dict=target_plate,
+                    in_sec=h_in,
+                    out_sec=h_out,
+                    speaker_id=None,
+                    speech_mode_str=SpeechMode.SILENT.value,
+                    spoken_line=None,
+                    cutaway_tier=beat.cutaway_tier,
+                    say_see_trigger=beat.say_see_trigger,
+                    bridge_purpose=beat.bridge_purpose,
+                    reference_highlight_ref=beat.reference_highlight_ref,
+                )
+                continue
+
+            # STANDARD_DIALOGUE silent / bridge beat
+            is_motif = beat.cutaway_tier == CutawayTier.OPTIONAL_MOTIF
+            target_plate = (
+                secondary_master_clip_dict
+                if (is_motif and secondary_master_clip_dict is not None)
+                else master_clip_dict
+            )
+            act_dur = snap_to_frame_24(3.0)
+            a_in, a_out = _allocate_non_overlapping_window(target_plate["clipId"], act_dur)
             _append_event(
                 beat_id=beat.beat_id,
-                slice_role="master_establish" if b_idx == 0 else "action_master",
-                clip_dict=master_clip_dict,
-                in_sec=m_in,
-                out_sec=m_out,
+                slice_role="motif_bridge" if is_motif else ("master_establish" if b_idx == 0 else "action_master"),
+                clip_dict=target_plate,
+                in_sec=a_in,
+                out_sec=a_out,
                 speaker_id=None,
                 speech_mode_str=SpeechMode.SILENT.value,
                 spoken_line=None,
+                cutaway_tier=beat.cutaway_tier,
+                say_see_trigger=beat.say_see_trigger,
+                bridge_purpose=beat.bridge_purpose,
+                reference_highlight_ref=beat.reference_highlight_ref,
             )
             continue
 
+        # Spoken turn: enforce pacing bounds (e.g. 2.5s..6.5s for STANDARD_DIALOGUE) by sub-slicing long takes
+        # across non-overlapping timestamps of the SAME 15s clipIndex intercut with listener reaction slices!
+        did_emit_mid_rx = False
         for sl in speaker_slice_lookup.get(beat.beat_id, []):
             reel_obj = next(r for r in character_reels if r["reelId"] == sl["reelId"])
             clip_obj = reel_obj["clips"][sl["clipIndex"]]
-            _append_event(
-                beat_id=beat.beat_id,
-                slice_role="spoken_turn",
-                clip_dict=clip_obj,
-                in_sec=sl["inSec"],
-                out_sec=sl["outSec"],
-                speaker_id=beat.speaker_id,
-                speech_mode_str=sl["speechMode"],
-                spoken_line=sl["spokenLine"],
-            )
+            sl_in = float(sl["inSec"])
+            sl_out = float(sl["outSec"])
+            sl_dur = snap_to_frame_24(sl_out - sl_in)
+
+            if pacing_mode == ScenePacingMode.STANDARD_DIALOGUE and sl_dur > max_slice_sec:
+                # Split into 2 or 3 non-overlapping slices within [min_slice_sec, max_slice_sec]
+                num_parts = 2 if sl_dur <= max_slice_sec * 2 else 3
+                part_dur = snap_to_frame_24(max(min_slice_sec, min(max_slice_sec, sl_dur / num_parts)))
+                words = (sl["spokenLine"] or "").split()
+                part_cursor = sl_in
+                for p_idx in range(num_parts):
+                    p_in = snap_to_frame_24(part_cursor)
+                    remaining = snap_to_frame_24(sl_out - p_in)
+                    if remaining < min_slice_sec - 1e-6:
+                        break
+                    p_out = (
+                        snap_to_frame_24(min(sl_out, p_in + max_slice_sec))
+                        if p_idx == num_parts - 1
+                        else snap_to_frame_24(min(sl_out - min_slice_sec, p_in + part_dur))
+                    )
+                    if p_out - p_in < min_slice_sec - 1e-6:
+                        p_out = snap_to_frame_24(min(tail_limit_sec, p_in + min_slice_sec))
+                    w_start = int(round(len(words) * (p_idx / num_parts)))
+                    w_end = int(round(len(words) * ((p_idx + 1) / num_parts)))
+                    sub_line = " ".join(words[w_start:w_end]).strip() or sl["spokenLine"]
+                    _append_event(
+                        beat_id=f"{beat.beat_id}-P{p_idx + 1}",
+                        slice_role="spoken_turn",
+                        clip_dict=clip_obj,
+                        in_sec=p_in,
+                        out_sec=p_out,
+                        speaker_id=beat.speaker_id,
+                        speech_mode_str=sl["speechMode"],
+                        spoken_line=sub_line,
+                        cutaway_tier=beat.cutaway_tier,
+                        say_see_trigger=beat.say_see_trigger,
+                        bridge_purpose=beat.bridge_purpose,
+                        reference_highlight_ref=beat.reference_highlight_ref,
+                    )
+                    part_cursor = p_out
+                    if p_idx < num_parts - 1:
+                        _emit_listener_reaction(f"{beat.beat_id}-P{p_idx + 1}", beat.speaker_id, spoken_turn_count + p_idx)
+                        did_emit_mid_rx = True
+            else:
+                clamped_out = snap_to_frame_24(
+                    min(tail_limit_sec, max(sl_in + min_slice_sec, min(sl_out, sl_in + max_slice_sec)))
+                )
+                _append_event(
+                    beat_id=beat.beat_id,
+                    slice_role="spoken_turn",
+                    clip_dict=clip_obj,
+                    in_sec=sl_in,
+                    out_sec=clamped_out,
+                    speaker_id=beat.speaker_id,
+                    speech_mode_str=sl["speechMode"],
+                    spoken_line=sl["spokenLine"],
+                    cutaway_tier=beat.cutaway_tier,
+                    say_see_trigger=beat.say_see_trigger,
+                    bridge_purpose=beat.bridge_purpose,
+                    reference_highlight_ref=beat.reference_highlight_ref,
+                )
 
         spoken_turn_count += 1
-        if len(distinct_speakers) >= 2 and (spoken_turn_count % 2 == 1 or b_idx == len(effective_beats) - 1):
-            next_beat = effective_beats[b_idx + 1] if b_idx + 1 < len(effective_beats) else None
-            listener_id = (
-                next_beat.speaker_id
-                if next_beat and next_beat.speaker_id and next_beat.speaker_id != beat.speaker_id
-                else next((s for s in distinct_speakers if s != beat.speaker_id), None)
-            )
-            if listener_id:
-                listener_reel = next((r for r in character_reels if r["speakerId"] == listener_id), None)
-                rx_clips = (
-                    [c for c in listener_reel["clips"] if c["clipRole"] == "listening_reaction"]
-                    if listener_reel
-                    else []
-                )
-                if rx_clips:
-                    prev_rx = rx_cursor_by_speaker.get(listener_id, 0.5)
-                    rx_clip = rx_clips[spoken_turn_count % len(rx_clips)]
-                    rx_dur = snap_to_frame_24(1.5)
-                    rx_in = snap_to_frame_24(prev_rx) if prev_rx + rx_dur <= 14.5 else snap_to_frame_24(0.5)
-                    rx_out = snap_to_frame_24(rx_in + rx_dur)
-                    rx_cursor_by_speaker[listener_id] = snap_to_frame_24(rx_out + 0.5)
-                    _append_event(
-                        beat_id=f"{beat.beat_id}-RX",
-                        slice_role="listener_reaction",
-                        clip_dict=rx_clip,
-                        in_sec=rx_in,
-                        out_sec=rx_out,
-                        speaker_id=listener_id,
-                        speech_mode_str=SpeechMode.SILENT.value,
-                        spoken_line=None,
-                    )
+        if (
+            not did_emit_mid_rx
+            and len(distinct_speakers) >= 2
+            and (spoken_turn_count % 2 == 1 or b_idx == len(effective_beats) - 1)
+        ):
+            _emit_listener_reaction(beat.beat_id, beat.speaker_id, spoken_turn_count)
+
+    clip_slice_counts: dict[str, int] = {}
+    for ev in events:
+        cid = str(ev["clipId"])
+        clip_slice_counts[cid] = clip_slice_counts.get(cid, 0) + 1
+    multi_slice_clip_ids = [cid for cid, cnt in clip_slice_counts.items() if cnt >= 2]
 
     edl_doc: dict[str, Any] = {
         "version": PIPELINE_VERSION,
         "pipeline": "Film Production Pipeline for Google AI Studio",
         "planMode": PlanMode.COVERAGE_REELS.value,
+        "scenePacingMode": pacing_mode.value,
+        "editorialLens": editorial_lens.value,
+        "targetSliceDurationRangeSec": [min_slice_sec, max_slice_sec],
         "sceneNumber": scene.scene_number,
         "slugline": scene.slugline,
         "title": scene.title,
         "fps": 24,
         "resolution": "3840x2160",
         "totalDurationSec": snap_to_frame_24(timeline_cursor),
+        "multiSliceClipIds": multi_slice_clip_ids,
         "reels": [wide_master_reel, *character_reels],
         "events": events,
     }
     return {
         "scene_number": scene.scene_number,
         "plan_mode": PlanMode.COVERAGE_REELS.value,
+        "scene_pacing_mode": pacing_mode.value,
+        "editorial_lens": editorial_lens.value,
         "distinct_speaker_ids": distinct_speakers,
         "wide_master_reel": wide_master_reel,
         "character_reels": character_reels,
@@ -1775,6 +2224,49 @@ def compile_scene_shot_list(
         if k in CHARACTER_REFERENCE_BIBLE
     )
     prefix = f"S{scene.scene_number:03d}"
+    editorial_lens = resolve_scene_editorial_lens(scene)
+
+    # Flight 245 Cabin Crisis Montage (Scene 14): 6 stepped non-cut-in dramatic fragments
+    if scene.scene_number == 14 and scene.script_beats:
+        crisis_scales = (
+            ShotScale.WIDE,
+            ShotScale.MEDIUM,
+            ShotScale.MEDIUM_WIDE,
+            ShotScale.MEDIUM_CLOSE,
+            ShotScale.MEDIUM,
+            ShotScale.MEDIUM_CLOSE,
+        )
+        crisis_cuts: list[CutAnimationSpec] = []
+        for idx, beat in enumerate(scene.script_beats):
+            sc = crisis_scales[idx % len(crisis_scales)]
+            b_clean = sanitize_screenplay_text_for_locked_2d(beat.action)
+            arc_note = beat.three_stage_arc or "Stage 1: routine cabin vibration -> Stage 2: sudden pitch drop -> Stage 3: bracing stillness"
+            crisis_cuts.append(
+                CutAnimationSpec(
+                    cut_id=f"{prefix}-M{idx + 1:02d}",
+                    label=f"{scene.title} — Crisis Fragment {idx + 1}",
+                    single_keyframe_ref=f"{prefix.lower()}-m{idx + 1:02d}-frame0",
+                    action_prompt=(
+                        f"Locked {SCALE_TO_LENS_MM[sc]} {sc.value.replace('_', '-')} Flight 245 cabin crisis shot keeping figures and props in frame. "
+                        f"{b_clean} Continuous 3-stage progression: {arc_note}."
+                    ),
+                    framing_lens=SCALE_TO_LENS_MM[sc],
+                    shot_scale=sc,
+                    composition="two_shot" if len(look_refs) >= 2 else "single",
+                    is_interior=loc.is_interior,
+                    prop_trajectory=PropTrajectoryMode.RETAINED_IN_HAND,
+                    frame0_plate_rule=f"Frame 0 steps to {SCALE_TO_LENS_MM[sc]} inside {loc.name} without 65mm/85mm cut-ins.",
+                    canonical_room_ref=loc.canonical_room_ref,
+                    character_look_refs=look_refs,
+                    canonical_prop_refs=loc.canonical_props[:2],
+                    cutaway_tier=beat.cutaway_tier,
+                    say_see_trigger=beat.say_see_trigger,
+                    bridge_purpose=beat.bridge_purpose,
+                    reference_highlight_ref=beat.reference_highlight_ref,
+                    editorial_lens=EditorialLens.GRAVE_OF_THE_FIREFLIES,
+                )
+            )
+        return crisis_cuts
 
     est_clean = sanitize_screenplay_text_for_locked_2d(scene.establishing_beat)
     act_clean = sanitize_screenplay_text_for_locked_2d(scene.staging_action_beat)
@@ -1970,6 +2462,83 @@ _BANNED_INDOOR_DEBRIS_REGEX = re.compile(
 )
 _BANNED_TRADEMARK_REGEX = re.compile(r"\bsnoopy\b", re.I)
 
+_EXPOSED_EMPTY_CHAIR_REGEX = re.compile(
+    r"\b(?:(?:empty|vacant|unoccupied)\s+(?!captain'?s\s+chair)(?:[a-z-]+\s+){0,2}(?:chair|seat)"
+    r"|shows?\s+(?:the\s+|an?\s+|his\s+|her\s+)?empty\s+(?!captain'?s\s+chair)(?:[a-z-]+\s+){0,2}(?:chair|seat))\b",
+    re.I,
+)
+_CHAIR_EXCLUSION_REGEX = re.compile(
+    r"\b(?:chair\s+(?:is\s+|completely\s+)?behind\s+(?:the\s+)?camera"
+    r"|past\s+the\s+(?:desk\s+)?chairs?"
+    r"|never\s+shown\s+empty"
+    r"|no\s+empty\s+chair"
+    r"|chair\s+(?:is\s+)?excluded"
+    r"|excludes?\s+(?:[a-z']+\s+)?chair"
+    r"|without\s+(?:showing|exposing)\s+(?:an?\s+|the\s+)?(?:empty\s+)?chair)\b",
+    re.I,
+)
+_SUSPENDED_MOTION_REGEX = re.compile(
+    r"\b(?:hangs?\s+in\s+mid[- ]?air"
+    r"|suspended\s+(?:in\s+)?mid[- ]?(?:air|arc|throw)"
+    r"|stops?\s+mid[- ]?(?:air|arc|throw|toss|fall)"
+    r"|freezes?\s+mid[- ]?(?:air|arc|throw|fall)"
+    r"|incomplete\s+(?:arc|toss|throw|movement)"
+    r"|without\s+(?:ever\s+)?landing)\b",
+    re.I,
+)
+_TRUNCATED_TOSS_REGEX = re.compile(
+    r"\b(?:toss(?:es|ing)?|throws?|throwing|flings?|flinging|pitches?|pitching|hurls?|hurling)\b"
+    r"[^.!?]{0,70}\binto\s+the\s+air\b"
+    r"(?![^.!?]*\b(?:lands?|settles?|flutters?\s+down|drops?\s+(?:down|into|onto)|falls?\s+(?:down|into|onto)"
+    r"|arcs?\s+(?:down|into|off)|exits?|clears?\b|off[- ]?(?:frame|screen)|out\s+of\s+frame|onto\b)\b)",
+    re.I,
+)
+_COMPLETED_EXIT_REGEX = re.compile(
+    r"\b(?:off[- ]?(?:frame|screen)"
+    r"|out\s+of\s+(?:frame|sight|corridor\s+view)"
+    r"|exits?\s+(?:cleanly|completely|past|frame|off|through|out|the)"
+    r"|exit\s+(?:past|off|frame)"
+    r"|lifts?\s+clear"
+    r"|clears?\s+(?:the\s+)?(?:lower\s+|upper\s+)?(?:frame|corridor|doorway)"
+    r"|past\s+the\s+(?:[a-z-]+\s+){0,2}(?:border|doorway|frame)"
+    r"|below\s+(?:the\s+)?(?:dark\s+|black\s+)?ridge"
+    r"|behind\s+the\s+(?:low\s+)?(?:dark\s+|black\s+)?ridge"
+    r"|walks?\s+out"
+    r"|retreats?\s+into)\b",
+    re.I,
+)
+_COMPLETED_LANDING_REGEX = re.compile(
+    r"\b(?:settles?\b|lands?\b|drops?\s+(?:briskly\s+|cleanly\s+|rapidly\s+)?(?:in|into|onto|straight)"
+    r"|rests?\s+(?:inside|on|against|motionless))\b",
+    re.I,
+)
+
+
+RAW_SHEET_IMAGE_REF_REGEX = re.compile(
+    r"(?:4[-_]?walls(?:[-_]\d+)?(?:\.(?:png|jpe?g|webp))?$|2x2[_-]?grid|turnaround|(?:^|/)(?:char|prop)[_-]sheet|faf5e8|references/(?:rooms|characters|props)/)",
+    re.I,
+)
+_SLOW_MOTION_GENERATION_REGEX = re.compile(
+    r"\b(?<!zero\s)(?<!no\s)(?:slow[- ]?motion(?:\s+(?:generation|clip|footage|drift))?|0\.[1-9]\d*x\s*(?:speed|slow)|stretch\s+(?:8s\s+|10s\s+)?to\s+15s|slomo|time[- ]?stretch(?:ed|ing)?)\b",
+    re.I,
+)
+_SELF_DRAWING_INSERT_REGEX = re.compile(
+    r"\b(?:draw\s+a\s+picture|draws?\s+(?:the\s+whole|itself|by\s+itself)|self[- ]?drawing|strokes?\s+appear\s+without\s+(?:a\s+)?hand)\b",
+    re.I,
+)
+_DRAWING_MICRO_STROKE_ACTION_REGEX = re.compile(
+    r"\b(?:charcoal|sketch(?:ing)?|pencil|kneaded\s+eraser|contour\s+line|drawing\s+(?:sheet|pad|paper))\b",
+    re.I,
+)
+
+
+def _normalize_prop_trajectory(traj: PropTrajectoryMode | str) -> PropTrajectoryMode:
+    return traj if isinstance(traj, PropTrajectoryMode) else PropTrajectoryMode(str(traj))
+
+
+def _normalize_cutaway_tier(tier: CutawayTier | str) -> CutawayTier:
+    return tier if isinstance(tier, CutawayTier) else CutawayTier(str(tier))
+
 
 def compile_15s_cut_prompt(
     cut: CutAnimationSpec,
@@ -1984,6 +2553,12 @@ def compile_15s_cut_prompt(
         errors.append(
             f"[{cut.cut_id}] Single-Keyframe Reference Guard: expected strictly 1 starting keyframe "
             f"reference (got {len(image_references)}) to prevent end-frame interpolation snap-back."
+        )
+    elif cfg.enforce_composed_keyframe_bridge and RAW_SHEET_IMAGE_REF_REGEX.search(str(image_references[0]).strip()):
+        errors.append(
+            f"[{cut.cut_id}] SHOT_FIRST_FRAME_KEYFRAME Composed Keyframe Bridge: "
+            f"'{str(image_references[0]).strip()}' is a raw turnaround/prop/4-wall sheet. "
+            "Stage 2 video MUST receive a composed 16:9 starting keyframe PNG only."
         )
 
     scale = _normalize_scale(cut.shot_scale)
@@ -2001,6 +2576,19 @@ def compile_15s_cut_prompt(
             )
 
     prompt_text = cut.action_prompt or ""
+    combined_visual_text = " ".join(
+        part
+        for part in (
+            prompt_text,
+            cut.frame0_plate_rule or "",
+            cut.depth_staging.foreground if cut.depth_staging else "",
+            cut.depth_staging.midground if cut.depth_staging else "",
+            cut.depth_staging.background if cut.depth_staging else "",
+            *(b.action for b in cut.timed_beats),
+            cut.micro_acting_note or "",
+        )
+        if part
+    )
     for kind, pat in _BANNED_CAMERA_PATTERNS:
         allowed = (
             (kind == "pan" and cfg.allow_pan)
@@ -2032,12 +2620,82 @@ def compile_15s_cut_prompt(
             f"[{cut.cut_id}] Trademark Safe-Prop Guard: replace 'Snoopy' in visual action_prompt with generic 'white plush beagle'."
         )
 
+    if not cfg.allow_slow_motion_in_generation and not cfg.video_spec_override:
+        slow_mo = _SLOW_MOTION_GENERATION_REGEX.search(combined_visual_text)
+        if slow_mo:
+            errors.append(
+                f"[{cut.cut_id}] No Slow-Motion Generation Guard: matched '{slow_mo.group(0)}'. "
+                "Render real-time 1.0x motion only (never slow-mo/stretch to fill 15.0s)."
+            )
+
+    if cfg.single_micro_stroke_insert_lock:
+        self_draw = _SELF_DRAWING_INSERT_REGEX.search(combined_visual_text)
+        if self_draw:
+            errors.append(
+                f"[{cut.cut_id}] Single Micro-Stroke Insert Choreography Lock: matched '{self_draw.group(0)}'. "
+                "Specify one intentional hand stroke on pre-drawn artwork instead of self-drawing lines."
+            )
+
+    # v1.3.1 Guard 1: Empty-Chair POV Continuity Guard
+    look_refs = tuple(cut.character_look_refs)
+    chair_check_text = " ".join(
+        part
+        for part in (
+            prompt_text,
+            cut.frame0_plate_rule or "",
+            cut.depth_staging.foreground if cut.depth_staging else "",
+            cut.depth_staging.midground if cut.depth_staging else "",
+            cut.depth_staging.background if cut.depth_staging else "",
+        )
+        if part
+    )
+    if not look_refs:
+        empty_chair_match = _EXPOSED_EMPTY_CHAIR_REGEX.search(chair_check_text)
+        if empty_chair_match and not _CHAIR_EXCLUSION_REGEX.search(chair_check_text):
+            errors.append(
+                f"[{cut.cut_id}] Empty-Chair POV Continuity Guard: non-character cutaway exposes "
+                f"'{empty_chair_match.group(0)}' without framing past/excluding the occupied seat."
+            )
+
+    # v1.3.1 Guard 2: Completed-Movement Physics Guard
+    prop_traj = _normalize_prop_trajectory(cut.prop_trajectory)
+    traj_text = " ".join(
+        [prompt_text, cut.frame0_plate_rule or ""]
+        + [b.action for b in cut.timed_beats]
+    )
+    suspended_match = _SUSPENDED_MOTION_REGEX.search(traj_text) or _TRUNCATED_TOSS_REGEX.search(traj_text)
+    if suspended_match:
+        errors.append(
+            f"[{cut.cut_id}] Completed-Movement Physics Guard: truncated or mid-air suspended motion "
+            f"('{suspended_match.group(0)}') blocked."
+        )
+    elif prop_traj == PropTrajectoryMode.EXIT_FRAME_CLEAN and not _COMPLETED_EXIT_REGEX.search(traj_text):
+        errors.append(
+            f"[{cut.cut_id}] Completed-Movement Physics Guard: prop_trajectory='exit_frame_clean' "
+            "requires an explicit off-frame exit or clear completion."
+        )
+    elif prop_traj == PropTrajectoryMode.ENTER_FROM_OFFSCREEN and not _COMPLETED_LANDING_REGEX.search(traj_text):
+        errors.append(
+            f"[{cut.cut_id}] Completed-Movement Physics Guard: prop_trajectory='enter_from_offscreen' "
+            "requires an explicit landing or settle completion."
+        )
+
+    # v1.3.1 Guard 3: Purposeful Bridge Cutaway Guard
+    tier = _normalize_cutaway_tier(cut.cutaway_tier)
+    if tier == CutawayTier.OPTIONAL_MOTIF and not (
+        (cut.say_see_trigger and cut.say_see_trigger.strip())
+        or (cut.bridge_purpose and cut.bridge_purpose.strip())
+    ):
+        errors.append(
+            f"[{cut.cut_id}] Purposeful Bridge Cutaway Guard: cutaway_tier='OPTIONAL_MOTIF' requires "
+            "a say_see_trigger or bridge_purpose."
+        )
+
     if errors:
         raise PipelineValidationError(" | ".join(errors))
 
     # v1.3.0: Emit a single concise `Cast visuals:` line once per cut — never expand
     # 35-word wardrobe blocks inline across action_prompt, depth_staging, timed_beats, or location names!
-    look_refs = tuple(cut.character_look_refs)
     cast_visuals_clause = format_cast_visuals_line(look_refs)
 
     parts: list[str] = [
@@ -2050,7 +2708,29 @@ def compile_15s_cut_prompt(
     if cast_visuals_clause:
         parts.append(cast_visuals_clause)
 
+    if cfg.multiplane_2d_lock:
+        parts.append(
+            "Multiplane 2D lock: crisp flat cel planes over hand-painted matte plates only, zero 3D CGI mesh extrusion or orbital camera drift."
+        )
+
     parts.append(prompt_text.strip())
+
+    if cfg.single_micro_stroke_insert_lock and _DRAWING_MICRO_STROKE_ACTION_REGEX.search(combined_visual_text):
+        parts.append(
+            "Micro-stroke choreography lock: hand executes one crisp intentional stroke only on pre-drawn artwork (no auto-completing sketch)."
+        )
+
+    if cfg.mid_motion_negative_surface_lock:
+        if cfg.negative_surface_locks:
+            surface_items = list(cfg.negative_surface_locks)
+        else:
+            surface_items = []
+            if any("freddie" in r or "alfredo" in r for r in look_refs):
+                surface_items.append("bare watchless left wrist")
+            surface_items.extend(
+                ["locked wardrobe collars/cuffs", "zero spontaneous wristwatches or added props/furniture"]
+            )
+        parts.append(f"Mid-motion negative surface lock: {', '.join(surface_items)}.")
 
     if cut.frame0_plate_rule and cut.frame0_plate_rule.strip():
         parts.append(f"Frame-0 continuity plate: {cut.frame0_plate_rule.strip()}")
@@ -2075,10 +2755,15 @@ def compile_15s_cut_prompt(
         if cut.voice_profile_id
         else "natural period character voice"
     )
+    foley_suffix = (
+        ", zero musical score, zero unprompted speech or vocal sighs"
+        if cfg.diegetic_foley_only_lock
+        else ""
+    )
 
     if speech_mode == SpeechMode.SILENT or not cut.spoken_line:
         parts.append(
-            "Audio: quiet natural 1981 analog room tone and subtle foley only; zero spoken dialogue, mouths remain closed."
+            f"Audio: quiet natural 1981 analog room tone and subtle diegetic foley only (zero spoken dialogue{foley_suffix}, mouths remain closed)."
         )
     elif speech_mode == SpeechMode.ONSCREEN_LIP_SYNC:
         parts.append(
@@ -2087,8 +2772,8 @@ def compile_15s_cut_prompt(
     elif speech_mode == SpeechMode.OFFSCREEN_VOICEOVER:
         if cfg.voice_continuity_strategy == VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM:
             parts.append(
-                "Audio: subtle 1981 room tone and foley only, zero generated speech; "
-                "continuous narrator master voice-over stem is mixed in post; onscreen mouths remain closed."
+                "Audio: subtle 1981 room tone and diegetic foley only (zero generated speech; "
+                f"continuous narrator master voice-over stem is mixed in post{foley_suffix}; onscreen mouths remain closed)."
             )
         else:
             parts.append(
@@ -2307,6 +2992,628 @@ def auto_crop_png_letterbox_bars(
         "cropped_height": new_height,
         "top_rows_removed": top_trim,
         "bottom_rows_removed": bottom_trim,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: SceneAutoResolver & Reference Sheet / Room360 Engine + 2x2 PNG Grid
+# ---------------------------------------------------------------------------
+
+NEUTRAL_PLATE_HEX: str = "#FAF5E8"
+NEUTRAL_PLATE_RGB: tuple[int, int, int] = (250, 245, 232)
+
+EIGHT_ARM_REQUIRED_ANGLES: tuple[str, ...] = (
+    "front_neutral",
+    "three_quarter_front_left",
+    "profile_left",
+    "back_rear",
+    "three_quarter_back_right",
+    "profile_right",
+    "hands_and_arms_study",
+    "full_body_action_pose",
+)
+
+_ANTI_CAD_CLICHE_REGEX = re.compile(
+    r"\b(?:orthographic\s+cad(?:\s+elevation)?|cad\s+elevation|architectural\s+blueprint|auto[- ]?cad|technical\s+wireframe|3d\s+iso\s+cutaway)\b",
+    re.I,
+)
+_MULTI_CHAR_REGEX = re.compile(
+    r"\b(?:multi[- ]?character|two\s+characters?\s+grid|duo\s+turnaround|group\s+lineup)\b",
+    re.I,
+)
+_CHARACTER_PRESENCE_IN_EMPTY_PLATE_REGEX = re.compile(
+    r"\b(?:freddie|irene|lorene|esperanza|jose|landesman|callen|lenny|natalie|roddie|boy\s+sitting|girl\s+standing|teenager|figure\s+seated)\b",
+    re.I,
+)
+_PLUGGED_IN_REGEX = re.compile(
+    r"\b(?:plugged\s+into\s+(?:the\s+)?(?:wall\s+)?outlet|cord\s+inserted\s+in\s+socket)\b",
+    re.I,
+)
+_STAIRS_OR_SECOND_STORY_REGEX = re.compile(
+    r"\b(?:staircase|stairwell|second[- ]?story|upstairs\s+landing|upper\s+balcony\s+stairs|spiral\s+stairs)\b",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class CharacterSheetSpec:
+    sheet_id: str
+    character_key: str
+    look_ref_id: str
+    display_name: str
+    visual_descriptor: str
+    single_character_only: bool = True
+    looks_count: int = 1
+    multi_character_grid: bool = False
+    eight_arm_multi_angle_lock: bool = True
+    required_angles: tuple[str, ...] = EIGHT_ARM_REQUIRED_ANGLES
+    background_hex: str = NEUTRAL_PLATE_HEX
+    negative_surface_locks: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SceneSheetSpec:
+    sheet_id: str
+    canonical_room_ref: str
+    room_title: str
+    architecture_description: str
+    strict_sheet_count: int = 1
+    character_free: bool = True
+    ghibli_gouache_style_lock: bool = True
+    chair_free_pov: bool = False
+    partial_desk_edge_only: bool = False
+
+
+@dataclass(frozen=True)
+class WallArtBinding:
+    art_id: str
+    label: str
+    bound_wall: str
+
+
+@dataclass(frozen=True)
+class RoomWallSpec:
+    angle_deg: int
+    wall_direction: str
+    description: str
+    adjacent_left_overlap_cue: str
+    adjacent_right_overlap_cue: str
+    door_count: int
+    window_count: int
+    desk_count: int = 0
+    appliance_ids: tuple[str, ...] = ()
+    art_ids_present: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Room360Spec:
+    room_ref_id: str
+    room_title: str
+    expected_door_count: int
+    expected_window_count: int
+    walls: tuple[RoomWallSpec, ...]
+    single_story_only: bool = False
+    unplugged_empty_outlet: bool = False
+    single_continuous_desk: bool = False
+    chair_free_pov: bool = False
+    partial_desk_edge_only: bool = False
+    wall_art_bindings: tuple[WallArtBinding, ...] = ()
+    single_pass_2x2_prompt: bool = False
+
+
+def load_engineering_protocol() -> dict[str, Any]:
+    if not MOVIE_BIBLE_JSON_PATH.is_file():
+        return {"strict4k15s24fpsOnly": True, "currentSceneNumber": 3, "approvedScenes": {}}
+    raw = json.loads(MOVIE_BIBLE_JSON_PATH.read_text(encoding="utf-8"))
+    proto = raw.get("engineeringProtocol")
+    if isinstance(proto, Mapping):
+        return dict(proto)
+    return {"strict4k15s24fpsOnly": True, "currentSceneNumber": 3, "approvedScenes": {}}
+
+
+def resolve_scene_asset_reuse(
+    scene_number: int,
+    *,
+    approved_scenes: Mapping[str, Mapping[str, Any]] | None = None,
+    existing_file_paths: Sequence[str] | None = None,
+    allow_cut_ins: bool = False,
+) -> dict[str, Any]:
+    """Resolves strictly earlier LOCKED_APPROVED assets as REUSED_LOCKED vs missing DELTA_TO_GENERATE."""
+    scene = resolve_screenplay_scene(scene_number)
+    loc = MASTER_LOCATION_BIBLE[scene.location_key]
+    proto = load_engineering_protocol()
+    approved_map: Mapping[str, Any] = (
+        approved_scenes if approved_scenes is not None else proto.get("approvedScenes", {})
+    )
+    existing_set = {str(p).strip().lstrip("/") for p in (existing_file_paths or ())}
+
+    locked_room_src: dict[str, int] = {}
+    locked_char_src: dict[str, int] = {}
+    locked_prop_src: dict[str, int] = {}
+
+    for scene_key, lock in approved_map.items():
+        if not str(scene_key).isdigit():
+            continue
+        locked_num = int(scene_key)
+        if locked_num >= scene.scene_number or lock.get("status") != "LOCKED_APPROVED":
+            continue
+        room_ref_l = str(lock.get("canonicalRoomRef") or "").strip()
+        if room_ref_l and room_ref_l not in locked_room_src:
+            locked_room_src[room_ref_l] = locked_num
+        for cref in lock.get("approvedCharacterRefs") or ():
+            if cref and cref not in locked_char_src:
+                locked_char_src[str(cref)] = locked_num
+        for pref in lock.get("approvedPropRefs") or ():
+            if pref and pref not in locked_prop_src:
+                locked_prop_src[str(pref)] = locked_num
+
+    rooms_manifest: Mapping[str, Any] = REFERENCE_MANIFEST.get("rooms", {})
+    chars_manifest: Mapping[str, Any] = REFERENCE_MANIFEST.get("characters", {})
+    props_manifest: Mapping[str, Any] = REFERENCE_MANIFEST.get("props", {})
+
+    room_ref = loc.canonical_room_ref
+    room_file = _extract_manifest_file_path(
+        rooms_manifest.get(room_ref),
+        f"public/references/rooms/{room_ref}.png",
+    )
+    room_inherited = locked_room_src.get(room_ref)
+    room_reused = room_inherited is not None or room_file in existing_set
+    room_delta = {
+        "assetKind": "room",
+        "refId": room_ref,
+        "filePath": room_file,
+        "status": "REUSED_LOCKED" if room_reused else "DELTA_TO_GENERATE",
+        "inheritedFromScene": room_inherited,
+        "reason": (
+            f"Reusing locked room 360° master from approved Scene {room_inherited:03d}"
+            if room_inherited is not None
+            else ("Found verified room file on disk" if room_file in existing_set else "New location plate required before Stage 1 keyframes")
+        ),
+    }
+
+    char_deltas: list[dict[str, Any]] = []
+    for ck in scene.character_keys:
+        cspec = CHARACTER_REFERENCE_BIBLE.get(ck)
+        if not cspec:
+            continue
+        cfile = _extract_manifest_file_path(
+            chars_manifest.get(cspec.look_ref_id),
+            f"public/references/characters/{cspec.look_ref_id}.png",
+        )
+        cinherited = locked_char_src.get(cspec.look_ref_id)
+        creused = cinherited is not None or cfile in existing_set
+        char_deltas.append(
+            {
+                "assetKind": "character",
+                "refId": cspec.look_ref_id,
+                "filePath": cfile,
+                "status": "REUSED_LOCKED" if creused else "DELTA_TO_GENERATE",
+                "inheritedFromScene": cinherited,
+                "reason": (
+                    f"Reusing locked character turnaround from approved Scene {cinherited:03d}"
+                    if cinherited is not None
+                    else ("Found verified character sheet on disk" if cfile in existing_set else f"Generate new single-character look sheet for '{cspec.look_ref_id}'")
+                ),
+            }
+        )
+
+    prop_deltas: list[dict[str, Any]] = []
+    for pref in loc.canonical_props:
+        pfile = _extract_manifest_file_path(
+            props_manifest.get(pref),
+            f"public/references/props/{pref}.png",
+        )
+        pinherited = locked_prop_src.get(pref)
+        preused = pinherited is not None or pfile in existing_set
+        prop_deltas.append(
+            {
+                "assetKind": "prop",
+                "refId": pref,
+                "filePath": pfile,
+                "status": "REUSED_LOCKED" if preused else "DELTA_TO_GENERATE",
+                "inheritedFromScene": pinherited,
+                "reason": (
+                    f"Reusing locked prop sheet from approved Scene {pinherited:03d}"
+                    if pinherited is not None
+                    else ("Found verified prop sheet on disk" if pfile in existing_set else f"Generate missing prop sheet delta '{pref}'")
+                ),
+            }
+        )
+
+    all_deltas = [room_delta, *char_deltas, *prop_deltas]
+    reused_count = sum(1 for d in all_deltas if d["status"] == "REUSED_LOCKED")
+    delta_count = sum(1 for d in all_deltas if d["status"] == "DELTA_TO_GENERATE")
+
+    scene_dir = f"scene_{scene.scene_number:03d}"
+    cuts = compile_scene_shot_list(scene.scene_number, allow_cut_ins=allow_cut_ins)
+    linear_ids = [c.cut_id for c in cuts]
+    assert_linear_chronological_order(linear_ids)
+    linear_items = [
+        {
+            "queueIndex": idx,
+            "cutId": c.cut_id,
+            "title": c.label,
+            "singleKeyframeRef": c.single_keyframe_ref,
+            "outputClipPath": f"renders/{scene_dir}/clips/{c.cut_id}.mp4",
+        }
+        for idx, c in enumerate(cuts)
+    ]
+
+    return {
+        "sceneNumber": scene.scene_number,
+        "sceneTitle": scene.title,
+        "slugline": scene.slugline,
+        "locationKey": scene.location_key,
+        "room": room_delta,
+        "characters": char_deltas,
+        "props": prop_deltas,
+        "reusedLockedCount": reused_count,
+        "deltaToGenerateCount": delta_count,
+        "linearQueueCutIds": linear_ids,
+        "linearQueueItems": linear_items,
+        "readyForLinearShotQueue": delta_count == 0,
+    }
+
+
+def compile_character_sheet_prompt(spec: CharacterSheetSpec) -> dict[str, Any]:
+    errors: list[str] = []
+    bg = spec.background_hex.strip().upper()
+    angles = spec.required_angles
+    if not spec.single_character_only or spec.multi_character_grid or spec.looks_count != 1:
+        errors.append(
+            f"Character sheet '{spec.sheet_id}' must contain strictly 1 character and 1 look per sheet (banned multi-character grid or looks_count={spec.looks_count})."
+        )
+    if _MULTI_CHAR_REGEX.search(spec.visual_descriptor) or _MULTI_CHAR_REGEX.search(spec.display_name):
+        errors.append(
+            f"Character sheet '{spec.sheet_id}' describes multiple characters on a single turnaround plate."
+        )
+    if bg != NEUTRAL_PLATE_HEX:
+        errors.append(
+            f"Character sheet '{spec.sheet_id}' background must be neutral {NEUTRAL_PLATE_HEX} plate (got '{bg}')."
+        )
+    if spec.eight_arm_multi_angle_lock and len(angles) < 8:
+        errors.append(
+            f"Character sheet '{spec.sheet_id}' violates 8-arm multi-angle lock: expected >= 8 turnaround views (got {len(angles)})."
+        )
+
+    if spec.negative_surface_locks:
+        neg_locks = list(spec.negative_surface_locks)
+    else:
+        neg_locks = []
+        if "freddie" in spec.character_key or "freddie" in spec.look_ref_id:
+            neg_locks.append("bare watchless left wrist")
+        neg_locks.extend(
+            [
+                "consistent collar and cuff geometry across all 8 panels",
+                "zero added props or extra background furniture",
+            ]
+        )
+
+    if errors:
+        return {"valid": False, "errors": errors, "compiledPrompt": None}
+
+    prompt = " ".join(
+        [
+            f"Single-character 1-look model turnaround sheet on solid matte {NEUTRAL_PLATE_HEX} warm paper plate ({spec.display_name} — lookRefId {spec.look_ref_id}).",
+            f"8-arm multi-angle lock ({len(angles)} views cleanly spaced: {', '.join(angles)}).",
+            f"Character visual lock: {spec.visual_descriptor.strip()}.",
+            "Warm 1980s Studio Ghibli hand-drawn ink linework and soft matte cel shading; identical silhouette proportion across every angle.",
+            f"Negative surface locks: {', '.join(neg_locks)}.",
+        ]
+    )
+    return {"valid": True, "errors": [], "compiledPrompt": prompt}
+
+
+def compile_scene_sheet_prompt(spec: SceneSheetSpec) -> dict[str, Any]:
+    errors: list[str] = []
+    if not (1 <= spec.strict_sheet_count <= 4):
+        errors.append(
+            f"Scene sheet '{spec.sheet_id}' strict_sheet_count must be 1..4 (got {spec.strict_sheet_count})."
+        )
+    if spec.ghibli_gouache_style_lock and _ANTI_CAD_CLICHE_REGEX.search(spec.architecture_description):
+        errors.append(
+            f"Scene sheet '{spec.sheet_id}' violates Anti-CAD Ghibli Gouache Style Lock: remove CAD/blueprint clichés."
+        )
+    if spec.character_free and _CHARACTER_PRESENCE_IN_EMPTY_PLATE_REGEX.search(spec.architecture_description):
+        errors.append(
+            f"Scene sheet '{spec.sheet_id}' must be character-free clean background art (no characters/figures in room plate)."
+        )
+    if errors:
+        return {"valid": False, "errors": errors, "compiledPrompt": None}
+
+    extra: list[str] = []
+    if spec.chair_free_pov:
+        extra.append("chair-free POV camera sightline (desk chair excluded behind camera)")
+    if spec.partial_desk_edge_only:
+        extra.append("partial desk edge anchored in lower corner only")
+
+    parts = [
+        f"Character-free ({spec.strict_sheet_count}-plate) Studio Ghibli hand-painted gouache and watercolor background plate for {spec.room_title} ({spec.canonical_room_ref}).",
+        "Warm textured watercolor paper grain, sunlit architectural volumes, crisp ink keylines, zero architectural CAD blueprints or technical wireframe grids.",
+        spec.architecture_description.strip(),
+    ]
+    if extra:
+        parts.append(f"Framing locks: {'; '.join(extra)}.")
+    return {"valid": True, "errors": [], "compiledPrompt": " ".join(parts)}
+
+
+def validate_room_360_spec(spec: Room360Spec) -> dict[str, Any]:
+    errors: list[str] = []
+    if spec.single_pass_2x2_prompt:
+        errors.append(
+            f"Room360Spec '{spec.room_ref_id}' bans single-pass 2x2 prompts; compile 4 sequential 0° -> 90° -> 180° -> 270° passes and stitch externally."
+        )
+    expected_angles = (0, 90, 180, 270)
+    if len(spec.walls) != 4:
+        errors.append(f"Room360Spec '{spec.room_ref_id}' must define exactly 4 ordered walls.")
+    else:
+        for idx, wall in enumerate(spec.walls):
+            if wall.angle_deg != expected_angles[idx]:
+                errors.append(
+                    f"Wall index {idx} angle_deg={wall.angle_deg} violates anchor-first 0° -> 90° -> 180° -> 270° order."
+                )
+            if not wall.adjacent_left_overlap_cue.strip() or not wall.adjacent_right_overlap_cue.strip():
+                errors.append(
+                    f"Wall {wall.angle_deg}° ({wall.wall_direction}) must declare non-empty adjacent overlap cues."
+                )
+            if _ANTI_CAD_CLICHE_REGEX.search(wall.description):
+                errors.append(f"Wall {wall.angle_deg}° violates Anti-CAD Ghibli Gouache Style Lock.")
+            if _CHARACTER_PRESENCE_IN_EMPTY_PLATE_REGEX.search(wall.description):
+                errors.append(f"Wall {wall.angle_deg}° must remain character-free empty set plate.")
+            if spec.unplugged_empty_outlet and _PLUGGED_IN_REGEX.search(wall.description):
+                errors.append(
+                    f"Wall {wall.angle_deg}° violates unpluggedEmptyOutletGuard: phantom plugged-in outlet found."
+                )
+            if spec.single_story_only and _STAIRS_OR_SECOND_STORY_REGEX.search(wall.description):
+                errors.append(
+                    f"Wall {wall.angle_deg}° violates singleStoryNoStairsGuard: second-story staircase forbidden in single-story room."
+                )
+
+    total_doors = sum(w.door_count for w in spec.walls)
+    if total_doors != spec.expected_door_count:
+        errors.append(
+            f"exactDoorAndWindowCountGuard failed: total doorCount={total_doors} != expectedDoorCount={spec.expected_door_count}."
+        )
+    total_windows = sum(w.window_count for w in spec.walls)
+    if total_windows != spec.expected_window_count:
+        errors.append(
+            f"exactDoorAndWindowCountGuard failed: total windowCount={total_windows} != expectedWindowCount={spec.expected_window_count}."
+        )
+
+    if spec.single_continuous_desk:
+        total_desks = sum(w.desk_count for w in spec.walls)
+        if total_desks > 1:
+            errors.append(
+                f"singleContinuousDeskGuard failed: deskCount summed to {total_desks} across walls (max 1)."
+            )
+
+    seen_appliances: dict[str, int] = {}
+    for w in spec.walls:
+        for app_id in w.appliance_ids:
+            if app_id in seen_appliances:
+                errors.append(
+                    f"noDuplicateAppliancesGuard failed: appliance '{app_id}' duplicated on {seen_appliances[app_id]}° and {w.angle_deg}° walls."
+                )
+            else:
+                seen_appliances[app_id] = w.angle_deg
+
+    bindings_by_id = {b.art_id: b for b in spec.wall_art_bindings}
+    for w in spec.walls:
+        for art_id in w.art_ids_present:
+            binding = bindings_by_id.get(art_id)
+            if binding and binding.bound_wall != w.wall_direction:
+                errors.append(
+                    f"wallArtBindings violation: artwork '{art_id}' ({binding.label}) is bound to '{binding.bound_wall}' wall but placed on '{w.wall_direction}' ({w.angle_deg}°) wall."
+                )
+
+    return {"valid": len(errors) == 0, "errors": errors}
+
+
+def compile_room_360_wall_passes(spec: Room360Spec) -> dict[str, Any]:
+    check = validate_room_360_spec(spec)
+    if not check["valid"]:
+        return {"valid": False, "errors": check["errors"], "passes": []}
+
+    guards: list[str] = []
+    if spec.unplugged_empty_outlet:
+        guards.append("unplugged empty electrical outlets (zero plugs inserted)")
+    if spec.single_story_only:
+        guards.append("strictly single-story architecture (zero staircases)")
+    if spec.chair_free_pov:
+        guards.append("chair-free camera sightline (desk chair excluded)")
+    if spec.partial_desk_edge_only:
+        guards.append("partial desk edge anchored in lower corner")
+    guards_summary = "; ".join(guards)
+
+    passes: list[dict[str, Any]] = []
+    for idx, wall in enumerate(spec.walls):
+        pass_order = idx + 1
+        overlap_src = None if idx == 0 else spec.walls[idx - 1].angle_deg
+        anchor_clause = (
+            f"Anchor Pass 1 (0° North Anchor) establishing master palette and architectural proportions for {spec.room_title}."
+            if idx == 0
+            else (
+                f'Sequential Pass {pass_order} ({wall.angle_deg}° {wall.wall_direction}) locked to {overlap_src}° anchor image reference; '
+                f'left edge overlaps "{wall.adjacent_left_overlap_cue}", right edge connects into "{wall.adjacent_right_overlap_cue}".'
+            )
+        )
+        parts = [
+            f"Character-free Studio Ghibli hand-painted gouache 16:9 interior plate — {spec.room_title} ({spec.room_ref_id}).",
+            anchor_clause,
+            wall.description.strip(),
+            f"Architectural inventory: doors={wall.door_count}, windows={wall.window_count}"
+            + (f", bound artworks=[{', '.join(wall.art_ids_present)}]." if wall.art_ids_present else "."),
+        ]
+        if guards_summary:
+            parts.append(f"Continuity locks: {guards_summary}.")
+        passes.append(
+            {
+                "passOrder": pass_order,
+                "angleDeg": wall.angle_deg,
+                "wallDirection": wall.wall_direction,
+                "prompt": " ".join(parts),
+                "overlapSourceAngleDeg": overlap_src,
+            }
+        )
+
+    return {"valid": True, "errors": [], "passes": passes}
+
+
+def audit_reference_sheet_continuity(
+    *,
+    character_sheets: Sequence[CharacterSheetSpec] = (),
+    scene_sheets: Sequence[SceneSheetSpec] = (),
+    room_360_specs: Sequence[Room360Spec] = (),
+) -> dict[str, Any]:
+    errors: list[str] = []
+    for cs in character_sheets:
+        errors.extend(compile_character_sheet_prompt(cs)["errors"])
+    for ss in scene_sheets:
+        errors.extend(compile_scene_sheet_prompt(ss)["errors"])
+    for r360 in room_360_specs:
+        errors.extend(validate_room_360_spec(r360)["errors"])
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "checkedCharacterSheets": len(character_sheets),
+        "checkedSceneSheets": len(scene_sheets),
+        "checkedRoom360Specs": len(room_360_specs),
+    }
+
+
+def _decode_png_to_rgb(png_bytes: bytes) -> tuple[int, int, bytearray]:
+    if len(png_bytes) < 33 or png_bytes[:8] != PNG_SIGNATURE:
+        raise PipelineValidationError("Invalid PNG signature in compose_2x2_png_grid input.")
+    pos = 8
+    width = height = bit_depth = color_type = interlace = 0
+    idat_parts: list[bytes] = []
+    while pos + 8 <= len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        chunk_end = pos + 8 + length
+        if chunk_end + 4 > len(png_bytes):
+            raise PipelineValidationError("Truncated PNG chunk in compose_2x2_png_grid input.")
+        cdata = png_bytes[pos + 8 : chunk_end]
+        if ctype == b"IHDR" and length >= 13:
+            width, height, bit_depth, color_type, _, _, interlace = struct.unpack(
+                ">IIBBBBB", cdata[:13]
+            )
+        elif ctype == b"IDAT":
+            idat_parts.append(cdata)
+        elif ctype == b"IEND":
+            break
+        pos = chunk_end + 4
+
+    if (
+        width <= 0
+        or height <= 0
+        or bit_depth != 8
+        or interlace != 0
+        or color_type not in (2, 6)
+        or not idat_parts
+    ):
+        raise PipelineValidationError(
+            f"Unsupported PNG format for compose_2x2_png_grid: {width}x{height} depth={bit_depth} colorType={color_type}."
+        )
+
+    bpp = 3 if color_type == 2 else 4
+    stride = width * bpp
+    decompressed = zlib.decompress(b"".join(idat_parts))
+    if len(decompressed) < height * (1 + stride):
+        raise PipelineValidationError("Corrupt PNG IDAT stream in compose_2x2_png_grid.")
+
+    rgb_pixels = bytearray(width * height * 3)
+    prev = bytearray(stride)
+    offset = 0
+    for y in range(height):
+        ftype = decompressed[offset]
+        offset += 1
+        cur = bytearray(decompressed[offset : offset + stride])
+        offset += stride
+        if ftype == 1:
+            for i in range(bpp, stride):
+                cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
+        elif ftype == 2:
+            for i in range(stride):
+                cur[i] = (cur[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(stride):
+                left = cur[i - bpp] if i >= bpp else 0
+                up = prev[i]
+                up_left = prev[i - bpp] if i >= bpp else 0
+                cur[i] = (cur[i] + _paeth_predictor(left, up, up_left)) & 0xFF
+        elif ftype != 0:
+            raise PipelineValidationError(f"Unsupported PNG scanline filter type {ftype}.")
+        for x in range(width):
+            dst = (y * width + x) * 3
+            src = x * bpp
+            rgb_pixels[dst] = cur[src]
+            rgb_pixels[dst + 1] = cur[src + 1]
+            rgb_pixels[dst + 2] = cur[src + 2]
+        prev = cur
+
+    return width, height, rgb_pixels
+
+
+def compose_2x2_png_grid(
+    top_left_png: bytes,
+    top_right_png: bytes,
+    bottom_left_png: bytes,
+    bottom_right_png: bytes,
+    *,
+    gutter_px: int = 8,
+    background_rgb: tuple[int, int, int] = NEUTRAL_PLATE_RGB,
+) -> dict[str, Any]:
+    tiles = [
+        _decode_png_to_rgb(top_left_png),
+        _decode_png_to_rgb(top_right_png),
+        _decode_png_to_rgb(bottom_left_png),
+        _decode_png_to_rgb(bottom_right_png),
+    ]
+    gutter = max(0, int(gutter_px))
+    cell_width = max(t[0] for t in tiles)
+    cell_height = max(t[1] for t in tiles)
+    total_width = cell_width * 2 + gutter * 3
+    total_height = cell_height * 2 + gutter * 3
+
+    row_stride = total_width * 3
+    raw_canvas = bytearray(total_height * (1 + row_stride))
+    bg_row = bytes(background_rgb) * total_width
+    for y in range(total_height):
+        rs = y * (1 + row_stride)
+        raw_canvas[rs] = 0
+        raw_canvas[rs + 1 : rs + 1 + row_stride] = bg_row
+
+    placements = (
+        (gutter, gutter),
+        (gutter * 2 + cell_width, gutter),
+        (gutter, gutter * 2 + cell_height),
+        (gutter * 2 + cell_width, gutter * 2 + cell_height),
+    )
+    for (tw, th, trgb), (ox, oy) in zip(tiles, placements):
+        tstride = tw * 3
+        for ty in range(th):
+            dst_start = (oy + ty) * (1 + row_stride) + 1 + ox * 3
+            src_start = ty * tstride
+            raw_canvas[dst_start : dst_start + tstride] = trgb[src_start : src_start + tstride]
+
+    ihdr = struct.pack(">IIBBBBB", total_width, total_height, 8, 2, 0, 0, 0)
+    png_bytes = (
+        PNG_SIGNATURE
+        + _make_png_chunk(b"IHDR", ihdr)
+        + _make_png_chunk(b"IDAT", zlib.compress(bytes(raw_canvas)))
+        + _make_png_chunk(b"IEND", b"")
+    )
+    return {
+        "pngBytes": png_bytes,
+        "width": total_width,
+        "height": total_height,
+        "cellWidth": cell_width,
+        "cellHeight": cell_height,
     }
 
 
@@ -3082,6 +4389,269 @@ def master_animated_clips_to_4k_24fps(
 
 
 # ---------------------------------------------------------------------------
+# Strict 4K / 15s / 24fps Deliverable Spec Gate & Single-Clip Extension Master
+# ---------------------------------------------------------------------------
+
+
+def probe_video_ffprobe_metadata(clip_path: str | Path) -> dict[str, Any]:
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,width,height,r_frame_rate,nb_frames,sample_rate:format=duration",
+            "-of",
+            "json",
+            str(clip_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed = json.loads(proc.stdout or "{}")
+    streams = parsed.get("streams") or []
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    duration_sec = float((parsed.get("format") or {}).get("duration") or 0.0)
+    r_rate = str(v_stream.get("r_frame_rate") or "0/1")
+    if "/" in r_rate:
+        num_s, den_s = r_rate.split("/", 1)
+        fps_val = float(num_s) / (float(den_s) or 1.0)
+    else:
+        fps_val = float(r_rate or 24.0)
+    raw_nb = v_stream.get("nb_frames")
+    nb_frames = (
+        int(raw_nb)
+        if raw_nb is not None and str(raw_nb).isdigit() and int(raw_nb) > 0
+        else int(round(duration_sec * (fps_val if fps_val > 0 else 24.0)))
+    )
+    sr_raw = a_stream.get("sample_rate") if a_stream else None
+    sample_rate_hz = int(sr_raw) if sr_raw is not None and str(sr_raw).isdigit() else None
+    return {
+        "width": int(v_stream.get("width") or 0),
+        "height": int(v_stream.get("height") or 0),
+        "rFrameRate": r_rate,
+        "nbFrames": nb_frames,
+        "durationSec": duration_sec,
+        "sampleRateHz": sample_rate_hz,
+    }
+
+
+def validate_video_ffprobe_spec(
+    probe: Mapping[str, Any],
+    *,
+    strict_4k_15s_24fps_only: bool = STRICT_4K_15S_24FPS_ONLY,
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    ov = dict(video_spec_override) if video_spec_override else {}
+    target_w = int(ov.get("width") or 3840)
+    target_h = int(ov.get("height") or 2160)
+    target_fps = int(ov.get("fps") or 24)
+    target_dur = float(ov.get("durationSec") or 15.0)
+    target_frames = int(round(target_dur * target_fps))
+
+    width = int(probe.get("width") or 0)
+    height = int(probe.get("height") or 0)
+    r_frame_rate = str(probe.get("rFrameRate") or probe.get("r_frame_rate") or "0/1").strip()
+    nb_frames = int(probe.get("nbFrames") or probe.get("nb_frames") or 0)
+    duration_sec = float(probe.get("durationSec") or probe.get("duration_sec") or 0.0)
+    sample_rate = probe.get("sampleRateHz") if "sampleRateHz" in probe else probe.get("sample_rate_hz")
+
+    if not strict_4k_15s_24fps_only and not ov:
+        return {
+            "valid": True,
+            "status": "COMPLETED_LOCKED",
+            "errors": [],
+            "targetWidth": width,
+            "targetHeight": height,
+            "targetFps": target_fps,
+            "targetDurationSec": duration_sec,
+            "targetFrames": nb_frames,
+        }
+
+    errors: list[str] = []
+    if width != target_w or height != target_h:
+        errors.append(
+            f"Resolution {width}x{height} violates mandatory {target_w}x{target_h} 4K UHD lock."
+        )
+    expected_rate = f"{target_fps}/1"
+    if "/" in r_frame_rate:
+        n_s, d_s = r_frame_rate.split("/", 1)
+        parsed_rate = float(n_s) / (float(d_s) or 1.0)
+    else:
+        parsed_rate = float(r_frame_rate or 0.0)
+    if r_frame_rate != expected_rate and abs(parsed_rate - target_fps) > 1e-4:
+        errors.append(
+            f"Frame rate '{r_frame_rate}' violates mandatory CFR {expected_rate} fps lock."
+        )
+    if nb_frames != target_frames:
+        errors.append(
+            f"Frame count nb_frames={nb_frames} violates mandatory {target_frames}-frame ({target_dur:.1f}s) lock."
+        )
+    if abs(duration_sec - target_dur) > (1.0 / target_fps + 1e-4):
+        errors.append(
+            f"Duration {duration_sec:.4f}s violates mandatory {target_dur:.3f}s +/- 1 frame lock."
+        )
+    if sample_rate is not None and int(sample_rate) != 48000:
+        errors.append(f"Audio sample rate {sample_rate} Hz violates 48000 Hz broadcast lock.")
+
+    return {
+        "valid": len(errors) == 0,
+        "status": "COMPLETED_LOCKED" if not errors else "FAILED_SPEC_GATE",
+        "errors": errors,
+        "targetWidth": target_w,
+        "targetHeight": target_h,
+        "targetFps": target_fps,
+        "targetDurationSec": target_dur,
+        "targetFrames": target_frames,
+    }
+
+
+def clamp_premiere_in_out_frames(
+    in_frame: int,
+    out_frame: int,
+    verified_nb_frames: int,
+    *,
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> tuple[int, int]:
+    min_frames = (
+        int(round(float(video_spec_override.get("durationSec", 15.0)) * float(video_spec_override.get("fps", 24))))
+        if video_spec_override
+        else 360
+    )
+    if verified_nb_frames < min_frames:
+        raise PipelineValidationError(
+            f"Cannot write Premiere xmeml <in>/<out> bounds: verified clip has {verified_nb_frames} frames (< {min_frames} required)."
+        )
+    safe_in = max(0, min(verified_nb_frames - 1, int(round(in_frame))))
+    safe_out = max(safe_in + 1, min(verified_nb_frames, int(round(out_frame))))
+    return safe_in, safe_out
+
+
+def assert_linear_chronological_order(cut_ids: Sequence[str]) -> None:
+    seen: set[str] = set()
+    for cid in cut_ids:
+        if not str(cid).strip():
+            raise PipelineValidationError("Linear chronological cut list cannot contain empty cut_id.")
+        if cid in seen:
+            raise PipelineValidationError(f"Duplicate cut_id '{cid}' breaks linear chronological queue.")
+        seen.add(cid)
+
+
+def master_single_clip_to_4k_15s_24fps(
+    input_clip_paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    preset: str = "medium",
+    crf: int = 16,
+    codec: str = "h264",
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    if not input_clip_paths:
+        raise PipelineValidationError("input_clip_paths cannot be empty.")
+    if codec not in ("prores_lt", "prores", "h264"):
+        raise PipelineValidationError(
+            f"Unsupported mastering codec '{codec}': expected 'prores_lt', 'prores', or 'h264'."
+        )
+    ov = dict(video_spec_override) if video_spec_override else {}
+    target_w = int(ov.get("width") or 3840)
+    target_h = int(ov.get("height") or 2160)
+    target_fps = int(ov.get("fps") or 24)
+    target_dur = float(ov.get("durationSec") or 15.0)
+    target_frames = int(round(target_dur * target_fps))
+    is_prores = codec in ("prores_lt", "prores")
+    target_pix_fmt = "yuv422p10le" if is_prores else "yuv420p"
+
+    safe_inputs = [_validate_safe_fs_path(p, f"input_clip[{i}]") for i, p in enumerate(input_clip_paths)]
+    out_p = _validate_safe_fs_path(output_path, "output_path")
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_ext = ".mov" if is_prores else (out_p.suffix or ".mp4")
+    tmp_out = out_p.with_name(f"{out_p.stem}.tmp{tmp_ext}")
+
+    probes = [probe_video_ffprobe_metadata(p) for p in safe_inputs]
+    cmd_inputs: list[str] = []
+    chains: list[str] = []
+    concat_labels: list[str] = []
+    for idx, (clip_p, pr) in enumerate(zip(safe_inputs, probes)):
+        cmd_inputs.extend(["-i", str(clip_p)])
+        chains.append(
+            f"[{idx}:v]fps={target_fps},scale={target_w}:{target_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={target_w}:{target_h}:(iw-{target_w})/2:(ih-{target_h})/2,setsar=1,format={target_pix_fmt}[v{idx}]"
+        )
+        if pr.get("sampleRateHz") is not None:
+            chains.append(
+                f"[{idx}:a]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a{idx}]"
+            )
+        else:
+            d = max(0.1, float(pr.get("durationSec") or target_dur))
+            chains.append(f"anullsrc=channel_layout=stereo:sample_rate=48000:d={d:.6f}[a{idx}]")
+        concat_labels.append(f"[v{idx}][a{idx}]")
+
+    if len(safe_inputs) > 1:
+        chains.append(f"{''.join(concat_labels)}concat=n={len(safe_inputs)}:v=1:a=1[vcat][acat]")
+        chains.append(f"[vcat]trim=start_frame=0:end_frame={target_frames},setpts=PTS-STARTPTS[vout]")
+        chains.append(f"[acat]atrim=0:{target_dur:.6f},asetpts=PTS-STARTPTS[aout]")
+    else:
+        chains.append(f"[v0]trim=start_frame=0:end_frame={target_frames},setpts=PTS-STARTPTS[vout]")
+        chains.append(f"[a0]apad=whole_dur={target_dur:.6f},atrim=0:{target_dur:.6f},asetpts=PTS-STARTPTS[aout]")
+
+    if is_prores:
+        prores_profile = "1" if codec == "prores_lt" else "3"
+        codec_args = [
+            "-c:v", "prores_ks", "-profile:v", prores_profile, "-vendor", "apl0", "-pix_fmt", "yuv422p10le",
+            "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+        ]
+    else:
+        codec_args = [
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart",
+        ]
+
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-y",
+        "-v",
+        "error",
+        *cmd_inputs,
+        "-filter_complex",
+        ";".join(chains),
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-r",
+        str(target_fps),
+        "-vsync",
+        "cfr",
+        "-frames:v",
+        str(target_frames),
+        *codec_args,
+        str(tmp_out),
+    ]
+    try:
+        subprocess.run(cmd, check=True)
+        os.replace(tmp_out, out_p)
+    except Exception:
+        if tmp_out.exists():
+            tmp_out.unlink(missing_ok=True)
+        raise
+
+    final_probe = probe_video_ffprobe_metadata(out_p)
+    gate = validate_video_ffprobe_spec(
+        final_probe,
+        strict_4k_15s_24fps_only=True,
+        video_spec_override=video_spec_override,
+    )
+    if not gate["valid"]:
+        raise PipelineValidationError(
+            f"4K/15s/24fps deliverable gate FAILED_SPEC_GATE: {' | '.join(gate['errors'])}"
+        )
+    return {"status": gate["status"], "codec": codec, "probe": final_probe, "gate": gate, "output_path": str(out_p)}
+
+
+# ---------------------------------------------------------------------------
 # Optional Live Two-Stage google-genai Runner (--render-scene)
 # ---------------------------------------------------------------------------
 
@@ -3094,8 +4664,9 @@ def render_scene_two_stage_genai(
     cut_filter: str | None = None,
     image_model: str = "gemini-3.1-flash-lite-image",
     video_model: str = "gemini-omni-1.2-flash",
+    video_spec_override: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Two-stage live runner: Stage 1 16:9 Frame-0 keyframe (+ <28-luma crop), Stage 2 1-ref Veo clip."""
+    """Two-stage live runner: Stage 1 16:9 Frame-0 keyframe (+ <28-luma crop), Stage 2 1-ref Veo clip + 4K/15s/24fps ffprobe lock."""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise PipelineValidationError(
@@ -3108,6 +4679,8 @@ def render_scene_two_stage_genai(
             "Optional 'google-genai' Python SDK is not installed (pip install google-genai)."
         ) from exc
 
+    import base64
+
     client = genai.Client(api_key=api_key)
     cuts = compile_scene_shot_list(scene_number, allow_cut_ins=allow_cut_ins)
     if cut_filter:
@@ -3117,14 +4690,21 @@ def render_scene_two_stage_genai(
                 f"Cut ID {cut_filter!r} not found in Scene {scene_number:03d}."
             )
 
-    rules = AnimationRulesConfig(allow_cut_ins=allow_cut_ins)
+    assert_linear_chronological_order([c.cut_id for c in cuts])
+    rules = AnimationRulesConfig(
+        allow_cut_ins=allow_cut_ins,
+        video_spec_override=video_spec_override,
+    )
     scene_dir = output_dir / f"scene_{scene_number:03d}"
     kf_dir = scene_dir / "keyframes"
     clips_dir = scene_dir / "clips"
     kf_dir.mkdir(parents=True, exist_ok=True)
     clips_dir.mkdir(parents=True, exist_ok=True)
 
-    rendered_clips: list[str] = []
+    target_dur = float((video_spec_override or {}).get("durationSec") or 15.0)
+    target_fps = int((video_spec_override or {}).get("fps") or 24)
+    rendered_clips: list[dict[str, Any]] = []
+
     for cut in cuts:
         compiled_prompt = compile_15s_cut_prompt(cut, [cut.single_keyframe_ref], rules)
         kf_path = kf_dir / f"{cut.cut_id}_frame0.png"
@@ -3146,46 +4726,1496 @@ def render_scene_two_stage_genai(
                 raise PipelineValidationError(
                     f"[{cut.cut_id}] Stage 1 keyframe generation returned no image data."
                 )
-            import base64
-
             raw_png = base64.b64decode(img_b64)
             clean_png, _ = auto_crop_png_letterbox_bars(raw_png, 28)
             kf_path.write_bytes(clean_png)
 
-        # Stage 2 strictly passes len(image_references) == 1 (only Frame 0!)
+        if RAW_SHEET_IMAGE_REF_REGEX.search(str(kf_path)):
+            raise PipelineValidationError(
+                f"[{cut.cut_id}] SHOT_FIRST_FRAME_KEYFRAME violation: '{kf_path}' is a raw reference sheet."
+            )
+
         stage2_image_refs = [kf_path]
         if len(stage2_image_refs) != 1:
             raise PipelineValidationError("Stage 2 strictly requires len(image_references) == 1.")
 
-        import base64
-
-        kf_b64 = base64.b64encode(stage2_image_refs[0].read_bytes()).decode("ascii")
-        vid_interaction = client.interactions.create(
-            model=video_model,
-            input=[
-                {"type": "image", "mime_type": "image/png", "data": kf_b64},
-                {"type": "text", "text": compiled_prompt},
-            ],
-            response_format={
-                "type": "video",
-                "aspect_ratio": "16:9",
-                "duration": "15s",
-                "resolution": "720p",
-            },
-        )
-        vid_b64 = getattr(getattr(vid_interaction, "output_video", None), "data", None)
-        if not vid_b64:
-            raise PipelineValidationError(
-                f"[{cut.cut_id}] Stage 2 video generation returned no video bytes."
-            )
         clip_path = clips_dir / f"{cut.cut_id}.mp4"
-        clip_path.write_bytes(base64.b64decode(vid_b64))
-        rendered_clips.append(str(clip_path))
+        raw_segments: list[Path] = []
+        scratch_paths: list[Path] = []
+        total_raw_dur = 0.0
+        cur_frame_b64 = base64.b64encode(stage2_image_refs[0].read_bytes()).decode("ascii")
+        ext_passes = 0
+
+        try:
+            for pass_idx in range(3):
+                pass_prompt = (
+                    compiled_prompt
+                    if pass_idx == 0
+                    else (
+                        "Real-time 1.0x seamless chronological continuation from this exact final frame "
+                        f"(zero slow-motion, zero snap-back): {compiled_prompt}"
+                    )
+                )
+                vid_interaction = client.interactions.create(
+                    model=video_model,
+                    input=[
+                        {"type": "image", "mime_type": "image/png", "data": cur_frame_b64},
+                        {"type": "text", "text": pass_prompt},
+                    ],
+                    response_format={
+                        "type": "video",
+                        "aspect_ratio": "16:9",
+                        "duration": "15s",
+                        "resolution": "720p",
+                    },
+                )
+                vid_b64 = getattr(getattr(vid_interaction, "output_video", None), "data", None)
+                if not vid_b64:
+                    raise PipelineValidationError(
+                        f"[{cut.cut_id}] Stage 2 video generation pass {pass_idx} returned no video bytes."
+                    )
+                seg_path = clips_dir / f"{cut.cut_id}.raw{pass_idx}.mp4"
+                seg_path.write_bytes(base64.b64decode(vid_b64))
+                raw_segments.append(seg_path)
+                scratch_paths.append(seg_path)
+                if pass_idx > 0:
+                    ext_passes += 1
+
+                seg_probe = probe_video_ffprobe_metadata(seg_path)
+                total_raw_dur += float(seg_probe["durationSec"])
+                if total_raw_dur >= target_dur - (1.0 / target_fps):
+                    break
+
+                tail_png = clips_dir / f"{cut.cut_id}.tail{pass_idx}.png"
+                subprocess.run(
+                    [
+                        "ffmpeg", "-nostdin", "-y", "-v", "error",
+                        "-sseof", "-0.05", "-i", str(seg_path),
+                        "-frames:v", "1", "-update", "1", str(tail_png),
+                    ],
+                    check=True,
+                )
+                scratch_paths.append(tail_png)
+                cur_frame_b64 = base64.b64encode(tail_png.read_bytes()).decode("ascii")
+
+            mastered = master_single_clip_to_4k_15s_24fps(
+                raw_segments,
+                clip_path,
+                video_spec_override=video_spec_override,
+            )
+            rendered_clips.append(
+                {
+                    "cut_id": cut.cut_id,
+                    "clip_path": str(clip_path),
+                    "status": mastered["status"],
+                    "extension_passes_run": ext_passes,
+                    "ffprobe_spec": mastered["probe"],
+                }
+            )
+        finally:
+            for sp in scratch_paths:
+                sp.unlink(missing_ok=True)
 
     return {
         "scene_number": scene_number,
+        "status": "COMPLETED_LOCKED",
         "rendered_clips": rendered_clips,
         "image_reference_count_per_cut": 1,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: BatchRenderOrchestrator, Cloud/Drive Routes & Premiere Exporter
+# ---------------------------------------------------------------------------
+
+BATCH_PIPELINE_STEPS: tuple[str, ...] = (
+    "PREFLIGHT",
+    "COMPOSED_KEYFRAME",
+    "VEO_EXTEND_15S",
+    "FFMPEG_4K_MASTER",
+    "FFPROBE_GATE_LOCKED",
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _sanitize_route_segment(raw: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._/-]+", "-", raw.strip()).strip("/")
+    return cleaned or fallback
+
+
+def _sanitize_drive_root(raw: str, fallback: str) -> str:
+    stripped = raw.strip()
+    if not stripped:
+        return fallback
+    if "\0" in stripped or any(ord(ch) < 32 or ord(ch) == 127 for ch in stripped):
+        raise PipelineValidationError("drive_root contains disallowed control characters.")
+    is_abs = stripped.startswith("/")
+    parts = [p for p in re.split(r"[/\\]+", stripped) if p and p != "."]
+    if any(p == ".." for p in parts):
+        raise PipelineValidationError("drive_root cannot contain '..' traversal segments.")
+    safe_parts = [re.sub(r"[^A-Za-z0-9._ @-]+", "-", p).strip() for p in parts]
+    safe_parts = [p for p in safe_parts if p]
+    if not safe_parts:
+        return fallback
+    joined = "/".join(safe_parts)
+    return f"/{joined}" if is_abs else joined
+
+
+def build_cloud_drive_storage_routes(
+    scene_number: int,
+    *,
+    gcs_bucket: str | None = None,
+    gcs_prefix: str | None = None,
+    drive_root: str | None = None,
+) -> dict[str, Any]:
+    pad3 = f"{int(scene_number):03d}"
+    scene_dir = f"scene_{pad3}"
+    sc_folder = f"SC_{pad3}"
+    bucket = _sanitize_route_segment(
+        gcs_bucket or os.environ.get("FLORES_GCS_BUCKET") or "flores-movie-pipeline-artifacts",
+        "flores-movie-pipeline-artifacts",
+    ).replace("/", "-")
+    prefix = _sanitize_route_segment(
+        gcs_prefix or os.environ.get("FLORES_GCS_PREFIX") or "flores-feature",
+        "flores-feature",
+    )
+    droot = _sanitize_drive_root(
+        drive_root or os.environ.get("FLORES_DRIVE_ROOT") or "production_drive",
+        "production_drive",
+    )
+    state_dir = f"{droot}/00_PROJECT_STATE"
+    sc_root = f"{droot}/{sc_folder}"
+    feature_assembly_dir = f"{droot}/00_FEATURE_ASSEMBLY"
+    return {
+        "sceneNumber": int(scene_number),
+        "sceneDir": scene_dir,
+        "scFolder": sc_folder,
+        "gcsBucket": bucket,
+        "gcsPrefix": prefix,
+        "driveRoot": droot,
+        "driveStreamPolicy": "STREAM_FILES_NEVER_MIRROR",
+        "zeroLocalBloatPolicy": "RENDER_VERIFY_UPLOAD_PURGE_SCRATCH",
+        "premiereProductionName": "The_Me_Inside_of_Me_Production",
+        "sceneProjectName": f"SC{pad3}.prproj",
+        "featureProjectName": "00_FEATURE_ASSEMBLY.prproj",
+        "stateDir": state_dir,
+        "productionStateFile": f"{state_dir}/production_state.json",
+        "directorLessonsFile": f"{state_dir}/director_lessons.json",
+        "systemicBugEscalationsFile": f"{state_dir}/systemic_bug_escalations.json",
+        "sceneRootDrive": f"{droot}/{scene_dir}",
+        "scRootDrive": sc_root,
+        "sceneRootGcs": f"gs://{bucket}/{prefix}/{scene_dir}",
+        "sceneCheckpointFile": f"{droot}/{scene_dir}/scene_checkpoint.json",
+        "keyframesDir": f"{droot}/{scene_dir}/keyframes",
+        "scKeyframesDir": f"{sc_root}/02_KEYFRAMES",
+        "clipsDir": f"{droot}/{scene_dir}/clips",
+        "rawRollsDir": f"{sc_root}/03_RAW_15S_4K_ROLLS",
+        "premiereDir": f"{droot}/{scene_dir}/premiere",
+        "scPremiereDir": f"{sc_root}/04_PREMIERE",
+        "audioStemsDir": f"{sc_root}/05_AUDIO_STEMS",
+        "featureAssemblyDir": feature_assembly_dir,
+        "featureAssemblyXmlFile": f"{feature_assembly_dir}/FEATURE_ASSEMBLY_24fps.xml",
+    }
+
+
+def compute_file_sha256(file_path: str | Path) -> tuple[str, int]:
+    p = _validate_safe_fs_path(file_path, "file_path")
+    if not p.is_file():
+        raise PipelineValidationError(
+            f"Zero-Local-Bloat blocked: local scratch clip '{p}' does not exist."
+        )
+    size_bytes = p.stat().st_size
+    if size_bytes <= 0:
+        raise PipelineValidationError(
+            f"Zero-Local-Bloat blocked: local scratch clip '{p}' is empty."
+        )
+    digest = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest(), size_bytes
+
+
+def execute_zero_local_bloat_upload_and_purge(
+    local_scratch_path: str | Path,
+    *,
+    ffprobe_spec: Mapping[str, Any] | None = None,
+    video_spec_override: Mapping[str, Any] | None = None,
+    remote_dest_file_path: str | Path | None = None,
+    upload_and_verify_remote: Callable[[Path, str, int], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Render -> FFprobe Verify -> Upload -> Confirm Remote Match -> Purge Local Temp."""
+    scratch_p = _validate_safe_fs_path(local_scratch_path, "local_scratch_path")
+    if not scratch_p.is_file():
+        raise PipelineValidationError(
+            f"Zero-Local-Bloat blocked: local scratch clip does not exist at '{scratch_p}'."
+        )
+
+    effective_probe = (
+        dict(ffprobe_spec) if ffprobe_spec is not None else probe_video_ffprobe_metadata(scratch_p)
+    )
+    gate = validate_video_ffprobe_spec(
+        effective_probe,
+        strict_4k_15s_24fps_only=STRICT_4K_15S_24FPS_ONLY,
+        video_spec_override=video_spec_override,
+    )
+    if not gate["valid"]:
+        raise PipelineValidationError(
+            f"Zero-Local-Bloat FFprobe gate failed ({gate['status']}) — local scratch retained: {' | '.join(gate['errors'])}"
+        )
+
+    local_sha256, local_size = compute_file_sha256(scratch_p)
+
+    if upload_and_verify_remote is not None:
+        remote_ver = upload_and_verify_remote(scratch_p, local_sha256, local_size)
+    elif remote_dest_file_path is not None:
+        dest_p = _validate_safe_fs_path(remote_dest_file_path, "remote_dest_file_path")
+        if dest_p.resolve() == scratch_p.resolve():
+            raise PipelineValidationError(
+                "Zero-Local-Bloat blocked: remote_dest_file_path cannot equal local_scratch_path."
+            )
+        dest_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_dest = dest_p.with_name(f"{dest_p.name}.uploading.tmp")
+        shutil.copyfile(scratch_p, tmp_dest)
+        os.replace(tmp_dest, dest_p)
+        rem_sha, rem_size = compute_file_sha256(dest_p)
+        remote_ver = {
+            "remoteUri": str(dest_p),
+            "remoteSha256": rem_sha,
+            "remoteSizeBytes": rem_size,
+        }
+    else:
+        raise PipelineValidationError(
+            "Zero-Local-Bloat requires either upload_and_verify_remote or remote_dest_file_path."
+        )
+
+    rem_size_val = int(remote_ver.get("remoteSizeBytes", -1))
+    rem_sha_val = str(remote_ver.get("remoteSha256", "")).lower()
+    if rem_size_val != local_size or rem_sha_val != local_sha256.lower():
+        raise PipelineValidationError(
+            f"Zero-Local-Bloat verification mismatch — local temp preserved: expected {local_sha256} ({local_size}B), remote reported {rem_sha_val} ({rem_size_val}B)."
+        )
+
+    scratch_p.unlink()
+    return {
+        "status": "UPLOADED_VERIFIED_PURGED",
+        "localScratchPath": str(scratch_p),
+        "localPurged": not scratch_p.exists(),
+        "sha256": local_sha256,
+        "sizeBytes": local_size,
+        "remoteUri": str(remote_ver["remoteUri"]),
+        "ffprobeVerified": True,
+        "verifiedAtUtc": _utc_now_iso(),
+    }
+
+
+def create_initial_scene_checkpoint(scene_number: int) -> dict[str, Any]:
+    return {
+        "version": PIPELINE_VERSION,
+        "sceneNumber": int(scene_number),
+        "strict4k15s24fpsOnly": STRICT_4K_15S_24FPS_ONLY,
+        "maxVideoConcurrency": 1,
+        "currentRollId": None,
+        "completedRolls": {},
+        "failedRolls": {},
+        "updatedAtUtc": _utc_now_iso(),
+    }
+
+
+def load_scene_checkpoint(checkpoint_path: str | Path) -> dict[str, Any] | None:
+    p = _validate_safe_fs_path(checkpoint_path, "checkpoint_path")
+    if not p.is_file():
+        return None
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def save_scene_checkpoint(checkpoint_path: str | Path, checkpoint: Mapping[str, Any]) -> Path:
+    p = _validate_safe_fs_path(checkpoint_path, "checkpoint_path")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.stem}.tmp.json")
+    tmp.write_text(json.dumps(checkpoint, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+    return p
+
+
+def plan_sequential_batch_queue(
+    scene_number: int,
+    *,
+    existing_checkpoint: Mapping[str, Any] | None = None,
+    only_rolls: Sequence[str] | None = None,
+    batch_size: int | None = None,
+    max_video_concurrency: int = 1,
+    existing_file_paths: Sequence[str] | None = None,
+    allow_cut_ins: bool = False,
+    gcs_bucket: str | None = None,
+    gcs_prefix: str | None = None,
+    drive_root: str | None = None,
+) -> dict[str, Any]:
+    if max_video_concurrency != 1:
+        raise PipelineValidationError(
+            f"Sequential Veo Lock violation: max_video_concurrency must be strictly 1 (got {max_video_concurrency})."
+        )
+    resolution = resolve_scene_asset_reuse(
+        scene_number,
+        existing_file_paths=existing_file_paths,
+        allow_cut_ins=allow_cut_ins,
+    )
+    assert_linear_chronological_order(resolution["linearQueueCutIds"])
+    routes = build_cloud_drive_storage_routes(
+        scene_number, gcs_bucket=gcs_bucket, gcs_prefix=gcs_prefix, drive_root=drive_root
+    )
+    only_set = {str(r).strip() for r in (only_rolls or ()) if str(r).strip()}
+    completed_map: Mapping[str, Any] = (
+        existing_checkpoint.get("completedRolls", {}) if existing_checkpoint else {}
+    )
+    preserved: list[str] = []
+    skipped: list[str] = []
+    candidates: list[dict[str, Any]] = []
+
+    for item in resolution["linearQueueItems"]:
+        roll_id = item["cutId"]
+        prev_locked = completed_map.get(roll_id)
+        is_locked = isinstance(prev_locked, Mapping) and prev_locked.get("status") == "COMPLETED_LOCKED"
+
+        if only_set:
+            if roll_id in only_set:
+                candidates.append({"rollId": roll_id, **item})
+            elif is_locked:
+                preserved.append(roll_id)
+                skipped.append(roll_id)
+            else:
+                skipped.append(roll_id)
+            continue
+
+        if is_locked:
+            preserved.append(roll_id)
+            skipped.append(roll_id)
+        else:
+            candidates.append({"rollId": roll_id, **item})
+
+    req_batch = max(1, int(batch_size)) if batch_size is not None else max(1, len(candidates))
+    queued = candidates[:req_batch]
+    return {
+        "sceneNumber": int(scene_number),
+        "maxVideoConcurrency": 1,
+        "batchSize": req_batch,
+        "assetResolution": resolution,
+        "routes": routes,
+        "preservedCompletedRollIds": preserved,
+        "queuedRolls": queued,
+        "skippedLockedRollIds": skipped,
+        "blockedByAssetDeltaCount": resolution["deltaToGenerateCount"],
+    }
+
+
+def execute_sequential_batch_with_checkpoint(
+    scene_number: int,
+    *,
+    existing_checkpoint: Mapping[str, Any] | None = None,
+    only_rolls: Sequence[str] | None = None,
+    batch_size: int | None = None,
+    existing_file_paths: Sequence[str] | None = None,
+    allow_cut_ins: bool = False,
+    on_step: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    checkpoint_path: str | Path | None = None,
+    gcs_bucket: str | None = None,
+    gcs_prefix: str | None = None,
+    drive_root: str | None = None,
+) -> dict[str, Any]:
+    checkpoint: dict[str, Any] = (
+        {
+            **existing_checkpoint,
+            "completedRolls": dict(existing_checkpoint.get("completedRolls", {})),
+            "failedRolls": dict(existing_checkpoint.get("failedRolls", {})),
+        }
+        if existing_checkpoint is not None
+        else create_initial_scene_checkpoint(scene_number)
+    )
+    plan = plan_sequential_batch_queue(
+        scene_number,
+        existing_checkpoint=checkpoint,
+        only_rolls=only_rolls,
+        batch_size=batch_size,
+        max_video_concurrency=1,
+        existing_file_paths=existing_file_paths,
+        allow_cut_ins=allow_cut_ins,
+        gcs_bucket=gcs_bucket,
+        gcs_prefix=gcs_prefix,
+        drive_root=drive_root,
+    )
+    executed_ids: list[str] = []
+    failed_ids: list[str] = []
+    halted = False
+
+    def _persist() -> None:
+        if checkpoint_path is not None:
+            save_scene_checkpoint(checkpoint_path, checkpoint)
+
+    for roll in plan["queuedRolls"]:
+        roll_id = roll["rollId"]
+        prev_fail = checkpoint["failedRolls"].get(roll_id)
+        start_idx = (
+            int(prev_fail["completedStepIndex"]) + 1
+            if isinstance(prev_fail, Mapping)
+            and 0 <= int(prev_fail.get("completedStepIndex", -1)) < len(BATCH_PIPELINE_STEPS) - 1
+            else 0
+        )
+        kf_path = (
+            prev_fail.get("keyframePath")
+            if isinstance(prev_fail, Mapping) and prev_fail.get("keyframePath")
+            else f"{plan['routes']['keyframesDir']}/{roll['cutId']}_frame0.png"
+        )
+        out_clip = (
+            prev_fail.get("outputClipPath")
+            if isinstance(prev_fail, Mapping) and prev_fail.get("outputClipPath")
+            else f"{plan['routes']['clipsDir']}/{roll['cutId']}.mp4"
+        )
+        probe_spec: dict[str, Any] | None = (
+            dict(prev_fail["ffprobeSpec"])
+            if isinstance(prev_fail, Mapping) and prev_fail.get("ffprobeSpec")
+            else None
+        )
+        override_spec: Mapping[str, Any] | None = None
+
+        checkpoint["currentRollId"] = roll_id
+        checkpoint["failedRolls"].pop(roll_id, None)
+        completed_idx = start_idx - 1
+        roll_failed = False
+
+        for s_idx in range(start_idx, len(BATCH_PIPELINE_STEPS)):
+            step_name = BATCH_PIPELINE_STEPS[s_idx]
+            try:
+                res = (
+                    on_step(
+                        {
+                            "sceneNumber": scene_number,
+                            "rollId": roll_id,
+                            "cutId": roll["cutId"],
+                            "queueIndex": roll["queueIndex"],
+                            "step": step_name,
+                            "stepIndex": s_idx,
+                            "routes": plan["routes"],
+                        }
+                    )
+                    if on_step is not None
+                    else {}
+                )
+                if res.get("keyframePath"):
+                    kf_path = str(res["keyframePath"])
+                if res.get("outputClipPath"):
+                    out_clip = str(res["outputClipPath"])
+                if res.get("ffprobeSpec"):
+                    probe_spec = dict(res["ffprobeSpec"])
+                if "videoSpecOverride" in res:
+                    override_spec = res["videoSpecOverride"]
+
+                if step_name == "FFPROBE_GATE_LOCKED":
+                    if not probe_spec:
+                        raise PipelineValidationError(
+                            f"Missing ffprobe metadata at FFPROBE_GATE_LOCKED for roll '{roll_id}'."
+                        )
+                    gate = validate_video_ffprobe_spec(
+                        probe_spec,
+                        strict_4k_15s_24fps_only=STRICT_4K_15S_24FPS_ONLY,
+                        video_spec_override=override_spec,
+                    )
+                    if not gate["valid"]:
+                        raise PipelineValidationError(
+                            f"FAILED_SPEC_GATE: {' | '.join(gate['errors'])}"
+                        )
+
+                completed_idx = s_idx
+                checkpoint["updatedAtUtc"] = _utc_now_iso()
+                _persist()
+            except Exception as exc:
+                checkpoint["failedRolls"][roll_id] = {
+                    "rollId": roll_id,
+                    "cutId": roll["cutId"],
+                    "queueIndex": roll["queueIndex"],
+                    "status": "FAILED_SPEC_GATE",
+                    "completedStepIndex": completed_idx,
+                    "lastCompletedStep": (
+                        BATCH_PIPELINE_STEPS[completed_idx] if completed_idx >= 0 else None
+                    ),
+                    "keyframePath": kf_path,
+                    "outputClipPath": out_clip,
+                    "ffprobeSpec": probe_spec,
+                    "errorMessage": str(exc),
+                    "updatedAtUtc": _utc_now_iso(),
+                }
+                checkpoint["completedRolls"].pop(roll_id, None)
+                checkpoint["currentRollId"] = None
+                checkpoint["updatedAtUtc"] = _utc_now_iso()
+                _persist()
+                failed_ids.append(roll_id)
+                roll_failed = True
+                halted = True
+                break
+
+        if roll_failed:
+            break
+
+        checkpoint["completedRolls"][roll_id] = {
+            "rollId": roll_id,
+            "cutId": roll["cutId"],
+            "queueIndex": roll["queueIndex"],
+            "status": "COMPLETED_LOCKED",
+            "completedStepIndex": len(BATCH_PIPELINE_STEPS) - 1,
+            "lastCompletedStep": "FFPROBE_GATE_LOCKED",
+            "keyframePath": kf_path,
+            "outputClipPath": out_clip,
+            "ffprobeSpec": probe_spec,
+            "errorMessage": None,
+            "updatedAtUtc": _utc_now_iso(),
+        }
+        checkpoint["currentRollId"] = None
+        checkpoint["updatedAtUtc"] = _utc_now_iso()
+        _persist()
+        executed_ids.append(roll_id)
+
+    return {
+        "checkpoint": checkpoint,
+        "executedRollIds": executed_ids,
+        "preservedCompletedRollIds": plan["preservedCompletedRollIds"],
+        "failedRollIds": failed_ids,
+        "haltedOnFailure": halted,
+    }
+
+
+def record_project_state_ledgers(
+    routes: Mapping[str, Any],
+    *,
+    checkpoint: Mapping[str, Any] | None = None,
+    total_rolls: int = 0,
+    director_lesson: Mapping[str, Any] | None = None,
+    systemic_bug: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    state_dir = _validate_safe_fs_path(routes["stateDir"], "stateDir")
+    state_dir.mkdir(parents=True, exist_ok=True)
+    proto = load_engineering_protocol()
+    state_path = Path(routes["productionStateFile"])
+    lessons_path = Path(routes["directorLessonsFile"])
+    bugs_path = Path(routes["systemicBugEscalationsFile"])
+
+    if state_path.is_file():
+        state_doc = json.loads(state_path.read_text(encoding="utf-8"))
+    else:
+        approved_nums = sorted(
+            int(k)
+            for k, v in proto.get("approvedScenes", {}).items()
+            if str(k).isdigit() and v.get("status") == "LOCKED_APPROVED"
+        )
+        state_doc = {
+            "version": PIPELINE_VERSION,
+            "strict4k15s24fpsOnly": STRICT_4K_15S_24FPS_ONLY,
+            "currentSceneNumber": int(proto.get("currentSceneNumber", 3)),
+            "approvedSceneNumbers": approved_nums,
+            "sceneStatuses": {},
+            "updatedAtUtc": _utc_now_iso(),
+        }
+
+    if checkpoint is not None:
+        s_num = str(checkpoint["sceneNumber"])
+        comp_cnt = sum(
+            1
+            for r in checkpoint.get("completedRolls", {}).values()
+            if r.get("status") == "COMPLETED_LOCKED"
+        )
+        fail_cnt = len(checkpoint.get("failedRolls", {}))
+        st_label = (
+            "FAILED_SPEC_GATE"
+            if fail_cnt > 0
+            else (
+                "COMPLETED_LOCKED"
+                if total_rolls > 0 and comp_cnt >= total_rolls
+                else ("IN_PROGRESS" if comp_cnt > 0 else "PENDING")
+            )
+        )
+        state_doc.setdefault("sceneStatuses", {})[s_num] = {
+            "status": st_label,
+            "completedRolls": comp_cnt,
+            "totalRolls": int(total_rolls),
+            "updatedAtUtc": _utc_now_iso(),
+        }
+    state_doc["version"] = PIPELINE_VERSION
+    state_doc["updatedAtUtc"] = _utc_now_iso()
+    state_path.write_text(json.dumps(state_doc, indent=2) + "\n", encoding="utf-8")
+
+    lessons_list: list[Any] = (
+        json.loads(lessons_path.read_text(encoding="utf-8"))
+        if lessons_path.is_file()
+        else []
+    )
+    if director_lesson:
+        lessons_list.append(
+            {
+                "lessonId": f"LESSON-{len(lessons_list) + 1:03d}",
+                **dict(director_lesson),
+                "recordedAtUtc": _utc_now_iso(),
+            }
+        )
+    lessons_path.write_text(json.dumps(lessons_list, indent=2) + "\n", encoding="utf-8")
+
+    bugs_list: list[dict[str, Any]] = (
+        json.loads(bugs_path.read_text(encoding="utf-8")) if bugs_path.is_file() else []
+    )
+    if systemic_bug:
+        sym = str(systemic_bug["symptomKey"])
+        matched = next((b for b in bugs_list if b.get("symptomKey") == sym), None)
+        if matched is not None:
+            matched["occurrenceCount"] = int(matched.get("occurrenceCount", 1)) + 1
+            sc_list = set(matched.get("affectedScenes", []))
+            sc_list.add(int(systemic_bug.get("sceneNumber", routes["sceneNumber"])))
+            matched["affectedScenes"] = sorted(sc_list)
+            if matched["occurrenceCount"] >= 2 or systemic_bug.get("forceBlocker"):
+                matched["severity"] = "BLOCKER"
+            matched["rootCause"] = str(systemic_bug.get("rootCause", matched.get("rootCause", "")))
+            matched["recommendedFix"] = str(
+                systemic_bug.get("recommendedFix", matched.get("recommendedFix", ""))
+            )
+            matched["recordedAtUtc"] = _utc_now_iso()
+        else:
+            bugs_list.append(
+                {
+                    "bugId": f"BUG-{len(bugs_list) + 1:03d}",
+                    "symptomKey": sym,
+                    "occurrenceCount": 1,
+                    "severity": "BLOCKER" if systemic_bug.get("forceBlocker") else "WARNING",
+                    "affectedScenes": [int(systemic_bug.get("sceneNumber", routes["sceneNumber"]))],
+                    "rootCause": str(systemic_bug.get("rootCause", "")),
+                    "recommendedFix": str(systemic_bug.get("recommendedFix", "")),
+                    "recordedAtUtc": _utc_now_iso(),
+                }
+            )
+    bugs_path.write_text(json.dumps(bugs_list, indent=2) + "\n", encoding="utf-8")
+
+    return {
+        "productionStateFile": str(state_path),
+        "directorLessonsFile": str(lessons_path),
+        "systemicBugEscalationsFile": str(bugs_path),
+    }
+
+
+LOCKED_PREMIERE_TRACK_MAPPING: dict[str, str] = {
+    "V1": "Primary cuts (CORE / Wide Master / Dialogue & Action)",
+    "V2": "Cutaways (OPTIONAL_MOTIF / Listener Reactions / Motif Bridges)",
+    "A1": "Dialogue (Synced onscreen lip-sync & primary roll audio)",
+    "A2": "VO (Offscreen voiceover stems from ../05_AUDIO_STEMS/)",
+    "A3": "Room tone / Foley (Continuous scene bed from ../05_AUDIO_STEMS/)",
+    "A4": "Music (Scene score stem from ../05_AUDIO_STEMS/)",
+}
+
+
+def get_codec_container_extension(codec: str) -> str:
+    return ".mp4" if codec == "h264" else ".mov"
+
+
+def get_codec_description(codec: str) -> str:
+    if codec == "prores_lt":
+        return "Apple ProRes 422 LT 4K UHD (3840x2160)"
+    if codec == "prores":
+        return "Apple ProRes 422 HQ 4K UHD (3840x2160)"
+    return "H.264 4K UHD (3840x2160)"
+
+
+def scene_start_frame_at_24fps(scene_number: int) -> int:
+    return max(1, int(round(scene_number))) * 86400
+
+
+def _rewrite_clip_filename_for_codec(raw_clip_file: Any, clip_id: str, codec: str) -> str:
+    ext = get_codec_container_extension(codec)
+    base = Path(str(raw_clip_file or f"{clip_id}{ext}")).name
+    stem = re.sub(r"\.(mp4|mov|mkv|webm)$", "", base, flags=re.IGNORECASE)
+    return f"{stem or clip_id}{ext}"
+
+
+def _is_cutaway_track_event(ev: Mapping[str, Any]) -> bool:
+    role = str(ev.get("sliceRole") or "")
+    tier = str(ev.get("cutawayTier") or "")
+    return role in ("listener_reaction", "motif_bridge") or tier == "OPTIONAL_MOTIF"
+
+
+def _build_audio_bed_clipitem_xml(
+    *,
+    item_id: str,
+    file_id: str,
+    name: str,
+    path_url: str,
+    duration_frames: int,
+    start_frame: int,
+    end_frame: int,
+    in_frame: int,
+    out_frame: int,
+    master_comment: str,
+) -> str:
+    return "\n".join(
+        [
+            f'          <clipitem id="{xml_escape(item_id)}">',
+            f"            <name>{xml_escape(name)}</name>",
+            f"            <duration>{duration_frames}</duration>",
+            "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            f"            <start>{start_frame}</start>",
+            f"            <end>{end_frame}</end>",
+            f"            <in>{in_frame}</in>",
+            f"            <out>{out_frame}</out>",
+            f"            <comments><mastercomment1>{xml_escape(master_comment)}</mastercomment1></comments>",
+            f'            <file id="{xml_escape(file_id)}">',
+            f"              <name>{xml_escape(name)}</name>",
+            f"              <pathurl>{xml_escape(path_url)}</pathurl>",
+            "              <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            f"              <duration>{duration_frames}</duration>",
+            "              <media>",
+            "                <audio>",
+            "                  <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>",
+            "                  <channelcount>2</channelcount>",
+            "                </audio>",
+            "              </media>",
+            "            </file>",
+            "            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>",
+            "          </clipitem>",
+        ]
+    )
+
+
+def frames_to_smpte_24(total_frames: int) -> str:
+    safe = max(0, int(round(total_frames)))
+    ff = safe % 24
+    total_sec = safe // 24
+    ss = total_sec % 60
+    mm = (total_sec // 60) % 60
+    hh = total_sec // 3600
+    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def _resolve_and_validate_premiere_probe(
+    clip_id: str,
+    verified_clip_probes: Mapping[str, Mapping[str, Any]],
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> Mapping[str, Any]:
+    probe = verified_clip_probes.get(clip_id)
+    if not probe:
+        raise PipelineValidationError(
+            f"Premiere export blocked: missing verified ffprobe deliverable metadata for clip '{clip_id}'."
+        )
+    gate = validate_video_ffprobe_spec(
+        probe,
+        strict_4k_15s_24fps_only=STRICT_4K_15S_24FPS_ONLY,
+        video_spec_override=video_spec_override,
+    )
+    if not gate["valid"]:
+        raise PipelineValidationError(
+            f"Premiere export blocked for clip '{clip_id}' ({gate['status']}): {' | '.join(gate['errors'])}"
+        )
+    return probe
+
+
+def build_premiere_xmeml_xml(
+    edl_doc: Mapping[str, Any],
+    verified_clip_probes: Mapping[str, Mapping[str, Any]],
+    *,
+    codec: str = "prores_lt",
+    sequence_name: str | None = None,
+    clip_media_root_prefix: str | None = None,
+    audio_stem_root_prefix: str | None = None,
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    if codec not in ("prores_lt", "prores", "h264"):
+        raise PipelineValidationError(
+            f"Unsupported Premiere codec '{codec}': expected 'prores_lt', 'prores', or 'h264'."
+        )
+    scene_num = int(edl_doc["sceneNumber"])
+    scene_pad3 = f"{scene_num:03d}"
+    scene_start_frame = scene_start_frame_at_24fps(scene_num)
+    scene_start_tc = frames_to_smpte_24(scene_start_frame)
+    codec_tag = (
+        "ProRes422LT" if codec == "prores_lt" else ("ProRes422HQ" if codec == "prores" else "H264")
+    )
+    seq_name = sequence_name or f"SC{scene_pad3}_{codec_tag}_24fps"
+    media_prefix = (clip_media_root_prefix or "../03_RAW_15S_4K_ROLLS").rstrip("/")
+    stem_prefix = (audio_stem_root_prefix or "../05_AUDIO_STEMS").rstrip("/")
+
+    unique_clips: set[str] = set()
+    v1_items: list[str] = []
+    v2_items: list[str] = []
+    a1_items: list[str] = []
+    a2_items: list[str] = []
+    markers: list[str] = []
+    cursor = 0
+
+    for idx, ev in enumerate(edl_doc.get("events", ())):
+        clip_id = str(ev["clipId"])
+        probe = _resolve_and_validate_premiere_probe(
+            clip_id, verified_clip_probes, video_spec_override
+        )
+        unique_clips.add(clip_id)
+        clamped_in, clamped_out = clamp_premiere_in_out_frames(
+            round(float(ev["inSec"]) * 24.0),
+            round(float(ev["outSec"]) * 24.0),
+            int(probe["nbFrames"]),
+        )
+        dur_f = max(1, clamped_out - clamped_in)
+        start_f = cursor
+        end_f = cursor + dur_f
+        cursor = end_f
+
+        clip_filename = _rewrite_clip_filename_for_codec(ev.get("clipFile"), clip_id, codec)
+        file_id = f"file-{xml_escape(clip_id)}-{idx + 1}"
+        file_url = f"{media_prefix}/{xml_escape(clip_filename)}"
+        item_name = f"{xml_escape(str(ev['beatId']))}_{xml_escape(clip_id)}"
+        is_cutaway = _is_cutaway_track_event(ev)
+
+        file_block = "\n".join(
+            [
+                f'            <file id="{file_id}">',
+                f"              <name>{xml_escape(clip_filename)}</name>",
+                f"              <pathurl>{file_url}</pathurl>",
+                "              <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                f"              <duration>{int(probe['nbFrames'])}</duration>",
+                "              <media>",
+                "                <video>",
+                "                  <samplecharacteristics>",
+                "                    <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                f"                    <width>{int(probe['width'])}</width>",
+                f"                    <height>{int(probe['height'])}</height>",
+                "                    <pixelaspectratio>square</pixelaspectratio>",
+                "                  </samplecharacteristics>",
+                "                </video>",
+                "                <audio>",
+                "                  <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>",
+                "                  <channelcount>2</channelcount>",
+                "                </audio>",
+                "              </media>",
+                "            </file>",
+            ]
+        )
+
+        track_tag = "V2_CUTAWAY" if is_cutaway else "V1_PRIMARY"
+        master_comment_text = (
+            f"track={track_tag} | codec={codec} | mode={ev.get('speechMode')} | sliceRole={ev.get('sliceRole')}"
+        )
+        v_item_xml = "\n".join(
+            [
+                f'          <clipitem id="vclip-{idx + 1}">',
+                f"            <name>{item_name}</name>",
+                f"            <duration>{dur_f}</duration>",
+                "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                f"            <start>{start_f}</start>",
+                f"            <end>{end_f}</end>",
+                f"            <in>{clamped_in}</in>",
+                f"            <out>{clamped_out}</out>",
+                "            <anamorphic>FALSE</anamorphic>",
+                "            <pixelaspectratio>square</pixelaspectratio>",
+                f"            <comments><mastercomment1>{xml_escape(master_comment_text)}</mastercomment1></comments>",
+                file_block,
+                "          </clipitem>",
+            ]
+        )
+        if is_cutaway:
+            v2_items.append(v_item_xml)
+        else:
+            v1_items.append(v_item_xml)
+
+        if ev.get("speechMode") != "offscreen_voiceover":
+            a1_items.append(
+                "\n".join(
+                    [
+                        f'          <clipitem id="a1-dlg-{idx + 1}">',
+                        f"            <name>{item_name}_A1_DIALOGUE</name>",
+                        f"            <duration>{dur_f}</duration>",
+                        "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                        f"            <start>{start_f}</start>",
+                        f"            <end>{end_f}</end>",
+                        f"            <in>{clamped_in}</in>",
+                        f"            <out>{clamped_out}</out>",
+                        f'            <file id="{file_id}" />',
+                        "            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>",
+                        "          </clipitem>",
+                    ]
+                )
+            )
+        else:
+            speaker_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(ev.get("speakerId") or "narrator"))
+            vo_stem_name = f"SC{scene_pad3}_{speaker_slug}_VO.wav"
+            a2_items.append(
+                _build_audio_bed_clipitem_xml(
+                    item_id=f"a2-vo-{idx + 1}",
+                    file_id=f"file-vo-{scene_pad3}-{speaker_slug}-{idx + 1}",
+                    name=f"{vo_stem_name} ({ev['beatId']})",
+                    path_url=f"{stem_prefix}/{vo_stem_name}",
+                    duration_frames=dur_f,
+                    start_frame=start_f,
+                    end_frame=end_f,
+                    in_frame=0,
+                    out_frame=dur_f,
+                    master_comment=f"A2_VO | speaker={speaker_slug} | beat={ev['beatId']}",
+                )
+            )
+
+        marker_label = f"{ev['beatId']} ({ev['sliceRole']})"
+        marker_comment = str(ev.get("spokenLine") or ev.get("threeStageArc") or clip_id)
+        markers.append(
+            "\n".join(
+                [
+                    "      <marker>",
+                    f"        <name>{xml_escape(marker_label)}</name>",
+                    f"        <comment>{xml_escape(marker_comment)}</comment>",
+                    f"        <in>{start_f}</in>",
+                    f"        <out>{end_f}</out>",
+                    "      </marker>",
+                ]
+            )
+        )
+
+    scene_dur_frames = max(1, cursor)
+    a3_room_tone = _build_audio_bed_clipitem_xml(
+        item_id=f"a3-roomtone-sc{scene_pad3}",
+        file_id=f"file-a3-roomtone-sc{scene_pad3}",
+        name=f"SC{scene_pad3}_room_tone_foley.wav",
+        path_url=f"{stem_prefix}/SC{scene_pad3}_room_tone_foley.wav",
+        duration_frames=scene_dur_frames,
+        start_frame=0,
+        end_frame=scene_dur_frames,
+        in_frame=0,
+        out_frame=scene_dur_frames,
+        master_comment="A3_ROOM_TONE_FOLEY",
+    )
+    a4_music = _build_audio_bed_clipitem_xml(
+        item_id=f"a4-music-sc{scene_pad3}",
+        file_id=f"file-a4-music-sc{scene_pad3}",
+        name=f"SC{scene_pad3}_score_music.wav",
+        path_url=f"{stem_prefix}/SC{scene_pad3}_score_music.wav",
+        duration_frames=scene_dur_frames,
+        start_frame=0,
+        end_frame=scene_dur_frames,
+        in_frame=0,
+        out_frame=scene_dur_frames,
+        master_comment="A4_MUSIC_SCORE",
+    )
+
+    codec_desc = get_codec_description(codec)
+    xml_content = "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            "<!DOCTYPE xmeml>",
+            '<xmeml version="4">',
+            f'  <sequence id="seq-scene-{scene_pad3}">',
+            f"    <name>{xml_escape(seq_name)}</name>",
+            f"    <duration>{cursor}</duration>",
+            "    <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            "    <timecode>",
+            "      <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            f"      <string>{scene_start_tc}</string>",
+            f"      <frame>{scene_start_frame}</frame>",
+            "      <displayformat>NDF</displayformat>",
+            "    </timecode>",
+            "    <media>",
+            "      <video>",
+            "        <format>",
+            "          <samplecharacteristics>",
+            "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            "            <width>3840</width>",
+            "            <height>2160</height>",
+            "            <anamorphic>FALSE</anamorphic>",
+            "            <pixelaspectratio>square</pixelaspectratio>",
+            "            <fielddominance>none</fielddominance>",
+            f"            <codec><name>{xml_escape(codec_desc)}</name></codec>",
+            "          </samplecharacteristics>",
+            "        </format>",
+            "        <!-- V1: Primary Cuts -->",
+            "        <track>",
+            *v1_items,
+            "        </track>",
+            "        <!-- V2: Cutaways & Listener Reactions -->",
+            "        <track>",
+            *v2_items,
+            "        </track>",
+            "      </video>",
+            "      <audio>",
+            "        <format>",
+            "          <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>",
+            "        </format>",
+            "        <!-- A1: Dialogue -->",
+            "        <track>",
+            *a1_items,
+            "        </track>",
+            "        <!-- A2: Voiceover (VO) -->",
+            "        <track>",
+            *a2_items,
+            "        </track>",
+            "        <!-- A3: Room Tone / Foley -->",
+            "        <track>",
+            a3_room_tone,
+            "        </track>",
+            "        <!-- A4: Music -->",
+            "        <track>",
+            a4_music,
+            "        </track>",
+            "      </audio>",
+            "    </media>",
+            *markers,
+            "  </sequence>",
+            "</xmeml>",
+            "",
+        ]
+    )
+    return {
+        "xmlContent": xml_content,
+        "verifiedClipCount": len(unique_clips),
+        "totalTimelineFrames": cursor,
+        "sceneStartFrame": scene_start_frame,
+        "sceneStartTimecode": scene_start_tc,
+    }
+
+
+def build_feature_assembly_xmeml_xml(
+    scenes: Sequence[Mapping[str, Any]],
+    *,
+    codec: str = "prores_lt",
+    sequence_name: str | None = None,
+) -> dict[str, Any]:
+    if not scenes:
+        raise PipelineValidationError(
+            "Feature assembly export blocked: at least one verified scene is required."
+        )
+    if codec not in ("prores_lt", "prores", "h264"):
+        raise PipelineValidationError(f"Unsupported Premiere codec '{codec}'.")
+
+    sorted_scenes = sorted(scenes, key=lambda item: int(item["edlDoc"]["sceneNumber"]))
+    seq_name = sequence_name or "The_Me_Inside_of_Me_FEATURE_ASSEMBLY_24fps"
+    start_frame_offset = scene_start_frame_at_24fps(1)
+    start_tc = frames_to_smpte_24(start_frame_offset)
+
+    unique_clips: set[str] = set()
+    v1_items: list[str] = []
+    v2_items: list[str] = []
+    a1_items: list[str] = []
+    a2_items: list[str] = []
+    a3_items: list[str] = []
+    a4_items: list[str] = []
+    markers: list[str] = []
+
+    cursor = 0
+    edit_seq = 0
+    included_scenes: list[int] = []
+
+    for entry in sorted_scenes:
+        edl_doc = entry["edlDoc"]
+        probes = entry["verifiedClipProbes"]
+        v_override = entry.get("videoSpecOverride")
+        s_num = int(edl_doc["sceneNumber"])
+        included_scenes.append(s_num)
+        s_pad3 = f"{s_num:03d}"
+        scene_in_f = cursor
+        media_prefix = f"../SC_{s_pad3}/03_RAW_15S_4K_ROLLS"
+        stem_prefix = f"../SC_{s_pad3}/05_AUDIO_STEMS"
+
+        for ev in edl_doc.get("events", ()):
+            edit_seq += 1
+            clip_id = str(ev["clipId"])
+            probe = _resolve_and_validate_premiere_probe(clip_id, probes, v_override)
+            unique_clips.add(f"SC{s_pad3}:{clip_id}")
+
+            clamped_in, clamped_out = clamp_premiere_in_out_frames(
+                round(float(ev["inSec"]) * 24.0),
+                round(float(ev["outSec"]) * 24.0),
+                int(probe["nbFrames"]),
+            )
+            dur_f = max(1, clamped_out - clamped_in)
+            start_f = cursor
+            end_f = cursor + dur_f
+            cursor = end_f
+
+            clip_filename = _rewrite_clip_filename_for_codec(ev.get("clipFile"), clip_id, codec)
+            file_id = f"file-sc{s_pad3}-{xml_escape(clip_id)}-{edit_seq}"
+            file_url = f"{media_prefix}/{xml_escape(clip_filename)}"
+            item_name = f"SC{s_pad3}_{xml_escape(str(ev['beatId']))}_{xml_escape(clip_id)}"
+            is_cutaway = _is_cutaway_track_event(ev)
+
+            file_block = "\n".join(
+                [
+                    f'            <file id="{file_id}">',
+                    f"              <name>{xml_escape(clip_filename)}</name>",
+                    f"              <pathurl>{file_url}</pathurl>",
+                    "              <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                    f"              <duration>{int(probe['nbFrames'])}</duration>",
+                    "              <media>",
+                    "                <video>",
+                    "                  <samplecharacteristics>",
+                    "                    <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                    f"                    <width>{int(probe['width'])}</width>",
+                    f"                    <height>{int(probe['height'])}</height>",
+                    "                    <pixelaspectratio>square</pixelaspectratio>",
+                    "                  </samplecharacteristics>",
+                    "                </video>",
+                    "                <audio>",
+                    "                  <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>",
+                    "                  <channelcount>2</channelcount>",
+                    "                </audio>",
+                    "              </media>",
+                    "            </file>",
+                ]
+            )
+            track_tag = "V2_CUTAWAY" if is_cutaway else "V1_PRIMARY"
+            v_comment = f"SC{s_pad3} | track={track_tag} | codec={codec}"
+            v_item_xml = "\n".join(
+                [
+                    f'          <clipitem id="vclip-{edit_seq}">',
+                    f"            <name>{item_name}</name>",
+                    f"            <duration>{dur_f}</duration>",
+                    "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                    f"            <start>{start_f}</start>",
+                    f"            <end>{end_f}</end>",
+                    f"            <in>{clamped_in}</in>",
+                    f"            <out>{clamped_out}</out>",
+                    "            <anamorphic>FALSE</anamorphic>",
+                    "            <pixelaspectratio>square</pixelaspectratio>",
+                    f"            <comments><mastercomment1>{xml_escape(v_comment)}</mastercomment1></comments>",
+                    file_block,
+                    "          </clipitem>",
+                ]
+            )
+            if is_cutaway:
+                v2_items.append(v_item_xml)
+            else:
+                v1_items.append(v_item_xml)
+
+            if ev.get("speechMode") != "offscreen_voiceover":
+                a1_items.append(
+                    "\n".join(
+                        [
+                            f'          <clipitem id="a1-dlg-{edit_seq}">',
+                            f"            <name>{item_name}_A1</name>",
+                            f"            <duration>{dur_f}</duration>",
+                            "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+                            f"            <start>{start_f}</start>",
+                            f"            <end>{end_f}</end>",
+                            f"            <in>{clamped_in}</in>",
+                            f"            <out>{clamped_out}</out>",
+                            f'            <file id="{file_id}" />',
+                            "            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>",
+                            "          </clipitem>",
+                        ]
+                    )
+                )
+            else:
+                speaker_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", str(ev.get("speakerId") or "narrator"))
+                vo_stem_name = f"SC{s_pad3}_{speaker_slug}_VO.wav"
+                a2_items.append(
+                    _build_audio_bed_clipitem_xml(
+                        item_id=f"a2-vo-{edit_seq}",
+                        file_id=f"file-vo-sc{s_pad3}-{edit_seq}",
+                        name=f"{vo_stem_name} ({ev['beatId']})",
+                        path_url=f"{stem_prefix}/{vo_stem_name}",
+                        duration_frames=dur_f,
+                        start_frame=start_f,
+                        end_frame=end_f,
+                        in_frame=0,
+                        out_frame=dur_f,
+                        master_comment=f"SC{s_pad3} A2_VO | speaker={speaker_slug}",
+                    )
+                )
+
+        scene_out_f = cursor
+        scene_dur_f = max(1, scene_out_f - scene_in_f)
+        a3_items.append(
+            _build_audio_bed_clipitem_xml(
+                item_id=f"a3-roomtone-sc{s_pad3}",
+                file_id=f"file-a3-roomtone-sc{s_pad3}",
+                name=f"SC{s_pad3}_room_tone_foley.wav",
+                path_url=f"{stem_prefix}/SC{s_pad3}_room_tone_foley.wav",
+                duration_frames=scene_dur_f,
+                start_frame=scene_in_f,
+                end_frame=scene_out_f,
+                in_frame=0,
+                out_frame=scene_dur_f,
+                master_comment=f"SC{s_pad3} A3_ROOM_TONE_FOLEY",
+            )
+        )
+        a4_items.append(
+            _build_audio_bed_clipitem_xml(
+                item_id=f"a4-music-sc{s_pad3}",
+                file_id=f"file-a4-music-sc{s_pad3}",
+                name=f"SC{s_pad3}_score_music.wav",
+                path_url=f"{stem_prefix}/SC{s_pad3}_score_music.wav",
+                duration_frames=scene_dur_f,
+                start_frame=scene_in_f,
+                end_frame=scene_out_f,
+                in_frame=0,
+                out_frame=scene_dur_f,
+                master_comment=f"SC{s_pad3} A4_MUSIC_SCORE",
+            )
+        )
+        src_tc = frames_to_smpte_24(scene_start_frame_at_24fps(s_num))
+        sc_title = str(edl_doc.get("title", ""))
+        sc_slug = str(edl_doc.get("slugline", ""))
+        markers.append(
+            "\n".join(
+                [
+                    "      <marker>",
+                    f"        <name>{xml_escape(f'SC{s_pad3}: {sc_title}')}</name>",
+                    f"        <comment>{xml_escape(f'{sc_slug} | Source TC {src_tc}')}</comment>",
+                    f"        <in>{scene_in_f}</in>",
+                    f"        <out>{scene_out_f}</out>",
+                    "      </marker>",
+                ]
+            )
+        )
+
+    codec_desc = get_codec_description(codec)
+    xml_content = "\n".join(
+        [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            "<!DOCTYPE xmeml>",
+            '<xmeml version="4">',
+            '  <sequence id="seq-feature-assembly">',
+            f"    <name>{xml_escape(seq_name)}</name>",
+            f"    <duration>{cursor}</duration>",
+            "    <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            "    <timecode>",
+            "      <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            f"      <string>{start_tc}</string>",
+            f"      <frame>{start_frame_offset}</frame>",
+            "      <displayformat>NDF</displayformat>",
+            "    </timecode>",
+            "    <media>",
+            "      <video>",
+            "        <format>",
+            "          <samplecharacteristics>",
+            "            <rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>",
+            "            <width>3840</width>",
+            "            <height>2160</height>",
+            "            <anamorphic>FALSE</anamorphic>",
+            "            <pixelaspectratio>square</pixelaspectratio>",
+            "            <fielddominance>none</fielddominance>",
+            f"            <codec><name>{xml_escape(codec_desc)}</name></codec>",
+            "          </samplecharacteristics>",
+            "        </format>",
+            "        <!-- V1: Primary Cuts -->",
+            "        <track>",
+            *v1_items,
+            "        </track>",
+            "        <!-- V2: Cutaways & Listener Reactions -->",
+            "        <track>",
+            *v2_items,
+            "        </track>",
+            "      </video>",
+            "      <audio>",
+            "        <format>",
+            "          <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>",
+            "        </format>",
+            "        <!-- A1: Dialogue -->",
+            "        <track>",
+            *a1_items,
+            "        </track>",
+            "        <!-- A2: Voiceover (VO) -->",
+            "        <track>",
+            *a2_items,
+            "        </track>",
+            "        <!-- A3: Room Tone / Foley -->",
+            "        <track>",
+            *a3_items,
+            "        </track>",
+            "        <!-- A4: Music -->",
+            "        <track>",
+            *a4_items,
+            "        </track>",
+            "      </audio>",
+            "    </media>",
+            *markers,
+            "  </sequence>",
+            "</xmeml>",
+            "",
+        ]
+    )
+    return {
+        "xmlFilename": "FEATURE_ASSEMBLY_24fps.xml",
+        "xmlContent": xml_content,
+        "codec": codec,
+        "includedSceneNumbers": included_scenes,
+        "verifiedClipCount": len(unique_clips),
+        "totalTimelineFrames": cursor,
+        "totalTimelineSec": round(cursor / 24.0, 3),
+        "startTimecode": start_tc,
+        "premiereProductionName": "The_Me_Inside_of_Me_Production",
+        "featureProjectFilename": "00_FEATURE_ASSEMBLY.prproj",
+    }
+
+
+def build_cmx3600_edl_text(edl_doc: Mapping[str, Any], *, codec: str = "prores_lt") -> str:
+    scene_num = int(edl_doc["sceneNumber"])
+    scene_pad3 = f"{scene_num:03d}"
+    lines = [f"TITLE: FLORES_SCENE_{scene_pad3}_4K24", "FCM: NON-DROP FRAME", ""]
+    rec_cursor = scene_start_frame_at_24fps(scene_num)
+    for idx, ev in enumerate(edl_doc.get("events", ())):
+        src_in = round(float(ev["inSec"]) * 24.0)
+        src_out = round(float(ev["outSec"]) * 24.0)
+        dur = max(1, src_out - src_in)
+        rec_in = rec_cursor
+        rec_out = rec_cursor + dur
+        rec_cursor = rec_out
+        reel = re.sub(r"[^A-Za-z0-9]", "", str(ev["clipId"]))[:8].ljust(8)
+        clip_label = _rewrite_clip_filename_for_codec(ev.get("clipFile"), str(ev["clipId"]), codec)
+        lines.append(
+            f"{idx + 1:03d}  {reel} V     C        {frames_to_smpte_24(src_in)} {frames_to_smpte_24(src_out)} {frames_to_smpte_24(rec_in)} {frames_to_smpte_24(rec_out)}"
+        )
+        lines.append(f"* FROM CLIP NAME: {clip_label}")
+        lines.append(
+            f"* COMMENT: BEAT={ev['beatId']} ROLE={ev['sliceRole']} MODE={ev['speechMode']}"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def build_otio_timeline_json(
+    edl_doc: Mapping[str, Any],
+    verified_clip_probes: Mapping[str, Mapping[str, Any]],
+    *,
+    codec: str = "prores_lt",
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> str:
+    scene_num = int(edl_doc["sceneNumber"])
+    scene_pad3 = f"{scene_num:03d}"
+    start_frame = scene_start_frame_at_24fps(scene_num)
+    v1_children: list[dict[str, Any]] = []
+    v2_children: list[dict[str, Any]] = []
+    a1_children: list[dict[str, Any]] = []
+    a2_children: list[dict[str, Any]] = []
+    for ev in edl_doc.get("events", ()):
+        clip_id = str(ev["clipId"])
+        probe = _resolve_and_validate_premiere_probe(
+            clip_id, verified_clip_probes, video_spec_override
+        )
+        c_in, c_out = clamp_premiere_in_out_frames(
+            round(float(ev["inSec"]) * 24.0),
+            round(float(ev["outSec"]) * 24.0),
+            int(probe["nbFrames"]),
+        )
+        dur_f = max(1, c_out - c_in)
+        clip_filename = _rewrite_clip_filename_for_codec(ev.get("clipFile"), clip_id, codec)
+        item = {
+            "OTIO_SCHEMA": "Clip.2",
+            "name": f"{ev['beatId']}_{clip_id}",
+            "source_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {"OTIO_SCHEMA": "RationalTime.1", "value": c_in, "rate": 24},
+                "duration": {"OTIO_SCHEMA": "RationalTime.1", "value": dur_f, "rate": 24},
+            },
+            "media_reference": {
+                "OTIO_SCHEMA": "ExternalReference.1",
+                "target_url": f"../03_RAW_15S_4K_ROLLS/{clip_filename}",
+                "available_range": {
+                    "OTIO_SCHEMA": "TimeRange.1",
+                    "start_time": {"OTIO_SCHEMA": "RationalTime.1", "value": 0, "rate": 24},
+                    "duration": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "value": int(probe["nbFrames"]),
+                        "rate": 24,
+                    },
+                },
+            },
+            "metadata": {
+                "beatId": ev["beatId"],
+                "sliceRole": ev["sliceRole"],
+                "speechMode": ev["speechMode"],
+                "width": int(probe["width"]),
+                "height": int(probe["height"]),
+                "codec": codec,
+            },
+        }
+        if _is_cutaway_track_event(ev):
+            v2_children.append(item)
+        else:
+            v1_children.append(item)
+        if ev.get("speechMode") == "offscreen_voiceover":
+            a2_children.append({**item, "name": f"{ev['beatId']}_{clip_id}_A2_VO"})
+        else:
+            a1_children.append({**item, "name": f"{ev['beatId']}_{clip_id}_A1_DLG"})
+
+    doc = {
+        "OTIO_SCHEMA": "Timeline.1",
+        "name": f"SC{scene_pad3}_Premiere_Timeline_24fps",
+        "global_start_time": {"OTIO_SCHEMA": "RationalTime.1", "value": start_frame, "rate": 24},
+        "tracks": {
+            "OTIO_SCHEMA": "Stack.1",
+            "name": "tracks",
+            "children": [
+                {"OTIO_SCHEMA": "Track.1", "name": "V1", "kind": "Video", "children": v1_children},
+                {"OTIO_SCHEMA": "Track.1", "name": "V2", "kind": "Video", "children": v2_children},
+                {"OTIO_SCHEMA": "Track.1", "name": "A1", "kind": "Audio", "children": a1_children},
+                {"OTIO_SCHEMA": "Track.1", "name": "A2", "kind": "Audio", "children": a2_children},
+            ],
+        },
+    }
+    return json.dumps(doc, indent=2) + "\n"
+
+
+def build_premiere_markers_csv(edl_doc: Mapping[str, Any]) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(["Marker Name", "Description", "In", "Out", "Duration", "Marker Type"])
+    cursor = scene_start_frame_at_24fps(int(edl_doc["sceneNumber"]))
+    for ev in edl_doc.get("events", ()):
+        dur_f = max(1, round((float(ev["outSec"]) - float(ev["inSec"])) * 24.0))
+        in_tc = frames_to_smpte_24(cursor)
+        out_tc = frames_to_smpte_24(cursor + dur_f)
+        dur_tc = frames_to_smpte_24(dur_f)
+        cursor += dur_f
+        desc = str(ev.get("spokenLine") or ev.get("threeStageArc") or f"{ev['sliceRole']} ({ev['clipId']})")
+        m_type = "Green" if ev.get("speechMode") == "onscreen_lip_sync" else "Comment"
+        writer.writerow([f"{ev['beatId']} · {ev['sliceRole']}", desc, in_tc, out_tc, dur_tc, m_type])
+    return buf.getvalue()
+
+
+def compile_premiere_package(
+    edl_doc: Mapping[str, Any],
+    verified_clip_probes: Mapping[str, Mapping[str, Any]],
+    *,
+    codec: str = "prores_lt",
+    clip_media_root_prefix: str | None = None,
+    audio_stem_root_prefix: str | None = None,
+    video_spec_override: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    scene_num = int(edl_doc["sceneNumber"])
+    scene_pad3 = f"{scene_num:03d}"
+    xmeml = build_premiere_xmeml_xml(
+        edl_doc,
+        verified_clip_probes,
+        codec=codec,
+        clip_media_root_prefix=clip_media_root_prefix,
+        audio_stem_root_prefix=audio_stem_root_prefix,
+        video_spec_override=video_spec_override,
+    )
+    return {
+        "sceneNumber": scene_num,
+        "codec": codec,
+        "xmlFilename": f"SC{scene_pad3}_Premiere_Timeline_24fps.xml",
+        "xmlContent": xmeml["xmlContent"],
+        "edlFilename": f"SC{scene_pad3}_CMX3600.edl",
+        "edlContent": build_cmx3600_edl_text(edl_doc, codec=codec),
+        "otioFilename": f"SC{scene_pad3}_Premiere.otio",
+        "otioContent": build_otio_timeline_json(
+            edl_doc, verified_clip_probes, codec=codec, video_spec_override=video_spec_override
+        ),
+        "markersCsvFilename": f"SC{scene_pad3}_Premiere_Markers.csv",
+        "markersCsvContent": build_premiere_markers_csv(edl_doc),
+        "verifiedClipCount": xmeml["verifiedClipCount"],
+        "totalTimelineFrames": xmeml["totalTimelineFrames"],
+        "totalTimelineSec": round(xmeml["totalTimelineFrames"] / 24.0, 3),
+        "sceneStartFrame": xmeml["sceneStartFrame"],
+        "sceneStartTimecode": xmeml["sceneStartTimecode"],
+        "premiereProduction": {
+            "productionName": "The_Me_Inside_of_Me_Production",
+            "sceneProjectFilename": f"SC{scene_pad3}.prproj",
+            "featureProjectFilename": "00_FEATURE_ASSEMBLY.prproj",
+            "usesXmemlOverBinaryPrproj": True,
+            "driveStreamMode": "STREAM_FILES_NEVER_MIRROR",
+            "sceneStartTimecode": xmeml["sceneStartTimecode"],
+            "sceneStartFrame": xmeml["sceneStartFrame"],
+            "trackMapping": LOCKED_PREMIERE_TRACK_MAPPING,
+        },
     }
 
 
@@ -3240,10 +6270,22 @@ def build_scene_manifest_dict(
                 "canonical_room_ref": cut.canonical_room_ref,
                 "character_look_refs": list(cut.character_look_refs),
                 "canonical_prop_refs": list(cut.canonical_prop_refs),
+                "cutaway_tier": _normalize_cutaway_tier(cut.cutaway_tier).value,
+                "say_see_trigger": cut.say_see_trigger,
+                "bridge_purpose": cut.bridge_purpose,
+                "reference_highlight_ref": cut.reference_highlight_ref,
+                "editorial_lens": (
+                    cut.editorial_lens.value
+                    if isinstance(cut.editorial_lens, EditorialLens)
+                    else str(cut.editorial_lens)
+                ),
                 "reference_files": resolve_cut_reference_files(scene.scene_number, cut),
                 "compiled_prompt": prompt,
             }
         )
+
+    pacing_mode = resolve_scene_pacing_mode(scene)
+    editorial_lens = resolve_scene_editorial_lens(scene)
 
     return {
         "pipeline": "Film Production Pipeline for Google AI Studio",
@@ -3251,6 +6293,8 @@ def build_scene_manifest_dict(
         "allow_cut_ins": allow_cut_ins,
         "plan_mode": effective_mode.value,
         "default_plan_mode": default_mode.value,
+        "scene_pacing_mode": pacing_mode.value,
+        "editorial_lens": editorial_lens.value,
         "scene_number": scene.scene_number,
         "act": scene.act,
         "pages": scene.pages,
@@ -3266,39 +6310,115 @@ def build_scene_manifest_dict(
 
 
 def run_self_test() -> dict[str, Any]:
-    assert len(SCREENPLAY_135_SCENES) == 135, "Expected 135 scenes"
+    if len(SCREENPLAY_135_SCENES) != 135:
+        raise PipelineValidationError("Expected 135 scenes")
     total_cuts = 0
     coverage_reels_scenes = 0
     for scene_num in range(1, 136):
         cuts = compile_scene_shot_list(scene_num, allow_cut_ins=False)
         audit = audit_scene_continuity(cuts)
-        assert not audit["scale_step_warnings"], f"Scale step collision in scene {scene_num}"
-        assert not audit["voice_profile_warnings"], f"Voice profile warning in scene {scene_num}"
+        if audit["scale_step_warnings"]:
+            raise PipelineValidationError(f"Scale step collision in scene {scene_num}: {audit['scale_step_warnings']}")
+        if audit["voice_profile_warnings"]:
+            raise PipelineValidationError(f"Voice profile warning in scene {scene_num}: {audit['voice_profile_warnings']}")
         for cut in cuts:
             scale = _normalize_scale(cut.shot_scale)
-            assert scale in ALLOWED_NON_CUTIN_SCALES, f"Cut-in scale leaked in {cut.cut_id}"
-            assert cut.composition != "tactile_insert", f"Tactile insert leaked in {cut.cut_id}"
+            if scale not in ALLOWED_NON_CUTIN_SCALES:
+                raise PipelineValidationError(f"Cut-in scale leaked in {cut.cut_id}")
+            if cut.composition == "tactile_insert":
+                raise PipelineValidationError(f"Tactile insert leaked in {cut.cut_id}")
             prompt = compile_15s_cut_prompt(cut, [cut.single_keyframe_ref])
-            assert prompt.startswith("15-second"), f"Bad prompt header in {cut.cut_id}"
-            if cut.character_look_refs:
-                assert prompt.count("Cast visuals:") == 1, f"Cast visuals repeated in {cut.cut_id}"
+            if not prompt.startswith("15-second"):
+                raise PipelineValidationError(f"Bad prompt header in {cut.cut_id}")
+            if cut.character_look_refs and prompt.count("Cast visuals:") != 1:
+                raise PipelineValidationError(f"Cast visuals repeated in {cut.cut_id}")
         total_cuts += len(cuts)
 
         sc_spec = resolve_screenplay_scene(scene_num)
         if resolve_default_plan_mode(sc_spec) == PlanMode.COVERAGE_REELS:
             coverage_reels_scenes += 1
             reels_bundle = compile_scene_coverage_reels_and_edl(scene_num, allow_cut_ins=False)
-            assert len(reels_bundle["character_reels"]) >= 2
+            if len(reels_bundle["character_reels"]) < 2:
+                raise PipelineValidationError(f"Expected >= 2 character reels in scene {scene_num}")
             for r_cut in reels_bundle["all_reel_cuts"]:
                 r_prompt = compile_15s_cut_prompt(r_cut, [r_cut.single_keyframe_ref])
-                assert r_prompt.startswith("15-second")
+                if not r_prompt.startswith("15-second"):
+                    raise PipelineValidationError(f"Bad reel prompt header in {r_cut.cut_id}")
             for ev in reels_bundle["edl"]["events"]:
-                assert abs(ev["inSec"] * 24 - round(ev["inSec"] * 24)) < 1e-4
-                assert abs(ev["outSec"] * 24 - round(ev["outSec"] * 24)) < 1e-4
+                if abs(ev["inSec"] * 24 - round(ev["inSec"] * 24)) >= 1e-4:
+                    raise PipelineValidationError(f"Non-1/24s inSec in {ev['beatId']}")
+                if abs(ev["outSec"] * 24 - round(ev["outSec"] * 24)) >= 1e-4:
+                    raise PipelineValidationError(f"Non-1/24s outSec in {ev['beatId']}")
+                if ev["handleHeadFrames"] < 6 or ev["handleTailFrames"] < 6:
+                    raise PipelineValidationError(f"Missing 6-12f handle in {ev['beatId']}")
+
+    # Verify v1.3.1 Scene Pacing Bounds (Scenes 14/15 CRISIS_MONTAGE, Scene 18 CONTEMPLATIVE_HOLD, Scene 30 STANDARD_DIALOGUE)
+    for crisis_num in (14, 15):
+        crisis_edl = compile_scene_coverage_reels_and_edl(crisis_num)["edl"]
+        if crisis_edl["scenePacingMode"] != ScenePacingMode.CRISIS_MONTAGE.value:
+            raise PipelineValidationError(f"Scene {crisis_num} expected CRISIS_MONTAGE")
+        for ev in crisis_edl["events"]:
+            if not (1.5 - 1e-4 <= ev["durationSec"] <= 3.5 + 1e-4):
+                raise PipelineValidationError(
+                    f"Scene {crisis_num} event {ev['beatId']} duration {ev['durationSec']}s outside 1.5s-3.5s"
+                )
+
+    hold_edl = compile_scene_coverage_reels_and_edl(18)["edl"]
+    if hold_edl["scenePacingMode"] != ScenePacingMode.CONTEMPLATIVE_HOLD.value:
+        raise PipelineValidationError("Scene 18 expected CONTEMPLATIVE_HOLD")
+    for ev in hold_edl["events"]:
+        if not (8.0 - 1e-4 <= ev["durationSec"] <= 14.5 + 1e-4):
+            raise PipelineValidationError(
+                f"Scene 18 event {ev['beatId']} duration {ev['durationSec']}s outside 8.0s-14.5s"
+            )
+
+    s30_edl = compile_scene_coverage_reels_and_edl(30)["edl"]
+    for ev in s30_edl["events"]:
+        if not (2.5 - 1e-4 <= ev["durationSec"] <= 6.5 + 1e-4):
+            raise PipelineValidationError(
+                f"Scene 30 event {ev['beatId']} duration {ev['durationSec']}s outside 2.5s-6.5s"
+            )
+
+    # Verify Empty-Chair POV & Completed-Movement guards fire on invalid specs
+    bad_chair = CutAnimationSpec(
+        cut_id="TEST-CHAIR",
+        label="Bad Empty Desk Chair POV",
+        single_keyframe_ref="kf-test",
+        action_prompt="Locked medium window shot showing the empty desk chair beside the drafting table.",
+        framing_lens="35mm",
+        shot_scale=ShotScale.MEDIUM,
+        character_look_refs=(),
+    )
+    chair_blocked = False
+    try:
+        compile_15s_cut_prompt(bad_chair, ["kf-test"])
+    except PipelineValidationError:
+        chair_blocked = True
+    if not chair_blocked:
+        raise PipelineValidationError("Empty-Chair POV Continuity Guard failed to block exposed empty desk chair.")
+
+    bad_toss = CutAnimationSpec(
+        cut_id="TEST-TOSS",
+        label="Bad Mid-Air Toss",
+        single_keyframe_ref="kf-test",
+        action_prompt="Locked medium shot as Freddie tosses a tissue ball into the air.",
+        framing_lens="35mm",
+        shot_scale=ShotScale.MEDIUM,
+        prop_trajectory=PropTrajectoryMode.EXIT_FRAME_CLEAN,
+        character_look_refs=("char-freddie-1981-summer",),
+    )
+    toss_blocked = False
+    try:
+        compile_15s_cut_prompt(bad_toss, ["kf-test"])
+    except PipelineValidationError:
+        toss_blocked = True
+    if not toss_blocked:
+        raise PipelineValidationError("Completed-Movement Physics Guard failed to block truncated mid-air toss.")
 
     sample_png = build_test_letterboxed_png(320, 180, top_bar=10, bottom_bar=10)
     _, crop_stats = auto_crop_png_letterbox_bars(sample_png, 28)
-    assert crop_stats["cropped"] is True and crop_stats["cropped_height"] == 160
+    if not (crop_stats["cropped"] is True and crop_stats["cropped_height"] == 160):
+        raise PipelineValidationError("PNG letterbox auto-crop self-test failed.")
 
     return {
         "ok": True,
@@ -3306,6 +6426,7 @@ def run_self_test() -> dict[str, Any]:
         "scenes_verified": 135,
         "compiled_cuts_verified": total_cuts,
         "coverage_reels_scenes_verified": coverage_reels_scenes,
+        "editorial_lenses": list(EDITORIAL_REFERENCE_MODELS.keys()),
         "allow_cut_ins_default": False,
     }
 
@@ -3339,7 +6460,7 @@ def _parse_vo_tracks_spec(spec: str) -> tuple[dict[int, Path], dict[str, Path]]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Film Production Pipeline for Google AI Studio — 135-Scene Locked-2D Compiler & 4K Mastering CLI (v1.3.0)"
+        description="Film Production Pipeline for Google AI Studio — 135-Scene Locked-2D Compiler & 4K Mastering CLI (v1.4.0)"
     )
     parser.add_argument("--scene", "--compile-scene", dest="scene", default=None, help="Scene number (1..135) or title query")
     parser.add_argument(
@@ -3366,6 +6487,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--vo-tracks", default="", help="Comma-separated CLIP_IDX=WAV_PATH or SPEAKER_ID=WAV_PATH external VO stems")
     parser.add_argument("--trims", default="", help="Comma-separated CLIP_IDX=START:END 1/24s frame-snapped trims")
     parser.add_argument("--self-test", action="store_true", help="Run 135-scene guardrail, COVERAGE_REELS, & PNG crop self-test")
+    parser.add_argument("--status", action="store_true", help="Print SceneAutoResolver + sequential queue status for --scene (or currentSceneNumber)")
+    parser.add_argument("--prep", action="store_true", help="Run SceneAutoResolver + checkpoint preflight & update 00_PROJECT_STATE ledgers")
+    parser.add_argument("--premiere", action="store_true", help="Export Adobe Premiere Pro XMEML v4 XML (SC<NNN>_Premiere_Timeline_24fps.xml) + CMX3600 EDL + OTIO + Markers CSV for --scene (requires verified 4K/15s/24fps clips)")
+    parser.add_argument("--feature-assembly", action="store_true", help="Export gated 00_FEATURE_ASSEMBLY/FEATURE_ASSEMBLY_24fps.xml spanning verified scenes (--scenes 1,2,3)")
+    parser.add_argument("--scenes", default=None, help="Comma-separated scene numbers for --feature-assembly (default: auto-detect verified scenes)")
+    parser.add_argument("--next-scene", action="store_true", help="Advance currentSceneNumber in 00_PROJECT_STATE ledger after verifying --scene")
+    parser.add_argument("--batch-size", type=int, default=None, help="Maximum sequential rolls to queue per batch")
+    parser.add_argument("--rolls", default=None, help="Comma-separated roll/cut IDs to include")
+    parser.add_argument("--only-roll", action="append", default=[], help="Selectively re-roll a single cut/roll ID without wiping sibling COMPLETED_LOCKED clips")
+    parser.add_argument("--resume", action="store_true", default=False, help="Resume sequential batch execution from scene_checkpoint.json")
+    parser.add_argument("--codec", default="prores_lt", choices=["prores_lt", "prores", "h264"], help="Premiere timeline target codec profile (default: prores_lt)")
+    parser.add_argument("--gcs-bucket", default=None, help="GCS bucket name (defaults to FLORES_GCS_BUCKET)")
+    parser.add_argument("--gcs-prefix", default=None, help="GCS key prefix (defaults to FLORES_GCS_PREFIX)")
+    parser.add_argument("--drive-root", default=None, help="Google Drive Stream root (defaults to FLORES_DRIVE_ROOT)")
 
     args = parser.parse_args(list(argv) if argv is not None else None)
 
@@ -3406,6 +6541,176 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             out_bible.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
+        only_rolls_list = list(args.only_roll or ())
+        if args.rolls:
+            only_rolls_list.extend(r.strip() for r in args.rolls.split(",") if r.strip())
+
+        proto = load_engineering_protocol()
+        active_scene_num = (
+            resolve_screenplay_scene(args.scene).scene_number
+            if args.scene is not None
+            else int(proto.get("currentSceneNumber", 3))
+        )
+
+        if args.status or args.prep or args.next_scene:
+            routes = build_cloud_drive_storage_routes(
+                active_scene_num,
+                gcs_bucket=args.gcs_bucket,
+                gcs_prefix=args.gcs_prefix,
+                drive_root=args.drive_root,
+            )
+            ckpt_existing = load_scene_checkpoint(routes["sceneCheckpointFile"])
+            plan = plan_sequential_batch_queue(
+                active_scene_num,
+                existing_checkpoint=ckpt_existing,
+                only_rolls=only_rolls_list,
+                batch_size=args.batch_size,
+                max_video_concurrency=1,
+                allow_cut_ins=bool(args.allow_cut_ins),
+                gcs_bucket=args.gcs_bucket,
+                gcs_prefix=args.gcs_prefix,
+                drive_root=args.drive_root,
+            )
+            if args.prep:
+                ckpt_to_save = ckpt_existing or create_initial_scene_checkpoint(active_scene_num)
+                save_scene_checkpoint(routes["sceneCheckpointFile"], ckpt_to_save)
+                record_project_state_ledgers(
+                    routes,
+                    checkpoint=ckpt_to_save,
+                    total_rolls=len(plan["assetResolution"]["linearQueueCutIds"]),
+                )
+            elif args.next_scene:
+                nxt = min(135, active_scene_num + 1)
+                ledgers = record_project_state_ledgers(routes)
+                st_path = Path(ledgers["productionStateFile"])
+                st_doc = json.loads(st_path.read_text(encoding="utf-8"))
+                st_doc["currentSceneNumber"] = nxt
+                st_doc["updatedAtUtc"] = _utc_now_iso()
+                st_path.write_text(json.dumps(st_doc, indent=2) + "\n", encoding="utf-8")
+                plan["nextSceneNumber"] = nxt
+            print(json.dumps(plan, indent=2))
+            return 0
+
+        if args.premiere:
+            routes = build_cloud_drive_storage_routes(
+                active_scene_num,
+                gcs_bucket=args.gcs_bucket,
+                gcs_prefix=args.gcs_prefix,
+                drive_root=args.drive_root,
+            )
+            reels_bundle = compile_scene_coverage_reels_and_edl(
+                active_scene_num, allow_cut_ins=bool(args.allow_cut_ins)
+            )
+            edl_doc = reels_bundle["edl"]
+            probes_by_clip: dict[str, dict[str, Any]] = {}
+            for ev in edl_doc["events"]:
+                cid = str(ev["clipId"])
+                if cid in probes_by_clip:
+                    continue
+                for base_dir in (
+                    Path(routes["rawRollsDir"]),
+                    Path(routes["clipsDir"]),
+                    Path(args.render_out_dir) / routes["sceneDir"] / "clips",
+                ):
+                    for ext in (".mov", ".mp4"):
+                        cand = base_dir / f"{cid}{ext}"
+                        if cand.is_file():
+                            probes_by_clip[cid] = probe_video_ffprobe_metadata(cand)
+                            break
+                    if cid in probes_by_clip:
+                        break
+            pkg = compile_premiere_package(
+                edl_doc,
+                probes_by_clip,
+                codec=args.codec,
+            )
+            prem_dir = Path(routes["scPremiereDir"])
+            prem_dir.mkdir(parents=True, exist_ok=True)
+            (prem_dir / pkg["xmlFilename"]).write_text(pkg["xmlContent"], encoding="utf-8")
+            (prem_dir / pkg["edlFilename"]).write_text(pkg["edlContent"], encoding="utf-8")
+            (prem_dir / pkg["otioFilename"]).write_text(pkg["otioContent"], encoding="utf-8")
+            (prem_dir / pkg["markersCsvFilename"]).write_text(pkg["markersCsvContent"], encoding="utf-8")
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "sceneNumber": active_scene_num,
+                        "codec": args.codec,
+                        "premiereDir": str(prem_dir),
+                        "premiereProduction": pkg["premiereProduction"],
+                        "files": [
+                            pkg["xmlFilename"],
+                            pkg["edlFilename"],
+                            pkg["otioFilename"],
+                            pkg["markersCsvFilename"],
+                        ],
+                        "verifiedClipCount": pkg["verifiedClipCount"],
+                        "totalTimelineFrames": pkg["totalTimelineFrames"],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+
+        if args.feature_assembly:
+            target_scenes = (
+                [int(s.strip()) for s in args.scenes.split(",") if s.strip()]
+                if args.scenes
+                else [active_scene_num]
+            )
+            assembly_entries: list[dict[str, Any]] = []
+            assembly_routes: dict[str, Any] | None = None
+            for s_num in target_scenes:
+                routes = build_cloud_drive_storage_routes(
+                    s_num,
+                    gcs_bucket=args.gcs_bucket,
+                    gcs_prefix=args.gcs_prefix,
+                    drive_root=args.drive_root,
+                )
+                if assembly_routes is None:
+                    assembly_routes = routes
+                edl_doc = compile_scene_coverage_reels_and_edl(
+                    s_num, allow_cut_ins=bool(args.allow_cut_ins)
+                )["edl"]
+                probes_by_clip: dict[str, dict[str, Any]] = {}
+                for ev in edl_doc["events"]:
+                    cid = str(ev["clipId"])
+                    if cid in probes_by_clip:
+                        continue
+                    for base_dir in (
+                        Path(routes["rawRollsDir"]),
+                        Path(routes["clipsDir"]),
+                        Path(args.render_out_dir) / routes["sceneDir"] / "clips",
+                    ):
+                        for ext in (".mov", ".mp4"):
+                            cand = base_dir / f"{cid}{ext}"
+                            if cand.is_file():
+                                probes_by_clip[cid] = probe_video_ffprobe_metadata(cand)
+                                break
+                        if cid in probes_by_clip:
+                            break
+                assembly_entries.append({"edlDoc": edl_doc, "verifiedClipProbes": probes_by_clip})
+            assert assembly_routes is not None
+            res_asm = build_feature_assembly_xmeml_xml(assembly_entries, codec=args.codec)
+            asm_dir = Path(assembly_routes["featureAssemblyDir"])
+            asm_dir.mkdir(parents=True, exist_ok=True)
+            out_asm = asm_dir / res_asm["xmlFilename"]
+            out_asm.write_text(res_asm["xmlContent"], encoding="utf-8")
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "featureAssemblyXmlFile": str(out_asm),
+                        "codec": args.codec,
+                        "includedSceneNumbers": res_asm["includedSceneNumbers"],
+                        "verifiedClipCount": res_asm["verifiedClipCount"],
+                        "totalTimelineFrames": res_asm["totalTimelineFrames"],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+
         if args.scene is not None:
             if args.export_edl:
                 out_edl = _validate_safe_fs_path(args.export_edl, "export_edl")
@@ -3429,11 +6734,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.render_scene is not None:
             out_dir = _validate_safe_fs_path(args.render_out_dir, "render_out_dir")
+            effective_cut_filter = args.cut_id or (only_rolls_list[0] if len(only_rolls_list) == 1 else None)
             render_report = render_scene_two_stage_genai(
                 args.render_scene,
                 out_dir,
                 allow_cut_ins=bool(args.allow_cut_ins),
-                cut_filter=args.cut_id,
+                cut_filter=effective_cut_filter,
             )
             print(json.dumps(render_report, indent=2))
 

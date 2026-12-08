@@ -17,6 +17,8 @@ import {
   COMPOSITION_LABELS,
   CompositionType,
   DIRECTING_LITERATURE_FRAMEWORK,
+  EDITORIAL_REFERENCE_MODELS,
+  GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE,
   JUNO_EDITORIAL_REFERENCE,
   LEGACY_COMPILED_MOVIE_CUTS,
   LEGACY_COMPILER_AUDIT,
@@ -28,9 +30,12 @@ import {
   compileSceneCoverageReels,
   compileSceneShotList,
   countSpokenWords,
+  getPacingDurationBoundsSec,
   getScenesForLocation,
   resolveCutReferenceFiles,
   resolveDefaultPlanMode,
+  resolveSceneEditorialLens,
+  resolveScenePacingMode,
   sanitizeScreenplayTextForLocked2D,
 } from './cinematographyCompiler';
 import { CelCadence, SpeechMode } from './pipelineRules';
@@ -401,5 +406,125 @@ test('v1.3.0: multi-speaker scriptBeats default to COVERAGE_REELS with 1-ref cha
     }
   }
 });
+
+test('v1.3.1: Grave of the Fireflies + Juno editorial lenses, 3-stage 15s scrubbing rolls, multi-slice EDL reuse, and scenePacingMode bounds (Scenes 14, 15, 18, 30)', () => {
+  // 1. Both editorial lenses disclose non-fabricated workspace status and label patterns "Editorial Interpretation:"
+  const editorialModels = Object.values(EDITORIAL_REFERENCE_MODELS);
+  assert.equal(editorialModels.length, 2);
+  assert.ok(
+    GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE.coverageAvailabilityStatement
+      .toLowerCase()
+      .includes('zero unverified grave of the fireflies timecodes'),
+  );
+  for (const model of editorialModels) {
+    assert.ok(model.editorialPatterns.length >= 4);
+    for (const pat of model.editorialPatterns) {
+      assert.ok(
+        pat.editorialInterpretation.startsWith('Editorial Interpretation:'),
+        `Pattern ${pat.patternId} must begin with Editorial Interpretation:`,
+      );
+    }
+  }
+
+  const s14Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 14)!;
+  const s15Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 15)!;
+  const s18Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 18)!;
+  const s30Spec = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === 30)!;
+
+  assert.equal(resolveScenePacingMode(s14Spec), 'CRISIS_MONTAGE');
+  assert.equal(resolveScenePacingMode(s15Spec), 'CRISIS_MONTAGE');
+  assert.equal(resolveScenePacingMode(s18Spec), 'CONTEMPLATIVE_HOLD');
+  assert.equal(resolveScenePacingMode(s30Spec), 'STANDARD_DIALOGUE');
+
+  assert.equal(resolveSceneEditorialLens(s14Spec), 'GRAVE_OF_THE_FIREFLIES');
+  assert.equal(resolveSceneEditorialLens(s18Spec), 'GRAVE_OF_THE_FIREFLIES');
+  assert.equal(resolveSceneEditorialLens(s30Spec), 'JUNO');
+
+  assert.deepEqual(getPacingDurationBoundsSec('STANDARD_DIALOGUE'), [2.5, 6.5]);
+  assert.deepEqual(getPacingDurationBoundsSec('CRISIS_MONTAGE'), [1.5, 3.5]);
+  assert.deepEqual(getPacingDurationBoundsSec('CONTEMPLATIVE_HOLD'), [8.0, 14.5]);
+
+  // 2. Scene 14 Flight 245 CRISIS_MONTAGE: bespoke 6-shot fragmentation with allowCutIns=false & pilot beagle memory object
+  const s14Plan = compileSceneCoveragePlan(14);
+  assert.equal(s14Plan.scenePacingMode, 'CRISIS_MONTAGE');
+  assert.equal(s14Plan.editorialLens, 'GRAVE_OF_THE_FIREFLIES');
+  assert.equal(s14Plan.finishedShotsCount, 6);
+  for (const shot of s14Plan.shots) {
+    assert.notEqual(shot.shotSize, ShotScale.CLOSE_UP);
+    assert.notEqual(shot.shotSize, ShotScale.EXTREME_CLOSE);
+    assert.notEqual(shot.composition, CompositionType.TACTILE_INSERT);
+    assert.ok(
+      shot.durationSec >= 1.5 - 1e-6 && shot.durationSec <= 3.5 + 1e-6,
+      `Scene 14 shot ${shot.cutId} duration ${shot.durationSec}s outside [1.5s, 3.5s]`,
+    );
+  }
+  assert.ok(
+    s14Plan.shots.some((sh) => sh.referenceHighlightRef === 'fh-aviator-snoopy-01'),
+    'Scene 14 must include the goggled plush pilot beagle memory-object beat',
+  );
+
+  // 3. Continuous 15s 3-stage rolls, 6-12f handles, non-overlapping multi-slice clipIndex reuse, and pacing slice bounds
+  for (const [sceneNum, minSec, maxSec] of [
+    [30, 2.5, 6.5],
+    [14, 1.5, 3.5],
+    [15, 1.5, 3.5],
+    [18, 8.0, 14.5],
+  ] as const) {
+    const reels = compileSceneCoverageReels(sceneNum);
+    for (const clip of reels.allReelClips) {
+      assert.equal(clip.durationSec, 15.0);
+      assert.ok(
+        clip.threeStageArc.includes('->'),
+        `Scene ${sceneNum} clip ${clip.clipId} missing 3-stage -> progression`,
+      );
+    }
+
+    const slicesByClipId = new Map<string, Array<{ inSec: number; outSec: number }>>();
+    for (const ev of reels.edl.events) {
+      assert.ok(
+        ev.durationSec >= minSec - 1e-4 && ev.durationSec <= maxSec + 1e-4,
+        `Scene ${sceneNum} EDL event ${ev.beatId} duration ${ev.durationSec}s outside [${minSec}, ${maxSec}]`,
+      );
+      assert.ok(ev.inSec >= 0.25 - 1e-4, `Event ${ev.beatId} missing >=6f head handle`);
+      assert.ok(ev.outSec <= 14.75 + 1e-4, `Event ${ev.beatId} missing >=6f tail handle`);
+      assert.ok(ev.handleHeadFrames >= 6 && ev.handleTailFrames >= 6);
+
+      const list = slicesByClipId.get(ev.clipId) ?? [];
+      list.push({ inSec: ev.inSec, outSec: ev.outSec });
+      slicesByClipId.set(ev.clipId, list);
+    }
+
+    if (sceneNum === 30 || sceneNum === 14) {
+      assert.ok(
+        reels.edl.multiSliceClipIds.length >= 1,
+        `Scene ${sceneNum} EDL should reuse at least one 15s clip across multiple non-overlapping slices`,
+      );
+    }
+
+    for (const [clipId, windows] of slicesByClipId.entries()) {
+      const sorted = [...windows].sort((a, b) => a.inSec - b.inSec);
+      for (let i = 1; i < sorted.length; i += 1) {
+        assert.ok(
+          sorted[i].inSec >= sorted[i - 1].outSec - 1e-4,
+          `Overlapping slices on ${clipId}: [${sorted[i - 1].inSec}, ${sorted[i - 1].outSec}] vs [${sorted[i].inSec}, ${sorted[i].outSec}]`,
+        );
+      }
+    }
+  }
+
+  // 4. Bridge cutaway tiers on Scene 01 and Scene 30
+  const s01MotifCuts = SCENE_01_17_CUTS.filter((c) => c.cutawayTier === 'OPTIONAL_MOTIF');
+  assert.deepEqual(
+    s01MotifCuts.map((c) => c.cutId),
+    ['07', '08', '09', '10C'],
+  );
+  const s30Reels = compileSceneCoverageReels(30);
+  assert.ok(
+    s30Reels.edl.events.some(
+      (ev) => ev.cutawayTier === 'OPTIONAL_MOTIF' && Boolean(ev.saySeeTrigger || ev.bridgePurpose),
+    ),
+  );
+});
+
 
 

@@ -10,8 +10,11 @@ import {
 } from './pipelineRules';
 import {
   CHARACTER_REFERENCE_BIBLE,
+  type CutawayTier,
+  type EditorialLens,
   MASTER_LOCATION_BIBLE,
   SCREENPLAY_135_SCENES,
+  type ScenePacingMode,
   ScreenplaySceneSpec,
   type ScriptBeatSpec,
 } from './movieBibleData';
@@ -25,7 +28,10 @@ import {
   buildEdlFfmpegMasteringPreview,
   buildSceneCoverageReelsAndEdl,
   getDistinctBeatSpeakers,
+  getPacingDurationBoundsSec,
   resolveDefaultPlanMode,
+  resolveSceneEditorialLens,
+  resolveScenePacingMode,
   synthesizeFallbackScriptBeats,
 } from './coverageReelsPlanner';
 
@@ -33,16 +39,22 @@ export {
   buildEdlFfmpegMasteringPreview,
   buildSceneCoverageReelsAndEdl,
   getDistinctBeatSpeakers,
+  getPacingDurationBoundsSec,
   resolveDefaultPlanMode,
+  resolveSceneEditorialLens,
+  resolveScenePacingMode,
   synthesizeFallbackScriptBeats,
 };
 export type {
   CoverageReelClipSpec,
   CoverageReelSpec,
+  CutawayTier,
   EdlEventSpec,
+  EditorialLens,
   PlanMode,
   SceneCoverageReelsPlan,
   SceneEdlDocument,
+  ScenePacingMode,
 };
 
 type MovieSceneSpec = ScreenplaySceneSpec;
@@ -248,6 +260,11 @@ export interface ShotDecisionRecord {
   whySizeAndComposition: string;
   reasonToCutOrHold: string;
   editTrigger: EditTriggerType;
+  editorialLens?: EditorialLens;
+  cutawayTier?: CutawayTier;
+  saySeeTrigger?: string | null;
+  bridgePurpose?: string | null;
+  referenceHighlightRef?: string | null;
   fourDecisions: FourDecisionShotAnalysis;
   cutSpec: CutAnimationSpec;
 }
@@ -269,6 +286,8 @@ export interface SceneCoveragePlan {
   durationUncertain: boolean;
   uncertaintyNote: string | null;
   framingPatternSummary: string;
+  scenePacingMode: ScenePacingMode;
+  editorialLens: EditorialLens;
   planMode: PlanMode;
   defaultPlanMode: PlanMode;
   coverageReelsPlan: SceneCoverageReelsPlan | null;
@@ -433,6 +452,10 @@ interface BlueprintShotSeed {
   propTrajectory?: PropTrajectoryMode;
   exitOrEntryVector?: string | null;
   cadence?: CelCadence;
+  cutawayTier?: CutawayTier;
+  saySeeTrigger?: string | null;
+  bridgePurpose?: string | null;
+  referenceHighlightRef?: string | null;
   fourDecisions?: FourDecisionShotAnalysis;
 }
 
@@ -618,6 +641,11 @@ function buildCutSpecFromSeed(
     propTrajectory: finalTrajectory,
     frame0PlateRule: resolvedPlateRule,
     exitOrEntryVector: resolvedVector,
+    cutawayTier: seed.cutawayTier ?? 'CORE',
+    saySeeTrigger: seed.saySeeTrigger ?? null,
+    bridgePurpose: seed.bridgePurpose ?? null,
+    referenceHighlightRef: seed.referenceHighlightRef ?? null,
+    editorialLens: resolveSceneEditorialLens(scene),
     depthStaging: {
       foreground:
         finalScale === ShotScale.CLOSE_UP || finalScale === ShotScale.EXTREME_CLOSE
@@ -1023,6 +1051,11 @@ function buildScene001Plan(
       whySizeAndComposition: ann.whySizeAndComposition,
       reasonToCutOrHold: ann.reasonToCutOrHold,
       editTrigger: ann.editTrigger,
+      editorialLens: cutSpec.cutId === '09' ? 'GRAVE_OF_THE_FIREFLIES' : 'JUNO',
+      cutawayTier: cutSpec.cutawayTier ?? 'CORE',
+      saySeeTrigger: cutSpec.saySeeTrigger ?? null,
+      bridgePurpose: cutSpec.bridgePurpose ?? null,
+      referenceHighlightRef: cutSpec.referenceHighlightRef ?? null,
       fourDecisions,
       cutSpec,
     };
@@ -1061,6 +1094,8 @@ function buildScene001Plan(
     uncertaintyNote: null,
     framingPatternSummary:
       'Approved 17-cut opening (keyed 1:1 to SCENE_01_17_CUTS): 24mm bedroom master -> 85mm charcoal tip exit -> 50mm overhead forearm sheet -> 50mm reverse knuckle study -> 65mm kneaded eraser clean exit -> 35mm sneeze & downward toss -> 35mm floor-sack 9.8 m/s² drop -> continuous 3-cut sinus VO (window sill -> unplugged A/C -> nightstand meds) -> Mama packing & calling -> low floor tabby cat -> Lorene puppet-flying Pilot Snoopy -> sisters two-shot & suitcase scoop -> 50mm wry desk coda.',
+    scenePacingMode: resolveScenePacingMode(scene),
+    editorialLens: resolveSceneEditorialLens(scene),
     planMode: effectivePlanMode,
     defaultPlanMode,
     coverageReelsPlan,
@@ -1069,6 +1104,132 @@ function buildScene001Plan(
 }
 
 function getBespokeSeedsForBenchmarkScene(sceneNumber: number): BlueprintShotSeed[] | null {
+  if (sceneNumber === 14) {
+    return [
+      {
+        suffix: '01',
+        title: 'Dimmed Cabin Over Amber City Grid & Concentric Water Rings',
+        shotSize: ShotScale.WIDE,
+        composition: CompositionType.SHARED_DEPTH_FRAME,
+        setupKey: 'SETUP-S014-CABIN-W',
+        subjectInFrame: 'Dimmed Flight 245 cabin with soft-focus blurred passengers in background rows and tray-cup water trembling in tight concentric rings',
+        screenplayCue: '"RESTRICTED FRAMING -- FRAGMENTS OF ORDINARY FLIGHT: Amber jewel-grid of Mexico City beyond oval glass; water in a plastic tray cup trembles in tight concentric rings." (p. 13)',
+        whatAudienceNeedsToSee: 'Ordinary nocturnal air travel populated by soft-focus background passengers just before mechanical vibration invades the tray cup.',
+        whySizeAndComposition: '24mm shared depth frame anchors the amber window grid, blurred fellow passengers, and shivering tray water without sensational crash heroics.',
+        reasonToCutOrHold: 'Cut at 2.8s right as concentric rings tighten into a metallic airframe shudder, shifting to the flight attendant down the aisle.',
+        editTrigger: EditTriggerType.ESTABLISHING_ANCHOR,
+        actionBody: 'Dimmed night-flight cabin hums above the amber city grid outside the oval window with soft-focus blurred passengers seated in background rows as water in a plastic tray cup trembles in tight concentric rings.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'freddie',
+        pauseHoldSec: 2.8,
+        minActionSec: 2.8,
+        cadence: CelCadence.ONES_24FPS,
+      },
+      {
+        suffix: '02',
+        title: 'Flight Attendant Three-Stage Turn — Routine Calm to Dread',
+        shotSize: ShotScale.MEDIUM,
+        composition: CompositionType.SINGLE,
+        setupKey: 'SETUP-S014-AISLE-M',
+        subjectInFrame: 'Uniformed flight attendant in dimmed aisle moving from routine calm -> sudden alarm -> silent dread',
+        screenplayCue: '"Down the aisle, a stewardess pauses mid-step, hand snapping onto a seatback headrest as the floor drops." (p. 13)',
+        whatAudienceNeedsToSee: 'A professional crew member registering that this drop is not ordinary turbulence — read through a 3-stage physical turn.',
+        whySizeAndComposition: '35mm medium aisle single keeps her full arms, headrest grip, and soft-focus blurred passengers behind her legible in one restrained frame.',
+        reasonToCutOrHold: 'Cut at 3.2s as her knuckles whiten on the headrest, jumping immediately to Esperanza and Lorene’s row.',
+        editTrigger: EditTriggerType.ATTENTION_REVEAL_INSERT,
+        actionBody: 'In the dimmed tri-jet aisle with soft-focus blurred passengers behind her, a uniformed flight attendant checks overhead latches in routine calm, freezes in sudden alarm at a sharp drop beneath the floorboards, and grips a seatback headrest in silent dread.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'freddie',
+        pauseHoldSec: 3.2,
+        minActionSec: 3.2,
+        cadence: CelCadence.TWOS_12IN24,
+      },
+      {
+        suffix: '03',
+        title: 'Sisters Row — Shoes Above Vibrating Carpet & Protective Embrace',
+        shotSize: ShotScale.MEDIUM_WIDE,
+        composition: CompositionType.TWO_SHOT,
+        setupKey: 'SETUP-S014-SISTERS-MW',
+        subjectInFrame: 'Esperanza & Lorene buckled side by side with shoes suspended above vibrating cabin carpet as Esperanza wraps Lorene tight',
+        screenplayCue: '"Two pairs of children\'s shoes above vibrating cabin carpet; Esperanza wraps Lorene tight." (pp. 13-14)',
+        whatAudienceNeedsToSee: 'Fourteen-year-old Esperanza instinctively shielding twelve-year-old Lorene while their feet dangle above the shuddering floorboards.',
+        whySizeAndComposition: '28mm medium-wide two-shot preserves full body posture from shoulders to dangling ankle socks without an exploitative close-up.',
+        reasonToCutOrHold: 'Cut at 2.4s as the cabin pitches and Lorene’s grip loosens on her plush pilot beagle.',
+        editTrigger: EditTriggerType.SHARED_FRAME_PAYOFF,
+        actionBody: 'In their window row, Esperanza and Lorene sit buckled side by side with their shoes suspended above the vibrating cabin carpet as Esperanza wraps both arms around Lorene’s shoulders.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'esperanza',
+        pauseHoldSec: 2.4,
+        minActionSec: 2.4,
+        cadence: CelCadence.TWOS_12IN24,
+      },
+      {
+        suffix: '04',
+        title: 'Pilot Plush Beagle Slipping onto Vibrating Cabin Carpet',
+        shotSize: ShotScale.MEDIUM_CLOSE,
+        composition: CompositionType.SHARED_DEPTH_FRAME,
+        setupKey: 'SETUP-S014-PLUSH-MCU',
+        subjectInFrame: 'Single goggled white plush pilot beagle slipping from Lorene’s lap onto vibrating cabin carpet beside her white ankle socks',
+        screenplayCue: '"Pilot Snoopy slips from Lorene\'s lap and tumbles across the vibrating carpet between their shoes." (p. 14)',
+        whatAudienceNeedsToSee: 'Grave of the Fireflies memory-carrying object: the exact goggled plush Lorene fought to bring in Scene 001 dropping abandoned onto the floor.',
+        whySizeAndComposition: '50mm medium-close lower-row depth frame keeps Lorene’s lap, white ankle socks, and the single goggled plush beagle in one non-cut-in frame.',
+        reasonToCutOrHold: 'Cut at 2.6s once the goggled plush settles against the metal seat rail, shifting to Jose and Irene’s hands.',
+        editTrigger: EditTriggerType.ATTENTION_REVEAL_INSERT,
+        actionBody: 'As the cabin pitches steeply, the single goggled white plush pilot beagle slips from Lorene’s lap, drops cleanly onto the vibrating cabin carpet beside her white ankle socks, and slides to rest against the metal seat track.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'lorene',
+        pauseHoldSec: 2.6,
+        minActionSec: 2.6,
+        referenceHighlightRef: 'fh-aviator-snoopy-01',
+        cadence: CelCadence.TWOS_12IN24,
+      },
+      {
+        suffix: '05',
+        title: 'Jose & Irene White-Knuckled Hands Locking as Cabin Lamps Snap Dark',
+        shotSize: ShotScale.MEDIUM,
+        composition: CompositionType.TWO_SHOT,
+        setupKey: 'SETUP-S014-PARENTS-M',
+        subjectInFrame: 'Jose tapping Irene’s knuckles twice over her rosary purse before their fingers lock white-knuckled and cabin lamps snap dark',
+        screenplayCue: '"Cabin lamps SNAP DARK in a hard metallic shudder; Jose and Irene\'s fingers lock white-knuckled." (p. 14)',
+        whatAudienceNeedsToSee: 'Their lifelong twice-tapped-knuckle marriage ritual from Scene 011 transforming into an unbreakable white-knuckled grip.',
+        whySizeAndComposition: '35mm waist-up two-shot keeps both parents’ torsos, corded mechanic forearms, rosary purse, and locked fingers together.',
+        reasonToCutOrHold: 'Cut at 2.4s on the sudden blackout to the final emergency-lit brace.',
+        editTrigger: EditTriggerType.SHARED_FRAME_PAYOFF,
+        actionBody: 'Across the aisle row, Jose taps twice against Irene’s knuckles over her snapped rosary purse before their fingers lock white-knuckled together as the overhead cabin lamps snap dark.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'jose',
+        pauseHoldSec: 2.4,
+        minActionSec: 2.4,
+        cadence: CelCadence.TWOS_12IN24,
+      },
+      {
+        suffix: '06',
+        title: 'Jose Bracing Forearm Across Irene in Silent Descent',
+        shotSize: ShotScale.MEDIUM_CLOSE,
+        composition: CompositionType.TWO_SHOT,
+        setupKey: 'SETUP-S014-BRACE-MCU',
+        subjectInFrame: 'Jose bracing his corded mechanic forearm across Irene’s chest in amber emergency glow with blurred cabin silhouettes behind them',
+        screenplayCue: '"Jose braces his corded forearm across Irene -- silence before the hard straight cut exterior." (p. 14)',
+        whatAudienceNeedsToSee: 'Restrained Grave of the Fireflies crisis dignity: the working forearm Freddie spent July trying to draw now shielding Irene in silence.',
+        whySizeAndComposition: '50mm medium-close two-shot frames Jose’s corded forearm and Irene’s hands pressed over his wrist without melodrama.',
+        reasonToCutOrHold: 'Hold 3.0s in hushed airframe vibration, then cut straight out to Scene 015’s vast silent Valley of Mexico ridge.',
+        editTrigger: EditTriggerType.SMASH_CUT_CONTRAST,
+        actionBody: 'In amber emergency aisle glow with blurred cabin silhouettes behind them, Jose braces his corded mechanic forearm firmly across Irene’s chest and holds fast in silence into the steep descent.',
+        spokenLine: null,
+        speechMode: SpeechMode.NONE,
+        voiceProfileId: 'jose',
+        pauseHoldSec: 3.0,
+        minActionSec: 3.0,
+        cadence: CelCadence.TWOS_12IN24,
+      },
+    ];
+  }
+
   if (sceneNumber === 15) {
     return [
       {
@@ -1175,6 +1336,10 @@ function getBespokeSeedsForBenchmarkScene(sceneNumber: number): BlueprintShotSee
         speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
         voiceProfileId: 'freddie',
         pauseHoldSec: 1.8,
+        cutawayTier: 'OPTIONAL_MOTIF',
+        saySeeTrigger: "Mom's quarters in those airport machines / fifteen million Callen was suing West Coastal for",
+        bridgePurpose: 'Purposeful say-see voiceover bridge anchoring probate and airline-claim folders on Callen mahogany blotter.',
+        referenceHighlightRef: 'prop-probate-folders-watch-01',
       },
       {
         suffix: '04',
@@ -1482,7 +1647,8 @@ function getBespokeSeedsForBenchmarkScene(sceneNumber: number): BlueprintShotSee
         whySizeAndComposition: '35mm medium two-shot captures the vertical arc of falling confetti from headroom to floor plus the palm-to-palm card transfer.',
         reasonToCutOrHold: 'Hold until every ounce of bluster drains from George’s shoulders, then cut to his hushed walk to the sales intercom.',
         editTrigger: EditTriggerType.SHARED_FRAME_PAYOFF,
-        actionBody: 'Freddie tosses the shredded green confetti into the air above the Corvette hood and presses Jack Callen’s engraved card into George’s slack palm.',
+        actionBody:
+          'Freddie tosses the shredded green confetti into the air above the Corvette hood so the green pieces flutter down onto George’s polished shoes and clear the lower frame edge, then presses Jack Callen’s engraved card into George’s slack palm.',
         spokenLine:
           'Confetti. Now you walk back there and get Mr. Grober. Tell him I came in to buy this car and you wouldn\'t unlock the door. Oh, yeah -- tell him Mister Flores is waiting.',
         speechMode: SpeechMode.ONSCREEN_LIP_SYNC,
@@ -2342,6 +2508,11 @@ export function buildSceneCoveragePlan(
       whySizeAndComposition: adjustedSeed.whySizeAndComposition,
       reasonToCutOrHold: adjustedSeed.reasonToCutOrHold,
       editTrigger: adjustedSeed.editTrigger,
+      editorialLens: resolveSceneEditorialLens(scene),
+      cutawayTier: built.cutSpec.cutawayTier ?? 'CORE',
+      saySeeTrigger: built.cutSpec.saySeeTrigger ?? null,
+      bridgePurpose: built.cutSpec.bridgePurpose ?? null,
+      referenceHighlightRef: built.cutSpec.referenceHighlightRef ?? null,
       fourDecisions,
       cutSpec: built.cutSpec,
     };
@@ -2384,6 +2555,8 @@ export function buildSceneCoveragePlan(
     durationUncertain: Boolean(uncertaintyReason),
     uncertaintyNote: uncertaintyReason,
     framingPatternSummary: patternChain,
+    scenePacingMode: resolveScenePacingMode(scene),
+    editorialLens: resolveSceneEditorialLens(scene),
     planMode: effectivePlanMode,
     defaultPlanMode,
     coverageReelsPlan,
@@ -2657,4 +2830,56 @@ export const JUNO_EDITORIAL_REFERENCE: JunoEditorialReferenceReport = {
       appliedScenesInMovie: 'Scene 030 Setup A/B reuse; Scene 120 Setup B reuse (Shot 02 claiming Captain’s Chair -> Shot 07 sinking back into it without anger).',
     },
   ],
+};
+
+export const GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE: JunoEditorialReferenceReport = {
+  coverageAvailabilityStatement:
+    'Workspace Verification Disclosure: Neither the finished Grave of the Fireflies (1988, dir. Isao Takahata) film/timecoded footage nor its production continuity sheets are present in the project workspace (/public/assets/aistudio/ contains only The Me Inside of Me screenplay PDF and production assets). Per instructions, zero unverified Grave of the Fireflies timecodes, shot durations, or shot-by-shot camera logs are fabricated or reported here.',
+  audioAvailabilityStatement:
+    'Restrained Acoustic & Ma Pacing Disclosure: Crisis montage scenes (1.5s–3.5s fragments) and contemplative aftermath holds (8.0s–15.0s Ma holds) favor diegetic stillness, room hum, and silence before/after impact over melodramatic scoring or crash spectacle.',
+  shotSizeVsCompositionRule:
+    'Keeps allowCutIns=false across standard and crisis framing alike: rather than disembodied 65mm/85mm macro cut-ins, memory-carrying domestic props (the single goggled white plush pilot beagle, untouched milk & Van de Kamp’s coffee cake, Irene’s pharmacy bottles, torn charcoal forearm sheet, and Jose’s empty Captain’s Chair) remain anchored inside 24mm–50mm human/room frames.',
+  editorialPatterns: [
+    {
+      patternId: 'FIREFLIES-PAT-01',
+      title: 'Memory-Carrying Domestic Objects Anchored Inside Human Room Geography',
+      whenUsed: 'Grief, absence, and post-loss domestic rituals where ordinary household objects carry sudden unbearable weight.',
+      whatAudienceSees: 'Untouched milk and coffee cake two feet from Jose’s empty Captain’s Chair, Irene’s lined-up amber cold bottles, Esperanza’s unplugged curling iron, or the torn charcoal hands sheet.',
+      editorialInterpretation:
+        'Editorial Interpretation: Letting ordinary domestic objects sit undisturbed inside a locked medium or wide room frame communicates irreversible absence more devastatingly than weeping close-ups.',
+      appliedScenesInMovie: 'Scene 001 Cut 09 (nightstand remedies & family photo); Scene 014 Shot 04 (goggled plush pilot beagle on cabin carpet); Scene 018 (untouched milk & coffee cake beside Captain’s Chair); Scene 019 & Scene 025.',
+    },
+    {
+      patternId: 'FIREFLIES-PAT-02',
+      title: 'Restrained Crisis Fragmentation — Hands, Bracing Posture & Crew Alarm Over Spectacle',
+      whenUsed: 'Catastrophic physical danger (Flight 245 cabin descent and Valley of Mexico ridge impact) where sensational crash heroics would cheapen family loss.',
+      whatAudienceSees: 'Rapid 1.5s–3.5s fragments: blurred fellow passengers, a flight attendant’s 3-stage turn from routine calm to dread, sisters’ dangling shoes, a dropped plush beagle, white-knuckled clasped hands, and Jose’s corded forearm bracing across Irene.',
+      editorialInterpretation:
+        'Editorial Interpretation: Fragmenting a crisis into brief, tactile human behaviors and cutting to a vast silent exterior ridge before impact honors the dignity of the characters and amplifies dread.',
+      appliedScenesInMovie: 'Scene 014 Shots 01–06 (CRISIS_MONTAGE cabin fragments); Scene 015 Shots 01–02 (tiny descending wing lights & silent orange cloud bloom); Scene 097 freeway sensory fragments.',
+    },
+    {
+      patternId: 'FIREFLIES-PAT-03',
+      title: 'Extended Contemplative Ma Holds (8.0s–15.0s) in Aftermath Silence',
+      whenUsed: 'Immediate aftermath of loss when a character performs mechanical daily routines or sits inside newly emptied rooms.',
+      whatAudienceSees: 'Unbroken real-time pouring of milk, setting down an untouched fork, reaching half an inch short of a sister’s plush ear, or resting a palm on an empty sunlit pillow.',
+      editorialInterpretation:
+        'Editorial Interpretation: Extending shot duration to 8.0s–15.0s in CONTEMPLATIVE_HOLD scenes gives silence physical gravity (Takahata/Ozu Ma), allowing the viewer to inhabit the stillness after shock.',
+      appliedScenesInMovie: 'Scenes 018–021 (Flores house night/morning aftermath); Scene 025 (tearing the forearm drawing); Scene 026 (four bronze urns in Mexico City mist).',
+    },
+    {
+      patternId: 'FIREFLIES-PAT-04',
+      title: 'Empty Architectural Pillow Shots With Strict Seat-Continuity Discipline',
+      whenUsed: 'Transitional thresholds, sunlit hallways, window sightlines, and memorial rooms.',
+      whatAudienceSees: 'A tabby cat padding cleanly out of frame across a sunlit oak threshold, shimmering Maple Street heat framed strictly past the occupied desk chair, or Jose’s empty Captain’s Chair.',
+      editorialInterpretation:
+        'Editorial Interpretation: Architectural pillow shots punctuate emotional transitions without dialogue, while strict POV seat discipline ensures an active speaker never appears to vanish from their chair.',
+      appliedScenesInMovie: 'Scene 001 Cut 07 (window sightline past chair) & Cut 10C (hallway cat crossing); Scene 018 S018-B02 (empty kitchen hold after Freddie exits frame).',
+    },
+  ],
+};
+
+export const EDITORIAL_REFERENCE_MODELS: Record<EditorialLens, JunoEditorialReferenceReport> = {
+  JUNO: JUNO_EDITORIAL_REFERENCE,
+  GRAVE_OF_THE_FIREFLIES: GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE,
 };

@@ -3,7 +3,7 @@
   "description": "Film Production Pipeline for Google AI Studio — 135-scene shot-decision compiler, locked-camera 2D prompt validator, and 4K 24fps FFmpeg mastering pipeline",
   "license": "Apache-2.0",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -12,7 +12,13 @@
     "preview": "vite preview",
     "clean": "rm -rf dist renders public/__pycache__ tests/__pycache__ .playwright-cli",
     "lint": "tsc --noEmit",
-    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts && python3 -B -m unittest discover -s tests -v"
+    "scene:status": "python3 -B public/flores_animation_pipeline.py --status",
+    "scene:prep": "python3 -B public/flores_animation_pipeline.py --prep",
+    "scene:render": "python3 -B public/flores_animation_pipeline.py --render-scene",
+    "scene:premiere": "python3 -B public/flores_animation_pipeline.py --premiere",
+    "scene:assembly": "python3 -B public/flores_animation_pipeline.py --feature-assembly",
+    "scene:next": "python3 -B public/flores_animation_pipeline.py --next-scene",
+    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts src/lib/referenceSheetEngine.test.ts src/lib/premiereAndBatch.test.ts && python3 -B -m unittest discover -s tests -v"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

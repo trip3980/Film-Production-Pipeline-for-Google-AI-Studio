@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -521,9 +523,521 @@ class FloresAnimationPipelineTests(unittest.TestCase):
             self.assertNotIn("PTS/1.0800", v1_chain)
             self.assertNotIn("mpdecimate", v1_chain)
 
+    def test_v131_fireflies_lens_3stage_rolls_pacing_modes_and_pov_physics_guards(self) -> None:
+        # 1. Dual editorial lenses (Juno + Grave of the Fireflies) with honest non-fabricated timecodes
+        self.assertEqual(pipeline.PIPELINE_VERSION, "1.4.0")
+        self.assertEqual(len(pipeline.EDITORIAL_REFERENCE_MODELS), 2)
+        for model in pipeline.EDITORIAL_REFERENCE_MODELS.values():
+            for pat in model["editorialPatterns"]:
+                self.assertTrue(
+                    pat["editorialInterpretation"].startswith("Editorial Interpretation:")
+                )
+
+        # 2. Flight 245 Scene 14 6-shot CRISIS_MONTAGE fragmentation (zero cut-ins, pilot beagle memory object)
+        s14_cuts = pipeline.compile_scene_shot_list(14, allow_cut_ins=False)
+        self.assertEqual(len(s14_cuts), 6)
+        for c in s14_cuts:
+            self.assertNotIn(
+                c.shot_scale,
+                (pipeline.ShotScale.CLOSE_UP, pipeline.ShotScale.EXTREME_CLOSE),
+            )
+            self.assertNotEqual(c.composition, "tactile_insert")
+            prompt = pipeline.compile_15s_cut_prompt(c, [c.single_keyframe_ref])
+            self.assertTrue(prompt.startswith("15-second "))
+        self.assertTrue(
+            any(c.reference_highlight_ref == "fh-aviator-snoopy-01" for c in s14_cuts)
+        )
+
+        # 3. Continuous 15s 3-stage rolls, 6-12f handles, non-overlapping multi-slice reuse, and pacing bounds
+        for scene_num, min_s, max_s in ((30, 2.5, 6.5), (14, 1.5, 3.5), (15, 1.5, 3.5), (18, 8.0, 14.5)):
+            reels = pipeline.compile_scene_coverage_reels_and_edl(scene_num)
+            if scene_num == 30:
+                self.assertEqual(len(reels["wide_master_reel"]["clips"]), 1)
+                self.assertGreaterEqual(len(reels["edl"]["multiSliceClipIds"]), 1)
+            by_clip: dict[str, list[tuple[float, float]]] = {}
+            for ev in reels["edl"]["events"]:
+                self.assertGreaterEqual(ev["durationSec"], min_s - 1e-4)
+                self.assertLessEqual(ev["durationSec"], max_s + 1e-4)
+                self.assertGreaterEqual(ev["inSec"], 0.25 - 1e-4)
+                self.assertLessEqual(ev["outSec"], 14.75 + 1e-4)
+                self.assertGreaterEqual(ev["handleHeadFrames"], 6)
+                self.assertGreaterEqual(ev["handleTailFrames"], 6)
+                by_clip.setdefault(ev["clipId"], []).append((ev["inSec"], ev["outSec"]))
+            for cid, windows in by_clip.items():
+                ordered = sorted(windows, key=lambda p: p[0])
+                for idx in range(1, len(ordered)):
+                    self.assertGreaterEqual(
+                        ordered[idx][0],
+                        ordered[idx - 1][1] - 1e-4,
+                        f"Overlapping slices on {cid}: {ordered}",
+                    )
+
+        # 4. Empty-Chair POV guard, Completed-Movement Physics guard, and Purposeful Bridge Cutaway guard
+        base_cut07 = next(c for c in pipeline.SCENE_01_17_CUTS if c.cut_id == "07")
+        bad_chair_cut = dataclasses.replace(
+            base_cut07,
+            cut_id="07_BAD_CHAIR",
+            action_prompt="Locked 24mm room cutaway showing an empty wooden desk chair beside the sunlit bedroom desk.",
+            frame0_plate_rule="Frame 0 shows the bedroom desk and chair.",
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Empty-Chair POV Continuity Guard"):
+            pipeline.compile_15s_cut_prompt(bad_chair_cut, [bad_chair_cut.single_keyframe_ref])
+
+        memorial_chair_cut = dataclasses.replace(
+            base_cut07,
+            cut_id="18_CAPTAINS_CHAIR",
+            action_prompt="Locked 35mm living room cutaway holding on Jose's empty Captain's Chair and untouched newspaper.",
+            frame0_plate_rule="Frame 0 holds Jose's empty Captain's Chair in memorial silence.",
+        )
+        self.assertTrue(
+            pipeline.compile_15s_cut_prompt(
+                memorial_chair_cut, [memorial_chair_cut.single_keyframe_ref]
+            ).startswith("15-second ")
+        )
+
+        base_cut06 = next(c for c in pipeline.SCENE_01_17_CUTS if c.cut_id == "06")
+        bad_toss_cut = dataclasses.replace(
+            base_cut06,
+            cut_id="06_BAD_TOSS",
+            action_prompt="Freddie crumples the tissue and tosses the tissue ball into the air above the desk.",
+            prop_trajectory=pipeline.PropTrajectoryMode.STATIC_IN_PLACE,
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Completed-Movement Physics Guard"):
+            pipeline.compile_15s_cut_prompt(bad_toss_cut, [bad_toss_cut.single_keyframe_ref])
+
+        unmotivated_motif_cut = dataclasses.replace(
+            base_cut07,
+            cut_id="07_UNMOTIVATED",
+            cutaway_tier=pipeline.CutawayTier.OPTIONAL_MOTIF,
+            say_see_trigger=None,
+            bridge_purpose=None,
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Purposeful Bridge Cutaway Guard"):
+            pipeline.compile_15s_cut_prompt(
+                unmotivated_motif_cut, [unmotivated_motif_cut.single_keyframe_ref]
+            )
+
+    def test_phase1_4k_15s_24fps_deliverable_gate_and_prompt_locks(self) -> None:
+        self.assertTrue(pipeline.STRICT_4K_15S_24FPS_ONLY)
+
+        # 1. ffprobe deliverable validator rejects 720p/1080p/8s/10s/30fps & accepts 3840x2160 24/1 360f 15.0s
+        ok_gate = pipeline.validate_video_ffprobe_spec(
+            {
+                "width": 3840,
+                "height": 2160,
+                "rFrameRate": "24/1",
+                "nbFrames": 360,
+                "durationSec": 15.0,
+                "sampleRateHz": 48000,
+            }
+        )
+        self.assertTrue(ok_gate["valid"])
+        self.assertEqual(ok_gate["status"], "COMPLETED_LOCKED")
+
+        bad_gate = pipeline.validate_video_ffprobe_spec(
+            {
+                "width": 1280,
+                "height": 720,
+                "rFrameRate": "30/1",
+                "nbFrames": 240,
+                "durationSec": 8.0,
+                "sampleRateHz": 44100,
+            }
+        )
+        self.assertFalse(bad_gate["valid"])
+        self.assertEqual(bad_gate["status"], "FAILED_SPEC_GATE")
+        self.assertEqual(len(bad_gate["errors"]), 5)
+
+        self.assertEqual(
+            pipeline.clamp_premiere_in_out_frames(6, 420, 360),
+            (6, 360),
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "360 required"):
+            pipeline.clamp_premiere_in_out_frames(0, 240, 240)
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Duplicate cut_id"):
+            pipeline.assert_linear_chronological_order(["S003-A", "S003-A"])
+
+        # 2. Raw turnaround / 4-wall / prop sheet blocked at Stage 2 image_references
+        sample_cut = pipeline.compile_scene_shot_list(3, allow_cut_ins=False)[0]
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "SHOT_FIRST_FRAME_KEYFRAME"):
+            pipeline.compile_15s_cut_prompt(sample_cut, ["public/references/rooms/art_room_2x2_grid.png"])
+
+        # 3. Slow-mo & self-drawing guards + multiplane/negative surface/foley locks
+        slomo_cut = dataclasses.replace(
+            sample_cut,
+            action_prompt="Locked 35mm shot in slow-motion 0.5x speed stretching 8s to 15s.",
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "No Slow-Motion Generation Guard"):
+            pipeline.compile_15s_cut_prompt(slomo_cut, ["renders/scene_003/keyframes/S003-A_frame0.png"])
+
+        self_draw_cut = dataclasses.replace(
+            sample_cut,
+            action_prompt="Locked 35mm shot where the canvas draws itself as strokes appear without a hand.",
+        )
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Single Micro-Stroke Insert Choreography Lock"):
+            pipeline.compile_15s_cut_prompt(self_draw_cut, ["renders/scene_003/keyframes/S003-A_frame0.png"])
+
+        charcoal_cut = dataclasses.replace(
+            sample_cut,
+            action_prompt="Locked 35mm shot of Freddie drawing one crisp charcoal line on cream sheet.",
+            character_look_refs=("char-freddie-1981-summer",),
+        )
+        compiled = pipeline.compile_15s_cut_prompt(charcoal_cut, ["renders/scene_003/keyframes/S003-A_frame0.png"])
+        self.assertIn("Multiplane 2D lock:", compiled)
+        self.assertIn("Mid-motion negative surface lock: bare watchless left wrist", compiled)
+        self.assertIn("Micro-stroke choreography lock:", compiled)
+        self.assertIn("zero musical score, zero unprompted speech or vocal sighs", compiled)
+
+        # 4. SPREE_MONTAGE rapid 1.5s-3.5s bounds
+        self.assertEqual(
+            pipeline.get_pacing_duration_bounds_sec(pipeline.ScenePacingMode.SPREE_MONTAGE),
+            (1.5, 3.5),
+        )
+
+        # 5. Real FFmpeg E2E single-clip deliverable mastering: stitch two 8s 720p@30fps segments -> 4K 15.0s 360-frame 24fps COMPLETED_LOCKED
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp = Path(tmpdir)
+                seg0 = tmp / "raw_seg0.mp4"
+                seg1 = tmp / "raw_seg1.mp4"
+                final_4k = tmp / "S003_C01_4k_15s.mp4"
+                for seg_p, color in ((seg0, "navy"), (seg1, "teal")):
+                    subprocess.run(
+                        [
+                            "ffmpeg", "-nostdin", "-y", "-v", "error",
+                            "-f", "lavfi", "-i", f"color=c={color}:s=1280x720:r=30:d=8.0",
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=8.0",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-ac", "2", str(seg_p),
+                        ],
+                        check=True,
+                    )
+                res = pipeline.master_single_clip_to_4k_15s_24fps(
+                    [seg0, seg1],
+                    final_4k,
+                    preset="ultrafast",
+                )
+                self.assertEqual(res["status"], "COMPLETED_LOCKED")
+                self.assertEqual(res["probe"]["width"], 3840)
+                self.assertEqual(res["probe"]["height"], 2160)
+                self.assertEqual(res["probe"]["rFrameRate"], "24/1")
+                self.assertEqual(res["probe"]["nbFrames"], 360)
+                self.assertAlmostEqual(res["probe"]["durationSec"], 15.0, delta=1.0 / 24.0 + 0.01)
+                self.assertEqual(res["probe"]["sampleRateHz"], 48000)
+
+    def test_phase2_scene_auto_resolver_room_360_and_2x2_compositor(self) -> None:
+        # 1. SceneAutoResolver: Scene 3 reuses locked Scene 1 room/chars/props; Scene 4 has delta until disk paths supplied
+        s3 = pipeline.resolve_scene_asset_reuse(3)
+        self.assertEqual(s3["sceneNumber"], 3)
+        self.assertEqual(s3["room"]["status"], "REUSED_LOCKED")
+        self.assertEqual(s3["room"]["inheritedFromScene"], 1)
+        self.assertTrue(all(c["status"] == "REUSED_LOCKED" for c in s3["characters"]))
+        self.assertEqual(s3["deltaToGenerateCount"], 0)
+        self.assertTrue(s3["readyForLinearShotQueue"])
+        self.assertGreaterEqual(len(s3["linearQueueCutIds"]), 4)
+
+        s4_missing = pipeline.resolve_scene_asset_reuse(4)
+        self.assertEqual(s4_missing["room"]["status"], "DELTA_TO_GENERATE")
+        self.assertFalse(s4_missing["readyForLinearShotQueue"])
+
+        s4_disk = pipeline.resolve_scene_asset_reuse(
+            4,
+            existing_file_paths=[
+                s4_missing["room"]["filePath"],
+                *(c["filePath"] for c in s4_missing["characters"]),
+                *(p["filePath"] for p in s4_missing["props"]),
+            ],
+        )
+        self.assertEqual(s4_disk["deltaToGenerateCount"], 0)
+        self.assertTrue(s4_disk["readyForLinearShotQueue"])
+
+        # 2. CharacterSheetSpec: 1-char/1-look, #FAF5E8, 8-arm multi-angle, negative surface locks
+        good_char = pipeline.compile_character_sheet_prompt(
+            pipeline.CharacterSheetSpec(
+                sheet_id="CHAR-FREDDIE-01",
+                character_key="freddie_barrio",
+                look_ref_id="look-freddie-17-barrio-tee-01",
+                display_name="Freddie Flores",
+                visual_descriptor="17-year-old Mexican-American boy in faded mustard tee and worn jeans",
+            )
+        )
+        self.assertTrue(good_char["valid"])
+        self.assertIn("#FAF5E8", good_char["compiledPrompt"])
+        self.assertIn("bare watchless left wrist", good_char["compiledPrompt"])
+
+        bad_char = pipeline.compile_character_sheet_prompt(
+            pipeline.CharacterSheetSpec(
+                sheet_id="CHAR-DUO",
+                character_key="freddie_barrio",
+                look_ref_id="look-duo",
+                display_name="Two characters grid",
+                visual_descriptor="Freddie and Irene",
+                multi_character_grid=True,
+                looks_count=2,
+                background_hex="#FFFFFF",
+                required_angles=("front_neutral", "profile_left"),
+            )
+        )
+        self.assertFalse(bad_char["valid"])
+        self.assertGreaterEqual(len(bad_char["errors"]), 3)
+
+        # 3. SceneSheetSpec & Room360Spec continuity + 0->90->180->270 sequential passes
+        bad_cad = pipeline.compile_scene_sheet_prompt(
+            pipeline.SceneSheetSpec(
+                sheet_id="ROOM-CAD",
+                canonical_room_ref="fh-freddie-bedroom-4walls-01",
+                room_title="Bedroom",
+                architecture_description="Orthographic CAD elevation architectural blueprint with Freddie at desk.",
+            )
+        )
+        self.assertFalse(bad_cad["valid"])
+        self.assertTrue(any("Anti-CAD" in e for e in bad_cad["errors"]))
+        self.assertTrue(any("character-free" in e for e in bad_cad["errors"]))
+
+        valid_room = pipeline.Room360Spec(
+            room_ref_id="fh-freddie-bedroom-4walls-01",
+            room_title="Freddie's Bedroom",
+            single_story_only=True,
+            unplugged_empty_outlet=True,
+            single_continuous_desk=True,
+            chair_free_pov=True,
+            partial_desk_edge_only=True,
+            expected_door_count=1,
+            expected_window_count=1,
+            wall_art_bindings=(
+                pipeline.WallArtBinding("poster-1", "Vintage sci-fi poster", "north"),
+            ),
+            walls=(
+                pipeline.RoomWallSpec(
+                    0, "north", "Oak desk under corkboard and empty wall electrical outlet.",
+                    "west bookshelf trim", "east closet trim", 0, 0, desk_count=1,
+                    appliance_ids=("lamp-1",), art_ids_present=("poster-1",),
+                ),
+                pipeline.RoomWallSpec(
+                    90, "east", "Cedar louver hallway door with brass knob.",
+                    "north trim", "south window curtain", 1, 0,
+                ),
+                pipeline.RoomWallSpec(
+                    180, "south", "Single double-hung wooden bedroom window.",
+                    "east door jamb", "west headboard post", 0, 1,
+                ),
+                pipeline.RoomWallSpec(
+                    270, "west", "Twin bed with plaid quilt and crate bookshelf.",
+                    "south window trim", "north desk edge", 0, 0,
+                ),
+            ),
+        )
+        passes_res = pipeline.compile_room_360_wall_passes(valid_room)
+        self.assertTrue(passes_res["valid"])
+        self.assertEqual([p["angleDeg"] for p in passes_res["passes"]], [0, 90, 180, 270])
+
+        broken_room = dataclasses.replace(
+            valid_room,
+            single_pass_2x2_prompt=True,
+            walls=(
+                dataclasses.replace(
+                    valid_room.walls[0],
+                    description="Cord plugged into wall outlet beside spiral staircase.",
+                ),
+                dataclasses.replace(
+                    valid_room.walls[1],
+                    door_count=2,
+                    desk_count=1,
+                    appliance_ids=("lamp-1",),
+                    art_ids_present=("poster-1",),
+                ),
+                valid_room.walls[2],
+                valid_room.walls[3],
+            ),
+        )
+        audit = pipeline.audit_reference_sheet_continuity(room_360_specs=(broken_room,))
+        self.assertFalse(audit["valid"])
+        joined_errs = " | ".join(audit["errors"])
+        for expected in (
+            "single-pass 2x2",
+            "unpluggedEmptyOutletGuard",
+            "singleStoryNoStairsGuard",
+            "exactDoorAndWindowCountGuard",
+            "singleContinuousDeskGuard",
+            "noDuplicateAppliancesGuard",
+            "wallArtBindings",
+        ):
+            self.assertIn(expected, joined_errs)
+
+        # 4. Pure-Python 2x2 PNG grid compositor
+        tl = pipeline.build_test_letterboxed_png(32, 18, body_rgb=(210, 60, 60))
+        tr = pipeline.build_test_letterboxed_png(32, 18, body_rgb=(60, 175, 80))
+        bl = pipeline.build_test_letterboxed_png(32, 18, body_rgb=(60, 110, 210))
+        br = pipeline.build_test_letterboxed_png(32, 18, body_rgb=(220, 180, 60))
+        stitched = pipeline.compose_2x2_png_grid(tl, tr, bl, br, gutter_px=8)
+        self.assertEqual(stitched["width"], 88)
+        self.assertEqual(stitched["height"], 60)
+        self.assertTrue(stitched["pngBytes"].startswith(pipeline.PNG_SIGNATURE))
+
+    def test_phase3_sequential_batch_checkpoint_routes_and_premiere_export(self) -> None:
+        # 1. Sequential concurrency lock + Google Drive Stream SC_NNN / GCS routes
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Sequential Veo Lock"):
+            pipeline.plan_sequential_batch_queue(3, max_video_concurrency=2)
+
+        routes = pipeline.build_cloud_drive_storage_routes(
+            3, gcs_bucket="flores-bucket", gcs_prefix="flores-prod", drive_root="drive_mirror"
+        )
+        self.assertEqual(routes["productionStateFile"], "drive_mirror/00_PROJECT_STATE/production_state.json")
+        self.assertEqual(routes["sceneCheckpointFile"], "drive_mirror/scene_003/scene_checkpoint.json")
+        self.assertEqual(routes["sceneRootGcs"], "gs://flores-bucket/flores-prod/scene_003")
+        self.assertEqual(routes["driveStreamPolicy"], "STREAM_FILES_NEVER_MIRROR")
+        self.assertEqual(routes["scFolder"], "SC_003")
+        self.assertEqual(routes["rawRollsDir"], "drive_mirror/SC_003/03_RAW_15S_4K_ROLLS")
+        self.assertEqual(routes["scPremiereDir"], "drive_mirror/SC_003/04_PREMIERE")
+        self.assertEqual(routes["audioStemsDir"], "drive_mirror/SC_003/05_AUDIO_STEMS")
+        self.assertEqual(routes["featureAssemblyXmlFile"], "drive_mirror/00_FEATURE_ASSEMBLY/FEATURE_ASSEMBLY_24fps.xml")
+        self.assertEqual(routes["premiereProductionName"], "The_Me_Inside_of_Me_Production")
+
+        valid_probe = {
+            "width": 3840,
+            "height": 2160,
+            "rFrameRate": "24/1",
+            "nbFrames": 360,
+            "durationSec": 15.0,
+            "sampleRateHz": 48000,
+            "sar": "1:1",
+        }
+        plan = pipeline.plan_sequential_batch_queue(3, batch_size=2)
+        first_roll = plan["queuedRolls"][0]["rollId"]
+        second_roll = plan["queuedRolls"][1]["rollId"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt_path = Path(tmpdir) / "scene_003" / "scene_checkpoint.json"
+
+            def _step_fail_second(ctx: dict[str, Any]) -> dict[str, Any]:
+                if ctx["step"] == "FFPROBE_GATE_LOCKED":
+                    if ctx["rollId"] == first_roll:
+                        return {"ffprobeSpec": valid_probe}
+                    return {"ffprobeSpec": {**valid_probe, "nbFrames": 192, "durationSec": 8.0}}
+                return {}
+
+            run1 = pipeline.execute_sequential_batch_with_checkpoint(
+                3, batch_size=2, on_step=_step_fail_second, checkpoint_path=ckpt_path
+            )
+            self.assertTrue(run1["haltedOnFailure"])
+            self.assertEqual(run1["executedRollIds"], [first_roll])
+            self.assertEqual(run1["failedRollIds"], [second_roll])
+            loaded_ckpt = pipeline.load_scene_checkpoint(ckpt_path)
+            assert loaded_ckpt is not None
+            self.assertEqual(loaded_ckpt["completedRolls"][first_roll]["status"], "COMPLETED_LOCKED")
+
+            # Selective --only-roll re-roll preserves first_roll
+            run2 = pipeline.execute_sequential_batch_with_checkpoint(
+                3,
+                existing_checkpoint=loaded_ckpt,
+                only_rolls=[second_roll],
+                on_step=lambda ctx: {"ffprobeSpec": valid_probe} if ctx["step"] == "FFPROBE_GATE_LOCKED" else {},
+                checkpoint_path=ckpt_path,
+            )
+            self.assertFalse(run2["haltedOnFailure"])
+            self.assertEqual(run2["preservedCompletedRollIds"], [first_roll])
+            self.assertEqual(run2["executedRollIds"], [second_roll])
+
+            local_routes = pipeline.build_cloud_drive_storage_routes(3, drive_root=tmpdir)
+            ledgers = pipeline.record_project_state_ledgers(
+                local_routes,
+                checkpoint=run2["checkpoint"],
+                total_rolls=len(plan["assetResolution"]["linearQueueCutIds"]),
+                systemic_bug={
+                    "symptomKey": "SHORT_8S_VEO_RETURN",
+                    "sceneNumber": 3,
+                    "rootCause": "Short 8s clip",
+                    "recommendedFix": "Chain extension passes until >=15s",
+                },
+            )
+            self.assertTrue(Path(ledgers["productionStateFile"]).is_file())
+
+            # Zero-Local-Bloat Render -> FFprobe Verify -> Upload -> SHA-256 Match -> Purge Local Temp
+            scratch_mov = Path(tmpdir) / "scratch_roll.mov"
+            remote_mov = Path(local_routes["rawRollsDir"]) / "scratch_roll.mov"
+            scratch_mov.write_bytes(b"PRORES_422_LT_4K_15S_SAMPLE_BYTES")
+
+            with self.assertRaisesRegex(pipeline.PipelineValidationError, "FFprobe gate failed"):
+                pipeline.execute_zero_local_bloat_upload_and_purge(
+                    scratch_mov,
+                    ffprobe_spec={**valid_probe, "width": 1280, "height": 720},
+                    remote_dest_file_path=remote_mov,
+                )
+            self.assertTrue(scratch_mov.is_file())
+
+            with self.assertRaisesRegex(pipeline.PipelineValidationError, "verification mismatch"):
+                pipeline.execute_zero_local_bloat_upload_and_purge(
+                    scratch_mov,
+                    ffprobe_spec=valid_probe,
+                    upload_and_verify_remote=lambda p, sha, sz: {
+                        "remoteUri": "gs://bad/clip.mov",
+                        "remoteSha256": "0" * 64,
+                        "remoteSizeBytes": sz,
+                    },
+                )
+            self.assertTrue(scratch_mov.is_file())
+
+            purge_res = pipeline.execute_zero_local_bloat_upload_and_purge(
+                scratch_mov,
+                ffprobe_spec=valid_probe,
+                remote_dest_file_path=remote_mov,
+            )
+            self.assertEqual(purge_res["status"], "UPLOADED_VERIFIED_PURGED")
+            self.assertTrue(purge_res["localPurged"])
+            self.assertFalse(scratch_mov.exists())
+            self.assertTrue(remote_mov.is_file())
+
+        # 2. Premiere ProRes 422 LT XMEML v4 + locked 6-track + sequential timecode + Feature Assembly
+        edl_s1 = pipeline.compile_scene_coverage_reels_and_edl(1)["edl"]
+        edl_s30 = pipeline.compile_scene_coverage_reels_and_edl(30)["edl"]
+        probes_1 = {ev["clipId"]: valid_probe for ev in edl_s1["events"]}
+        probes_30 = {ev["clipId"]: valid_probe for ev in edl_s30["events"]}
+        pkg = pipeline.compile_premiere_package(edl_s30, probes_30)
+        self.assertEqual(pkg["codec"], "prores_lt")
+        self.assertEqual(pkg["xmlFilename"], "SC030_Premiere_Timeline_24fps.xml")
+        self.assertEqual(pkg["sceneStartTimecode"], "30:00:00:00")
+        self.assertIn("<!DOCTYPE xmeml>", pkg["xmlContent"])
+        self.assertIn("<width>3840</width>", pkg["xmlContent"])
+        self.assertIn("<timebase>24</timebase>", pkg["xmlContent"])
+        self.assertIn("Apple ProRes 422 LT 4K UHD (3840x2160)", pkg["xmlContent"])
+        self.assertIn("../03_RAW_15S_4K_ROLLS/", pkg["xmlContent"])
+        self.assertIn(".mov</pathurl>", pkg["xmlContent"])
+        self.assertIn("../05_AUDIO_STEMS/SC030_room_tone_foley.wav", pkg["xmlContent"])
+        self.assertIn("<!-- V1: Primary Cuts -->", pkg["xmlContent"])
+        self.assertIn("<!-- V2: Cutaways & Listener Reactions -->", pkg["xmlContent"])
+        self.assertIn("<!-- A4: Music -->", pkg["xmlContent"])
+        self.assertIn("TITLE: FLORES_SCENE_030_4K24", pkg["edlContent"])
+        self.assertEqual(json.loads(pkg["otioContent"])["OTIO_SCHEMA"], "Timeline.1")
+
+        asm = pipeline.build_feature_assembly_xmeml_xml(
+            [
+                {"edlDoc": edl_s30, "verifiedClipProbes": probes_30},
+                {"edlDoc": edl_s1, "verifiedClipProbes": probes_1},
+            ],
+            codec="prores_lt",
+        )
+        self.assertEqual(asm["xmlFilename"], "FEATURE_ASSEMBLY_24fps.xml")
+        self.assertEqual(asm["includedSceneNumbers"], [1, 30])
+        self.assertEqual(asm["startTimecode"], "01:00:00:00")
+        self.assertIn("../SC_001/03_RAW_15S_4K_ROLLS/", asm["xmlContent"])
+        self.assertIn("../SC_030/03_RAW_15S_4K_ROLLS/", asm["xmlContent"])
+
+        bad_clip = edl_s30["events"][0]["clipId"]
+        bad_probes = {**probes_30, bad_clip: {**valid_probe, "width": 1280, "height": 720}}
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Premiere export blocked"):
+            pipeline.compile_premiere_package(edl_s30, bad_probes, codec="h264")
+        with self.assertRaisesRegex(pipeline.PipelineValidationError, "Premiere export blocked"):
+            pipeline.build_feature_assembly_xmeml_xml(
+                [
+                    {"edlDoc": edl_s1, "verifiedClipProbes": probes_1},
+                    {"edlDoc": edl_s30, "verifiedClipProbes": bad_probes},
+                ]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

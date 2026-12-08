@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { formatCastVisualsLine } from './movieBibleData';
+import {
+  formatCastVisualsLine,
+  type CutawayTier,
+  type EditorialLens,
+} from './movieBibleData';
 
 export enum SpeechMode {
   NONE = 'none',
@@ -247,6 +251,37 @@ export interface TimedBeatSpec {
   instruction: string;
 }
 
+export const STRICT_4K_15S_24FPS_ONLY = true;
+
+export interface VideoSpecOverride {
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  fps?: number;
+  reason?: string;
+}
+
+export interface VideoFfprobeMetadata {
+  width: number;
+  height: number;
+  rFrameRate: string;
+  nbFrames: number;
+  durationSec: number;
+  sampleRateHz?: number | null;
+  sar?: string;
+}
+
+export interface VideoFfprobeGateResult {
+  valid: boolean;
+  status: 'COMPLETED_LOCKED' | 'FAILED_SPEC_GATE';
+  errors: string[];
+  targetWidth: number;
+  targetHeight: number;
+  targetFps: number;
+  targetDurationSec: number;
+  targetFrames: number;
+}
+
 export interface AnimationRulesConfig {
   clipDurationSec: number;
   maxImageReferencesPerClip: number;
@@ -260,6 +295,15 @@ export interface AnimationRulesConfig {
   promptProfile: PromptProfile;
   voiceContinuityStrategy: VoiceContinuityStrategy;
   allowCutIns?: boolean;
+  strict4k15s24fpsOnly?: boolean;
+  allowSlowMotionInGeneration?: boolean;
+  linearChronologicalGeneration?: boolean;
+  enforceComposedKeyframeBridge?: boolean;
+  multiplane2DLock?: boolean;
+  midMotionNegativeSurfaceLock?: boolean;
+  singleMicroStrokeInsertLock?: boolean;
+  diegeticFoleyOnlyLock?: boolean;
+  videoSpecOverride?: VideoSpecOverride | null;
 }
 
 export interface CutAnimationSpec {
@@ -283,6 +327,11 @@ export interface CutAnimationSpec {
   timedBeats: TimedBeatSpec[];
   microActingNote: string;
   recommendedCelCadence: CelCadence;
+  cutawayTier?: CutawayTier;
+  saySeeTrigger?: string | null;
+  bridgePurpose?: string | null;
+  referenceHighlightRef?: string | null;
+  editorialLens?: EditorialLens;
 }
 
 export interface BestPracticeImprovement {
@@ -361,6 +410,15 @@ export const DEFAULT_ANIMATION_RULES: AnimationRulesConfig = {
   promptProfile: PromptProfile.ENRICHED_GHIBLI,
   voiceContinuityStrategy: VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM,
   allowCutIns: false,
+  strict4k15s24fpsOnly: STRICT_4K_15S_24FPS_ONLY,
+  allowSlowMotionInGeneration: false,
+  linearChronologicalGeneration: true,
+  enforceComposedKeyframeBridge: true,
+  multiplane2DLock: true,
+  midMotionNegativeSurfaceLock: true,
+  singleMicroStrokeInsertLock: true,
+  diegeticFoleyOnlyLock: true,
+  videoSpecOverride: null,
 };
 
 export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
@@ -797,6 +855,11 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     microActingNote:
       "Tighter 50mm sill framing excludes Freddie's chair completely so he never appears to vanish during his own voiceover.",
     recommendedCelCadence: CelCadence.ONES_24FPS,
+    cutawayTier: 'OPTIONAL_MOTIF',
+    saySeeTrigger: 'July in Santa Amelia, California',
+    bridgePurpose:
+      'Visualizes blinding barrio summer heat shimmer outside the casement window while framing past the desk chair.',
+    referenceHighlightRef: 'fh-window-pov-01',
   },
   {
     cutId: '08',
@@ -849,6 +912,11 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     microActingNote:
       "Zero mechanical vibration on the A/C chassis; unified external VO stem keeps Freddie's voice identical to Cut 07.",
     recommendedCelCadence: CelCadence.ADAPTIVE_TWOS,
+    cutawayTier: 'OPTIONAL_MOTIF',
+    saySeeTrigger: 'air conditioning stuffs me right up',
+    bridgePurpose:
+      'Say-see voiceover bridge anchoring the unplugged wall air conditioner and coiled power cord in Freddie bedroom.',
+    referenceHighlightRef: 'fh-wall-ac-unplugged-01',
   },
   {
     cutId: '09',
@@ -903,6 +971,11 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     microActingNote:
       "Paired with EXTERNAL_UNIFIED_STEM so Freddie's voiceover never changes voice actor on the nightstand cut.",
     recommendedCelCadence: CelCadence.ADAPTIVE_TWOS,
+    cutawayTier: 'OPTIONAL_MOTIF',
+    saySeeTrigger: 'bad sinuses are the one heirloom the Flores family brought intact',
+    bridgePurpose:
+      'Grave of the Fireflies tactile domestic object bridge pairing amber cold-remedy bottles with the framed Flores family portrait.',
+    referenceHighlightRef: 'fh-kleenex-box-01',
   },
   {
     cutId: '10A',
@@ -1060,6 +1133,11 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     microActingNote:
       'Closer floor-level framing turns the cat crossing into an intentional Ozu pillow-shot transition and cuts cleanly once the tail clears frame-right.',
     recommendedCelCadence: CelCadence.TWOS_12IN24,
+    cutawayTier: 'OPTIONAL_MOTIF',
+    saySeeTrigger: "Irene's hallway call carrying toward the sisters' bedroom",
+    bridgePurpose:
+      'Spatial hallway bridge following the tabby cat cleanly across the sunlit doorway threshold from left to off-frame right.',
+    referenceHighlightRef: 'fh-hallway-4walls-01',
   },
   {
     cutId: '10D',
@@ -1634,6 +1712,26 @@ const INDOOR_DEBRIS_REGEX =
   /\b(?<!no\s)(?<!zero\s)(?<!without\s)(?:leaves\s+blowing|blowing\s+leaves|autumn\s+leaves|falling\s+leaves|swirling\s+leaves|indoor\s+windstorm)\b/i;
 const DAMPING_ADVERB_REGEX =
   /\b(?:gently|calmly|quietly|steadily|slowly|gradually|dreamy|ethereal|floating|hovering|unhurriedly)\b/gi;
+const EXPOSED_EMPTY_CHAIR_REGEX =
+  /\b(?:(?:empty|vacant|unoccupied)\s+(?!captain'?s\s+chair)(?:[a-z-]+\s+){0,2}(?:chair|seat)|shows?\s+(?:the\s+|an?\s+|his\s+|her\s+)?empty\s+(?!captain'?s\s+chair)(?:[a-z-]+\s+){0,2}(?:chair|seat))\b/i;
+const CHAIR_EXCLUSION_REGEX =
+  /\b(?:chair\s+(?:is\s+|completely\s+)?behind\s+(?:the\s+)?camera|past\s+the\s+(?:desk\s+)?chairs?|never\s+shown\s+empty|no\s+empty\s+chair|chair\s+(?:is\s+)?excluded|excludes?\s+(?:[a-z']+\s+)?chair|without\s+(?:showing|exposing)\s+(?:an?\s+|the\s+)?(?:empty\s+)?chair)\b/i;
+const SUSPENDED_MOTION_REGEX =
+  /\b(?:hangs?\s+in\s+mid[- ]?air|suspended\s+(?:in\s+)?mid[- ]?(?:air|arc|throw)|stops?\s+mid[- ]?(?:air|arc|throw|toss|fall)|freezes?\s+mid[- ]?(?:air|arc|throw|fall)|incomplete\s+(?:arc|toss|throw|movement)|without\s+(?:ever\s+)?landing)\b/i;
+const TRUNCATED_TOSS_REGEX =
+  /\b(?:toss(?:es|ing)?|throws?|throwing|flings?|flinging|pitches?|pitching|hurls?|hurling)\b[^.!?]{0,70}\binto\s+the\s+air\b(?![^.!?]*\b(?:lands?|settles?|flutters?\s+down|drops?\s+(?:down|into|onto)|falls?\s+(?:down|into|onto)|arcs?\s+(?:down|into|off)|exits?|clears?\b|off[- ]?(?:frame|screen)|out\s+of\s+frame|onto\b)\b)/i;
+const COMPLETED_EXIT_REGEX =
+  /\b(?:off[- ]?(?:frame|screen)|out\s+of\s+(?:frame|sight|corridor\s+view)|exits?\s+(?:cleanly|past|frame|off|through|out|the)|exit\s+(?:past|off|frame)|lifts?\s+clear|clears?\s+(?:the\s+)?(?:lower\s+|upper\s+)?(?:frame|corridor|doorway)|past\s+the\s+(?:[a-z-]+\s+){0,2}(?:border|doorway|frame)|below\s+(?:the\s+)?(?:dark\s+|black\s+)?ridge|behind\s+the\s+(?:low\s+)?(?:dark\s+|black\s+)?ridge|walks?\s+out|retreats?\s+into)\b/i;
+const COMPLETED_LANDING_REGEX =
+  /\b(?:settles?\b|lands?\b|drops?\s+(?:briskly\s+|cleanly\s+|rapidly\s+)?(?:in|into|onto|straight)|rests?\s+(?:inside|on|against|motionless))\b/i;
+export const RAW_SHEET_IMAGE_REF_REGEX =
+  /(?:4[-_]?walls(?:[-_]\d+)?(?:\.(?:png|jpe?g|webp))?$|2x2[_-]?grid|turnaround|(?:^|\/)(?:char|prop)[_-]sheet|faf5e8|references\/(?:rooms|characters|props)\/)/i;
+const SLOW_MOTION_GENERATION_REGEX =
+  /\b(?<!zero\s)(?<!no\s)(?:slow[- ]?motion(?:\s+(?:generation|clip|footage|drift))?|0\.[1-9]\d*x\s*(?:speed|slow)|stretch\s+(?:8s\s+|10s\s+)?to\s+15s|slomo|time[- ]?stretch(?:ed|ing)?)\b/i;
+const SELF_DRAWING_INSERT_REGEX =
+  /\b(?:draw\s+a\s+picture|draws?\s+(?:the\s+whole|itself|by\s+itself)|self[- ]?drawing|strokes?\s+appear\s+without\s+(?:a\s+)?hand)\b/i;
+const DRAWING_MICRO_STROKE_ACTION_REGEX =
+  /\b(?:charcoal|sketch(?:ing)?|pencil|kneaded\s+eraser|contour\s+line|drawing\s+(?:sheet|pad|paper))\b/i;
 
 export function detectDampingAdverbs(text: string): string[] {
   const matches = text.match(DAMPING_ADVERB_REGEX) ?? [];
@@ -1739,10 +1837,21 @@ export function validateAndCompileCutPrompt(params: {
   timedBeats?: TimedBeatSpec[];
   microActingNote?: string;
   recommendedCelCadence?: CelCadence;
+  cutawayTier?: CutawayTier;
+  saySeeTrigger?: string | null;
+  bridgePurpose?: string | null;
+  referenceHighlightRef?: string | null;
+  negativeSurfaceLocks?: string[];
   rules?: AnimationRulesConfig;
 }): PromptValidationResult {
   const rules = params.rules ?? DEFAULT_ANIMATION_RULES;
   const allowCutIns = rules.allowCutIns ?? false;
+  const enforceComposedKeyframeBridge = rules.enforceComposedKeyframeBridge ?? true;
+  const allowSlowMotionInGeneration = rules.allowSlowMotionInGeneration ?? false;
+  const multiplane2DLock = rules.multiplane2DLock ?? true;
+  const midMotionNegativeSurfaceLock = rules.midMotionNegativeSurfaceLock ?? true;
+  const singleMicroStrokeInsertLock = rules.singleMicroStrokeInsertLock ?? true;
+  const diegeticFoleyOnlyLock = rules.diegeticFoleyOnlyLock ?? true;
   const isInterior = params.isInterior ?? true;
   const shotScale = params.shotScale ?? ShotScale.MEDIUM;
   const propTrajectory = params.propTrajectory ?? PropTrajectoryMode.STATIC_IN_PLACE;
@@ -1786,6 +1895,21 @@ export function validateAndCompileCutPrompt(params: {
     detail: refCountPassed
       ? `Exactly ${params.imageRefs.length} non-empty anchor (${params.imageRefs[0]})`
       : `Expected ${rules.maxImageReferencesPerClip} valid reference, got ${params.imageRefs.length}`,
+  });
+
+  const rawSheetRefMatch = nonEmptyRefs.find((ref) => RAW_SHEET_IMAGE_REF_REGEX.test(ref));
+  const keyframeBridgePassed = !enforceComposedKeyframeBridge || !rawSheetRefMatch;
+  if (!keyframeBridgePassed && rawSheetRefMatch) {
+    errors.push(
+      `Cut ${params.cutId} violates SHOT_FIRST_FRAME_KEYFRAME Composed Keyframe Bridge: "${rawSheetRefMatch}" is a raw turnaround/prop/4-wall sheet. Stage 2 video MUST receive a composed 16:9 starting keyframe PNG only.`,
+    );
+  }
+  checkedGuards.push({
+    label: 'SHOT_FIRST_FRAME_KEYFRAME Composed Keyframe Bridge',
+    passed: keyframeBridgePassed,
+    detail: keyframeBridgePassed
+      ? 'Stage 2 input is a dedicated 16:9 starting keyframe reference'
+      : `Blocked raw reference plate "${rawSheetRefMatch ?? ''}" from direct video input`,
   });
 
   const cleanLine = params.spokenLine?.trim() ?? '';
@@ -1884,6 +2008,135 @@ export function validateAndCompileCutPrompt(params: {
     });
   }
 
+  const slowMoMatch =
+    !allowSlowMotionInGeneration && !rules.videoSpecOverride
+      ? SLOW_MOTION_GENERATION_REGEX.exec(combinedVisualText)
+      : null;
+  const slowMoPassed = !slowMoMatch;
+  if (!slowMoPassed && slowMoMatch) {
+    errors.push(
+      `Cut ${params.cutId} violates No Slow-Motion Generation Guard: matched "${slowMoMatch[0]}". Render real-time 1.0x motion only (never slow-mo/stretch to fill 15.0s).`,
+    );
+  }
+  checkedGuards.push({
+    label: 'No Slow-Motion Generation Guard (1.0x Real-Time)',
+    passed: slowMoPassed,
+    detail: slowMoPassed
+      ? 'Real-time 1.0x animation pace locked (0 slow-mo/stretch tokens)'
+      : `Blocked slow-mo generation token: "${slowMoMatch?.[0] ?? ''}"`,
+  });
+
+  const selfDrawingMatch = singleMicroStrokeInsertLock
+    ? SELF_DRAWING_INSERT_REGEX.exec(combinedVisualText)
+    : null;
+  const microStrokePassed = !selfDrawingMatch;
+  if (!microStrokePassed && selfDrawingMatch) {
+    errors.push(
+      `Cut ${params.cutId} violates Single Micro-Stroke Insert Lock: matched "${selfDrawingMatch[0]}". Specify one intentional hand stroke on pre-drawn artwork instead of self-drawing lines.`,
+    );
+  }
+  checkedGuards.push({
+    label: 'Single Micro-Stroke Insert Choreography Lock',
+    passed: microStrokePassed,
+    detail: microStrokePassed
+      ? 'Zero self-drawing clichés; intentional stroke choreography enforced'
+      : `Blocked self-drawing phrase: "${selfDrawingMatch?.[0] ?? ''}"`,
+  });
+
+  // Empty-Chair POV Continuity Guard: non-character room/window cutaways must not expose an empty chair where a seated character belongs
+  const chairCheckText = [
+    cleanAction,
+    params.frame0PlateRule ?? '',
+    params.depthStaging?.foreground ?? '',
+    params.depthStaging?.midground ?? '',
+    params.depthStaging?.background ?? '',
+  ].join(' ');
+  const emptyChairMatch =
+    lookRefs.length === 0 ? EXPOSED_EMPTY_CHAIR_REGEX.exec(chairCheckText) : null;
+  const hasChairExclusion = CHAIR_EXCLUSION_REGEX.test(chairCheckText);
+  const emptyChairGuardPassed = !emptyChairMatch || hasChairExclusion;
+  if (!emptyChairGuardPassed && emptyChairMatch) {
+    errors.push(
+      `Cut ${params.cutId} violates Empty-Chair POV Continuity Guard: non-character cutaway exposes "${emptyChairMatch[0]}" without framing past/excluding the occupied seat.`,
+    );
+  }
+  checkedGuards.push({
+    label: 'Empty-Chair POV Continuity Guard',
+    passed: emptyChairGuardPassed,
+    detail:
+      lookRefs.length > 0
+        ? 'Character present in shot (cast look-ref active)'
+        : emptyChairGuardPassed
+          ? hasChairExclusion
+            ? 'Camera frames past/behind occupied chair (no vanishing-actor contradiction)'
+            : 'Zero exposed empty-chair contradictions'
+          : `Exposed empty seat in non-character POV ("${emptyChairMatch?.[0] ?? ''}")`,
+  });
+
+  // Completed-Movement Physics Guard: block truncated mid-air arcs or incomplete frame exits/landings
+  const trajectoryText = [
+    cleanAction,
+    params.frame0PlateRule ?? '',
+    ...(params.timedBeats ?? []).map((b) => b.instruction),
+  ].join(' ');
+  const suspendedMatch =
+    SUSPENDED_MOTION_REGEX.exec(combinedVisualText) ??
+    TRUNCATED_TOSS_REGEX.exec(combinedVisualText);
+  let completedMovementPassed = !suspendedMatch;
+  let completedMovementDetail = 'Complete physical progression (entry -> action -> exit/settle)';
+  if (suspendedMatch) {
+    completedMovementDetail = `Truncated/suspended motion blocked: "${suspendedMatch[0]}"`;
+    errors.push(
+      `Cut ${params.cutId} violates Completed-Movement Physics Guard: truncated or mid-air suspended motion ("${suspendedMatch[0]}"). Describe the full entry-to-landing or off-frame exit arc.`,
+    );
+  } else if (
+    propTrajectory === PropTrajectoryMode.EXIT_FRAME_CLEAN &&
+    !COMPLETED_EXIT_REGEX.test(trajectoryText)
+  ) {
+    completedMovementPassed = false;
+    completedMovementDetail =
+      'EXIT_FRAME_CLEAN trajectory lacks explicit off-frame exit/clear completion';
+    errors.push(
+      `Cut ${params.cutId} violates Completed-Movement Physics Guard: propTrajectory='exit_frame_clean' requires an explicit off-frame exit or clear state so moving objects never stall mid-frame.`,
+    );
+  } else if (
+    propTrajectory === PropTrajectoryMode.ENTER_FROM_OFFSCREEN &&
+    !COMPLETED_LANDING_REGEX.test(trajectoryText)
+  ) {
+    completedMovementPassed = false;
+    completedMovementDetail =
+      'ENTER_FROM_OFFSCREEN trajectory lacks explicit landing/settle completion';
+    errors.push(
+      `Cut ${params.cutId} violates Completed-Movement Physics Guard: propTrajectory='enter_from_offscreen' requires an explicit landing or settle state.`,
+    );
+  }
+  checkedGuards.push({
+    label: 'Completed-Movement Physics Guard',
+    passed: completedMovementPassed,
+    detail: completedMovementDetail,
+  });
+
+  // Purposeful Bridge Cutaway Guard: OPTIONAL_MOTIF shots must declare a say-see trigger or bridge purpose
+  const isOptionalMotif = params.cutawayTier === 'OPTIONAL_MOTIF';
+  const hasBridgeMotivation = Boolean(
+    params.bridgePurpose?.trim() || params.saySeeTrigger?.trim(),
+  );
+  const bridgeGuardPassed = !isOptionalMotif || hasBridgeMotivation;
+  if (!bridgeGuardPassed) {
+    errors.push(
+      `Cut ${params.cutId} violates Purposeful Bridge Cutaway Guard: cutawayTier='OPTIONAL_MOTIF' requires a saySeeTrigger or bridgePurpose (unmotivated empty static bridge shots are blocked).`,
+    );
+  }
+  checkedGuards.push({
+    label: 'Purposeful Bridge Cutaway Guard',
+    passed: bridgeGuardPassed,
+    detail: isOptionalMotif
+      ? bridgeGuardPassed
+        ? `Motivated OPTIONAL_MOTIF bridge (${params.saySeeTrigger?.trim() || params.bridgePurpose?.trim()})`
+        : 'Unmotivated OPTIONAL_MOTIF bridge shot blocked'
+      : 'CORE narrative spine shot',
+  });
+
   const dampingAdverbs = detectDampingAdverbs(cleanAction);
   const beats = params.timedBeats ?? [];
   const depth = params.depthStaging ?? null;
@@ -1925,7 +2178,7 @@ export function validateAndCompileCutPrompt(params: {
   const cadenceCue =
     cadence !== CelCadence.ONES_24FPS
       ? 'animated on crisp traditional twos (12fps cel timing with snappy real-time weight, zero slow-motion float)'
-      : 'natural real-time atmospheric motion';
+      : 'natural real-time 1.0x atmospheric motion';
 
   let prefix: string;
   let body: string;
@@ -1942,9 +2195,35 @@ export function validateAndCompileCutPrompt(params: {
     if (castVisualsClause) {
       parts.push(castVisualsClause);
     }
+    if (multiplane2DLock) {
+      parts.push(
+        'Multiplane 2D lock: crisp flat cel planes over hand-painted matte plates only, zero 3D CGI mesh extrusion or orbital camera drift.',
+      );
+    }
     parts.push(cleanAction);
     if (propTrajectory !== PropTrajectoryMode.STATIC_IN_PLACE) {
       parts.push(TRAJECTORY_GUIDANCE_TEXT[propTrajectory]);
+    }
+    if (
+      singleMicroStrokeInsertLock &&
+      DRAWING_MICRO_STROKE_ACTION_REGEX.test(combinedVisualText)
+    ) {
+      parts.push(
+        'Micro-stroke choreography lock: hand executes one crisp intentional stroke only on pre-drawn artwork (no auto-completing sketch).',
+      );
+    }
+    if (midMotionNegativeSurfaceLock) {
+      const surfaceItems =
+        params.negativeSurfaceLocks && params.negativeSurfaceLocks.length > 0
+          ? params.negativeSurfaceLocks
+          : [
+              ...(lookRefs.some((r) => r.includes('freddie') || r.includes('alfredo'))
+                ? ['bare watchless left wrist']
+                : []),
+              'locked wardrobe collars/cuffs',
+              'zero spontaneous wristwatches or added props/furniture',
+            ];
+      parts.push(`Mid-motion negative surface lock: ${surfaceItems.join(', ')}.`);
     }
     if (depth) {
       parts.push(
@@ -1969,6 +2248,9 @@ export function validateAndCompileCutPrompt(params: {
     ? VOICE_PROFILES[params.voiceProfileId]
     : undefined;
   let speechSuffix = '';
+  const foleyClause = diegeticFoleyOnlyLock
+    ? ', zero musical score, zero unprompted speech or vocal sighs'
+    : '';
   if (cleanLine && params.speechMode === SpeechMode.ONSCREEN_LIP_SYNC) {
     const timbreClause =
       voiceProfile && isEnriched ? ` (${voiceProfile.timbreDescriptor})` : '';
@@ -1980,11 +2262,14 @@ export function validateAndCompileCutPrompt(params: {
       rules.voiceContinuityStrategy === VoiceContinuityStrategy.EXTERNAL_UNIFIED_STEM
     ) {
       speechSuffix =
-        ' Audio track: quiet natural room tone and subtle diegetic foley only (zero generated speech; continuous narrator master voice-over stem is mixed in post).';
+        ` Audio track: quiet natural room tone and subtle diegetic foley only (zero generated speech${foleyClause}; continuous narrator master voice-over stem is mixed in post).`;
     } else {
       const timbreClause = voiceProfile ? ` [${voiceProfile.timbreDescriptor}]` : '';
       speechSuffix = ` Offscreen voice-over narrates${timbreClause}: "${cleanLine}"`;
     }
+  } else if (isEnriched && diegeticFoleyOnlyLock) {
+    speechSuffix =
+      ' Audio track: quiet natural room tone and subtle diegetic foley only (zero musical score, zero unprompted speech or vocal sighs).';
   }
 
   return {
@@ -2200,3 +2485,108 @@ export function buildFfmpegMasteringPreview(params: {
     externalVoCount: voInputIdxByClip.size,
   };
 }
+
+export function validateVideoFfprobeSpec(
+  probe: VideoFfprobeMetadata,
+  options: {
+    strict4k15s24fpsOnly?: boolean;
+    videoSpecOverride?: VideoSpecOverride | null;
+  } = {},
+): VideoFfprobeGateResult {
+  const strict = options.strict4k15s24fpsOnly ?? STRICT_4K_15S_24FPS_ONLY;
+  const ov = options.videoSpecOverride ?? null;
+  const targetWidth = ov?.width ?? 3840;
+  const targetHeight = ov?.height ?? 2160;
+  const targetFps = ov?.fps ?? 24;
+  const targetDurationSec = ov?.durationSec ?? 15.0;
+  const targetFrames = Math.round(targetDurationSec * targetFps);
+  const errors: string[] = [];
+
+  if (!strict && !ov) {
+    return {
+      valid: true,
+      status: 'COMPLETED_LOCKED',
+      errors: [],
+      targetWidth: probe.width,
+      targetHeight: probe.height,
+      targetFps: targetFps,
+      targetDurationSec: probe.durationSec,
+      targetFrames: probe.nbFrames,
+    };
+  }
+
+  if (probe.width !== targetWidth || probe.height !== targetHeight) {
+    errors.push(
+      `Resolution ${probe.width}x${probe.height} violates mandatory ${targetWidth}x${targetHeight} 4K UHD lock.`,
+    );
+  }
+  const normalizedRate = probe.rFrameRate.trim();
+  const expectedRateStr = `${targetFps}/1`;
+  const parsedRate = normalizedRate.includes('/')
+    ? Number(normalizedRate.split('/')[0]) / (Number(normalizedRate.split('/')[1]) || 1)
+    : Number(normalizedRate);
+  if (normalizedRate !== expectedRateStr && Math.abs(parsedRate - targetFps) > 1e-4) {
+    errors.push(
+      `Frame rate '${probe.rFrameRate}' violates mandatory CFR ${expectedRateStr} fps lock.`,
+    );
+  }
+  if (probe.nbFrames !== targetFrames) {
+    errors.push(
+      `Frame count nb_frames=${probe.nbFrames} violates mandatory ${targetFrames}-frame (${targetDurationSec.toFixed(1)}s) lock.`,
+    );
+  }
+  const maxDurDelta = 1 / targetFps + 1e-4;
+  if (Math.abs(probe.durationSec - targetDurationSec) > maxDurDelta) {
+    errors.push(
+      `Duration ${probe.durationSec.toFixed(4)}s violates mandatory ${targetDurationSec.toFixed(3)}s +/- 1 frame lock.`,
+    );
+  }
+  if (probe.sampleRateHz != null && probe.sampleRateHz !== 48000) {
+    errors.push(`Audio sample rate ${probe.sampleRateHz} Hz violates 48000 Hz broadcast lock.`);
+  }
+
+  return {
+    valid: errors.length === 0,
+    status: errors.length === 0 ? 'COMPLETED_LOCKED' : 'FAILED_SPEC_GATE',
+    errors,
+    targetWidth,
+    targetHeight,
+    targetFps,
+    targetDurationSec,
+    targetFrames,
+  };
+}
+
+export function clampPremiereInOutFrames(params: {
+  inFrame: number;
+  outFrame: number;
+  verifiedNbFrames: number;
+  videoSpecOverride?: VideoSpecOverride | null;
+}): { inFrame: number; outFrame: number } {
+  const minFrames = params.videoSpecOverride
+    ? Math.round((params.videoSpecOverride.durationSec ?? 15) * (params.videoSpecOverride.fps ?? 24))
+    : 360;
+  if (params.verifiedNbFrames < minFrames) {
+    throw new Error(
+      `Cannot write Premiere xmeml <in>/<out> bounds: verified clip has ${params.verifiedNbFrames} frames (< ${minFrames} required).`,
+    );
+  }
+  const safeIn = Math.max(0, Math.min(params.verifiedNbFrames - 1, Math.round(params.inFrame)));
+  const safeOut = Math.max(safeIn + 1, Math.min(params.verifiedNbFrames, Math.round(params.outFrame)));
+  return { inFrame: safeIn, outFrame: safeOut };
+}
+
+export function assertLinearChronologicalOrder(cutIds: string[]): void {
+  if (cutIds.length <= 1) return;
+  const seen = new Set<string>();
+  for (const id of cutIds) {
+    if (!id.trim()) {
+      throw new Error('Linear chronological cut list cannot contain empty cutId.');
+    }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate cutId '${id}' breaks linear chronological generation queue.`);
+    }
+    seen.add(id);
+  }
+}
+

@@ -25,6 +25,11 @@ export interface KeyframeManifestEntry {
 
 export interface ReferenceManifest {
   version: string;
+  engineeringProtocol?: {
+    strict4k15s24fpsOnly: boolean;
+    currentSceneNumber: number;
+    lockedScenes: number[];
+  };
   keyframePathTemplate: string;
   clipPathTemplate: string;
   rooms: Record<string, RoomManifestEntry>;

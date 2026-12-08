@@ -16,8 +16,10 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  type EditorialLens,
   MASTER_LOCATION_BIBLE,
   SCREENPLAY_135_SCENES,
+  type ScenePacingMode,
   type ScriptBeatSpec,
 } from '../lib/movieBibleData';
 import {
@@ -28,6 +30,7 @@ import {
   CutOverrideSpec,
   DIRECTING_LITERATURE_FRAMEWORK,
   EDIT_TRIGGER_LABELS,
+  GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE,
   JUNO_EDITORIAL_REFERENCE,
   LEGACY_COMPILED_MOVIE_CUTS,
   LEGACY_COMPILER_AUDIT,
@@ -59,9 +62,30 @@ import {
   auditSceneContinuity,
   validateAndCompileCutPrompt,
 } from '../lib/pipelineRules';
+import {
+  planSequentialBatchQueue,
+  type BatchQueuePlan,
+} from '../lib/batchRenderOrchestrator';
+import {
+  buildCmx3600EdlText,
+  buildPremiereMarkersCsv,
+  framesToSmpte24,
+  sceneStartFrameAt24fps,
+  type PremiereCodecProfile,
+} from '../lib/premierePackageExporter';
 
 interface MovieDirectorViewProps {
   onOpenCutInValidator: (cut: CutAnimationSpec) => void;
+  selectedSceneNum?: number;
+  onSelectSceneNum?: React.Dispatch<React.SetStateAction<number>>;
+  planModeByScene?: Record<number, PlanMode>;
+  onChangePlanModeByScene?: React.Dispatch<React.SetStateAction<Record<number, PlanMode>>>;
+  customBeatsByScene?: Record<number, ScriptBeatSpec[]>;
+  onChangeCustomBeatsByScene?: React.Dispatch<
+    React.SetStateAction<Record<number, ScriptBeatSpec[]>>
+  >;
+  fountainNoticeByScene?: Record<number, string>;
+  onChangeFountainNoticeByScene?: React.Dispatch<React.SetStateAction<Record<number, string>>>;
 }
 
 type DirectorSubTab = 'timeline' | 'audit' | 'juno' | 'runtime';
@@ -69,9 +93,42 @@ type DirectorSubTab = 'timeline' | 'audit' | 'juno' | 'runtime';
 const ACT_OPTIONS = ['All', 'Act I', 'Act II-A', 'Act II-B', 'Act III'] as const;
 type ActFilter = (typeof ACT_OPTIONS)[number];
 
+const PACING_MODE_BADGES: Record<ScenePacingMode, { label: string; className: string }> = {
+  STANDARD_DIALOGUE: {
+    label: 'STANDARD_DIALOGUE · 2.5s–6.5s cuts',
+    className: 'bg-slate-100 text-slate-800 border-slate-200',
+  },
+  CRISIS_MONTAGE: {
+    label: 'CRISIS_MONTAGE · 1.5s–3.5s rapid fragments',
+    className: 'bg-rose-50 text-rose-800 border-rose-200',
+  },
+  CONTEMPLATIVE_HOLD: {
+    label: 'CONTEMPLATIVE_HOLD · 8.0s–14.5s Ma holds',
+    className: 'bg-amber-50 text-amber-900 border-amber-200',
+  },
+  SPREE_MONTAGE: {
+    label: 'SPREE_MONTAGE · 1.5s–3.5s rapid Juno beats',
+    className: 'bg-sky-50 text-sky-900 border-sky-200',
+  },
+};
+
+const EDITORIAL_LENS_BADGES: Record<EditorialLens, { label: string; className: string }> = {
+  JUNO: {
+    label: 'Lens: Juno (Dialogue & Reaction)',
+    className: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+  },
+  GRAVE_OF_THE_FIREFLIES: {
+    label: 'Lens: Grave of the Fireflies (Memory Object / Crisis / Ma)',
+    className: 'bg-emerald-50 text-emerald-900 border-emerald-200',
+  },
+};
+
 const MILESTONE_SCENES: { sceneNumber: number; label: string }[] = [
   { sceneNumber: 1, label: 'Scene 001 Pilot (17 Cuts)' },
+  { sceneNumber: 3, label: 'Scene 003 Active Autopilot (Reuses S001)' },
+  { sceneNumber: 14, label: 'Scene 014 Flight 245 Crisis' },
   { sceneNumber: 15, label: 'Scene 015 Distant Flame' },
+  { sceneNumber: 18, label: 'Scene 018 Untouched Milk' },
   { sceneNumber: 30, label: 'Scene 030 Callen Office' },
   { sceneNumber: 38, label: 'Scene 038 Showroom "Mr. Flores"' },
   { sceneNumber: 60, label: 'Scene 060 Life Studio' },
@@ -93,9 +150,21 @@ function formatSceneTimestamp(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${rem}`;
 }
 
-export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewProps) {
+export function MovieDirectorView({
+  onOpenCutInValidator,
+  selectedSceneNum: controlledSceneNum,
+  onSelectSceneNum,
+  planModeByScene: controlledPlanModeByScene,
+  onChangePlanModeByScene,
+  customBeatsByScene: controlledCustomBeatsByScene,
+  onChangeCustomBeatsByScene,
+  fountainNoticeByScene: controlledFountainNoticeByScene,
+  onChangeFountainNoticeByScene,
+}: MovieDirectorViewProps) {
   const [subTab, setSubTab] = useState<DirectorSubTab>('timeline');
-  const [selectedSceneNum, setSelectedSceneNum] = useState<number>(30);
+  const [localSelectedSceneNum, setLocalSelectedSceneNum] = useState<number>(30);
+  const selectedSceneNum = controlledSceneNum ?? localSelectedSceneNum;
+  const setSelectedSceneNum = onSelectSceneNum ?? setLocalSelectedSceneNum;
   const [actFilter, setActFilter] = useState<ActFilter>('All');
   const [locationFilter, setLocationFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -108,14 +177,39 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
   const copyCliTimerRef = useRef<number | null>(null);
   const [copiedEdlCli, setCopiedEdlCli] = useState<boolean>(false);
   const copyEdlCliTimerRef = useRef<number | null>(null);
-  const [planModeByScene, setPlanModeByScene] = useState<Record<number, PlanMode>>({});
-  const [customBeatsByScene, setCustomBeatsByScene] = useState<Record<number, ScriptBeatSpec[]>>({});
+  const [localPlanModeByScene, setLocalPlanModeByScene] = useState<Record<number, PlanMode>>({});
+  const planModeByScene = controlledPlanModeByScene ?? localPlanModeByScene;
+  const setPlanModeByScene = onChangePlanModeByScene ?? setLocalPlanModeByScene;
+  const [localCustomBeatsByScene, setLocalCustomBeatsByScene] = useState<
+    Record<number, ScriptBeatSpec[]>
+  >({});
+  const customBeatsByScene = controlledCustomBeatsByScene ?? localCustomBeatsByScene;
+  const setCustomBeatsByScene = onChangeCustomBeatsByScene ?? setLocalCustomBeatsByScene;
+  const [localFountainNoticeByScene, setLocalFountainNoticeByScene] = useState<
+    Record<number, string>
+  >({});
+  const fountainNoticeByScene =
+    controlledFountainNoticeByScene ?? localFountainNoticeByScene;
+  const setFountainNoticeByScene =
+    onChangeFountainNoticeByScene ?? setLocalFountainNoticeByScene;
   const [fountainOpen, setFountainOpen] = useState<boolean>(false);
   const [fountainDraft, setFountainDraft] = useState<string>(SAMPLE_FOUNTAIN_SCENE_030);
   const [fountainStatus, setFountainStatus] = useState<string | null>(null);
   const [fountainError, setFountainError] = useState<string | null>(null);
   const [showEdlFiltergraph, setShowEdlFiltergraph] = useState<boolean>(false);
   const [apiKeyConfigured, setApiKeyConfigured] = useState<boolean | null>(null);
+  const [autopilotCodec, setAutopilotCodec] = useState<PremiereCodecProfile>('prores_lt');
+  const [onlyRollFilter, setOnlyRollFilter] = useState<string>('');
+  const [copiedAutopilotCmd, setCopiedAutopilotCmd] = useState<boolean>(false);
+  const [autopilotServerState, setAutopilotServerState] = useState<{
+    verifiedClipIds: string[];
+    missingOrInvalidClipIds: string[];
+    premiereReady: boolean;
+  } | null>(null);
+  const [premiereExportStatus, setPremiereExportStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [renderBusyByCut, setRenderBusyByCut] = useState<Record<string, 'keyframe' | 'video' | null>>({});
   const [renderStateByCut, setRenderStateByCut] = useState<
     Record<
@@ -274,6 +368,42 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
     [activePlan.shots],
   );
 
+  const activeAutopilotPlan: BatchQueuePlan = useMemo(
+    () =>
+      planSequentialBatchQueue({
+        sceneNumber: activeScene.sceneNumber,
+        maxVideoConcurrency: 1,
+        onlyRolls: onlyRollFilter ? [onlyRollFilter] : undefined,
+        allowCutIns: DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+      }),
+    [activeScene.sceneNumber, onlyRollFilter],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setOnlyRollFilter('');
+    setPremiereExportStatus(null);
+    fetch(`/api/autopilot/state?scene=${activeScene.sceneNumber}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok) {
+          setAutopilotServerState({
+            verifiedClipIds: Array.isArray(data.verifiedClipIds) ? data.verifiedClipIds : [],
+            missingOrInvalidClipIds: Array.isArray(data.missingOrInvalidClipIds)
+              ? data.missingOrInvalidClipIds
+              : [],
+            premiereReady: Boolean(data.premiereReady),
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAutopilotServerState(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScene.sceneNumber]);
+
   const validationsByCutId = useMemo(() => {
     const map: Record<string, ReturnType<typeof validateAndCompileCutPrompt>> = {};
     for (const shot of activePlan.shots) {
@@ -296,6 +426,10 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
         timedBeats: cut.timedBeats,
         microActingNote: cut.microActingNote,
         recommendedCelCadence: cut.recommendedCelCadence,
+        cutawayTier: cut.cutawayTier,
+        saySeeTrigger: cut.saySeeTrigger,
+        bridgePurpose: cut.bridgePurpose,
+        referenceHighlightRef: cut.referenceHighlightRef,
         rules: DEFAULT_ANIMATION_RULES,
       });
     }
@@ -318,11 +452,23 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
         timedBeats: cut.timedBeats,
         microActingNote: cut.microActingNote,
         recommendedCelCadence: cut.recommendedCelCadence,
+        cutawayTier: cut.cutawayTier,
+        saySeeTrigger: cut.saySeeTrigger,
+        bridgePurpose: cut.bridgePurpose,
+        referenceHighlightRef: cut.referenceHighlightRef,
         rules: DEFAULT_ANIMATION_RULES,
       });
     }
     return map;
   }, [activePlan, activeCoverageReels]);
+
+  const edlClipUsageCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const ev of activeCoverageReels.edl.events) {
+      counts[ev.clipId] = (counts[ev.clipId] ?? 0) + 1;
+    }
+    return counts;
+  }, [activeCoverageReels.edl.events]);
 
   async function handleGenerateStage1Keyframe(cut: CutAnimationSpec, compiledPrompt: string) {
     const cutKey = `${activeScene.sceneNumber}:${cut.cutId}`;
@@ -476,11 +622,14 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
       ...prev,
       [activeScene.sceneNumber]: nextMode,
     }));
-    setFountainStatus(
-      `Imported ${parsed.scriptBeats.length} scriptBeats (${parsed.distinctSpeakerIds.length} speaker(s): ${
-        parsed.distinctSpeakerIds.join(', ') || 'silent action'
-      }) -> Plan Mode set to ${nextMode}.`,
-    );
+    const summaryMsg = `Fountain Imported for Scene ${scenePad3}: ${parsed.scriptBeats.length} scriptBeats (${parsed.distinctSpeakerIds.length} speaker(s): ${
+      parsed.distinctSpeakerIds.join(', ') || 'silent action'
+    }) · Active Plan Mode: ${nextMode}.`;
+    setFountainStatus(summaryMsg);
+    setFountainNoticeByScene((prev) => ({
+      ...prev,
+      [activeScene.sceneNumber]: summaryMsg,
+    }));
   };
 
   const handleFountainFileUpload = async (file: File | undefined) => {
@@ -502,6 +651,11 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
       return next;
     });
     setPlanModeByScene((prev) => {
+      const next = { ...prev };
+      delete next[activeScene.sceneNumber];
+      return next;
+    });
+    setFountainNoticeByScene((prev) => {
       const next = { ...prev };
       delete next[activeScene.sceneNumber];
       return next;
@@ -597,6 +751,120 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
     URL.revokeObjectURL(url);
   };
 
+  const autopilotCliCommand = onlyRollFilter
+    ? `python3 -B public/flores_animation_pipeline.py --render-scene ${activeScene.sceneNumber} --only-roll ${onlyRollFilter} --resume`
+    : `npm run scene:prep -- --scene ${activeScene.sceneNumber} && npm run scene:render -- ${activeScene.sceneNumber}`;
+
+  const handleCopyAutopilotCli = async () => {
+    try {
+      await navigator.clipboard.writeText(autopilotCliCommand);
+      setCopiedAutopilotCmd(true);
+      window.setTimeout(() => setCopiedAutopilotCmd(false), 1800);
+    } catch {
+      setCopiedAutopilotCmd(false);
+    }
+  };
+
+  const triggerTextDownload = (filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadCmxEdl = () => {
+    triggerTextDownload(
+      `SC${scenePad3}_CMX3600.edl`,
+      buildCmx3600EdlText(activeCoverageReels.edl, autopilotCodec),
+      'text/plain',
+    );
+  };
+
+  const handleDownloadMarkersCsv = () => {
+    triggerTextDownload(
+      `SC${scenePad3}_Premiere_Markers.csv`,
+      buildPremiereMarkersCsv(activeCoverageReels.edl),
+      'text/csv',
+    );
+  };
+
+  const handleExportPremiereServerPackage = async () => {
+    setPremiereExportStatus(null);
+    try {
+      const resp = await fetch('/api/autopilot/premiere-export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneNumber: activeScene.sceneNumber,
+          codec: autopilotCodec,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        setPremiereExportStatus({
+          ok: false,
+          message:
+            data?.error ??
+            'Premiere XMEML export requires every EDL clip to pass the 4K/15s/24fps ffprobe gate first.',
+        });
+        return;
+      }
+      if (typeof data.xmlContent === 'string' && typeof data.xmlFilename === 'string') {
+        triggerTextDownload(data.xmlFilename, data.xmlContent, 'application/xml');
+      }
+      setPremiereExportStatus({
+        ok: true,
+        message: `Exported ${data.xmlFilename} (Start TC ${data.sceneStartTimecode}) + CMX3600 + OTIO + Markers to ${data.premiereDir} (${data.verifiedClipCount} verified 4K/15s/24fps clips).`,
+      });
+    } catch {
+      setPremiereExportStatus({
+        ok: false,
+        message: 'Could not reach local Premiere export server endpoint.',
+      });
+    }
+  };
+
+  const handleExportFeatureAssemblyServerPackage = async () => {
+    setPremiereExportStatus(null);
+    try {
+      const resp = await fetch('/api/autopilot/feature-assembly', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneNumbers: [activeScene.sceneNumber],
+          codec: autopilotCodec,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        setPremiereExportStatus({
+          ok: false,
+          message:
+            data?.error ??
+            'Feature assembly XML export requires verified 4K/15s/24fps ffprobe clips.',
+        });
+        return;
+      }
+      if (typeof data.xmlContent === 'string' && typeof data.xmlFilename === 'string') {
+        triggerTextDownload(data.xmlFilename, data.xmlContent, 'application/xml');
+      }
+      setPremiereExportStatus({
+        ok: true,
+        message: `Exported ${data.xmlFilename} (${data.includedSceneNumbers?.length ?? 1} scene(s) starting at ${data.startTimecode}) to ${data.featureAssemblyDir}.`,
+      });
+    } catch {
+      setPremiereExportStatus({
+        ok: false,
+        message: 'Could not reach local Feature Assembly export endpoint.',
+      });
+    }
+  };
+
   const varianceMinutes = Number((movieReport.varianceFromTargetSec / 60).toFixed(1));
   const varianceSign = varianceMinutes > 0 ? '+' : '';
 
@@ -615,8 +883,9 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
             <p className="text-sm text-slate-600 leading-relaxed">
               Every shot across all 135 scenes documents what the audience needs to see, separates{' '}
               <strong className="font-semibold text-slate-800">Shot Size</strong> from{' '}
-              <strong className="font-semibold text-slate-800">Composition</strong>, names the exact screenplay cue, and states why the edit cuts or holds—using character-driven dialogue and reaction principles informed by{' '}
-              <em className="italic">Juno</em>.
+              <strong className="font-semibold text-slate-800">Composition</strong>, names the exact screenplay cue, and pairs{' '}
+              <em className="italic">Juno</em> dialogue/reaction cutting with{' '}
+              <em className="italic">Grave of the Fireflies</em> memory-object bridges, crisis fragmentation, and contemplative <em className="italic">Ma</em> holds.
             </p>
           </div>
 
@@ -701,7 +970,7 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Juno Editorial Reference
+              Juno &amp; Fireflies Editorial Lenses
             </button>
             <button
               type="button"
@@ -913,7 +1182,7 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
             {/* Active Scene Header & Coverage Accounting */}
             <section className="border border-slate-200 bg-white rounded-xl p-6 space-y-5">
               <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="text-xs text-slate-500 font-mono tabular-nums">
                     Scene {String(activeScene.sceneNumber).padStart(3, '0')} · {activeScene.act} ·
                     PDF {activeScene.pages} · {activeScene.era} · Movie Window{' '}
@@ -924,6 +1193,22 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                     {activeScene.title}
                   </h3>
                   <p className="text-xs font-mono text-slate-600">{activeScene.slugline}</p>
+                  <div className="flex items-center gap-2 flex-wrap pt-1">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded border text-[11px] font-mono font-medium ${
+                        PACING_MODE_BADGES[activePlan.scenePacingMode].className
+                      }`}
+                    >
+                      Pacing: {PACING_MODE_BADGES[activePlan.scenePacingMode].label}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded border text-[11px] font-medium ${
+                        EDITORIAL_LENS_BADGES[activePlan.editorialLens].className
+                      }`}
+                    >
+                      {EDITORIAL_LENS_BADGES[activePlan.editorialLens].label}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -960,10 +1245,10 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                 </div>
               </div>
 
-              {/* v1.3.0 Plan Mode Switcher & .fountain Screenplay Scene Importer */}
+              {/* v1.4.0 Plan Mode Switcher, Persistent .fountain Banner & .fountain Screenplay Scene Importer */}
               <div className="pt-4 border-t border-slate-100 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div className="space-y-1">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-semibold text-slate-900">
                         Plan Mode:
@@ -971,7 +1256,7 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                       <div
                         role="group"
                         aria-label="Scene coverage plan mode"
-                        className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200"
+                        className="inline-flex flex-wrap items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200 max-w-full"
                       >
                         <button
                           type="button"
@@ -1029,6 +1314,25 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                     </button>
                   </div>
                 </div>
+
+                {(fountainNoticeByScene[activeScene.sceneNumber] || activeCustomBeats) && (
+                  <div
+                    role="status"
+                    data-testid="fountain-imported-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900"
+                  >
+                    <div className="flex items-center gap-2 font-medium">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>
+                        {fountainNoticeByScene[activeScene.sceneNumber] ??
+                          `Fountain Imported for Scene ${scenePad3}: ${activeCustomBeats?.length ?? 0} custom scriptBeats active.`}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] text-emerald-800">
+                      {activeCoverageReels.edl.events.length} EDL slices compiled
+                    </span>
+                  </div>
+                )}
 
                 {fountainOpen && (
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs">
@@ -1271,6 +1575,163 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
               )}
             </section>
 
+            {/* Antigravity + Cloud/Drive + Adobe Premiere Pro Autopilot */}
+            <section
+              data-testid="antigravity-autopilot-panel"
+              aria-label="Antigravity and Premiere Autopilot"
+              className="border border-slate-200 bg-white rounded-xl p-5 space-y-4"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-xs font-mono text-slate-600 font-semibold">
+                    Antigravity &amp; Premiere Autopilot · Strict 4K 3840×2160 · 15.0s (360f) · 24fps CFR · 48kHz · Max Concurrency 1
+                  </div>
+                  <h4 className="text-base font-semibold text-slate-900">
+                    Scene {scenePad3} Sequential Batch &amp; Asset Reuse Delta
+                  </h4>
+                  <p className="text-xs text-slate-600">
+                    Room &amp; character look sheets resolve against approved prior scenes ({activeAutopilotPlan.assetResolution.reusedLockedCount} reused locked ·{' '}
+                    {activeAutopilotPlan.assetResolution.deltaToGenerateCount} delta to generate) before queueing 5-step atomic Veo passes.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+                    <span className="font-medium">Roll Filter:</span>
+                    <select
+                      aria-label="Selective only-roll re-roll filter"
+                      value={onlyRollFilter}
+                      onChange={(e) => setOnlyRollFilter(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+                    >
+                      <option value="">Full Linear Queue ({activeAutopilotPlan.assetResolution.linearQueueCutIds.length})</option>
+                      {activeAutopilotPlan.assetResolution.linearQueueCutIds.map((cid) => (
+                        <option key={cid} value={cid}>
+                          --only-roll {cid}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleCopyAutopilotCli}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    {copiedAutopilotCmd ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedAutopilotCmd ? 'Copied Autopilot CLI' : 'Copy Autopilot CLI'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-slate-100 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-slate-900">Zero-Local-Bloat Drive Stream</div>
+                  <div className="text-slate-600 font-mono text-[11px] break-all">
+                    Policy: Render -&gt; ffprobe + SHA-256 -&gt; Upload -&gt; Purge Temp (Stream files, never Mirror)
+                  </div>
+                  <div className="text-slate-600 font-mono text-[11px] break-all">
+                    Rolls: {activeAutopilotPlan.routes.rawRollsDir} · Pin: {activeAutopilotPlan.routes.scFolder} -&gt; Available offline
+                  </div>
+                  <div className="text-slate-500 font-mono text-[11px] truncate">
+                    Assets: {activeAutopilotPlan.assetResolution.room.refId} ({activeAutopilotPlan.assetResolution.room.status}) · Cast {activeAutopilotPlan.assetResolution.characters.length}
+                  </div>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-slate-900">Premiere Pro Productions &amp; Paths</div>
+                  <div className="text-slate-600 font-mono text-[11px] break-all">
+                    Production: {activeAutopilotPlan.routes.premiereProductionName} ({activeAutopilotPlan.routes.sceneProjectName} -&gt; {activeAutopilotPlan.routes.featureProjectName})
+                  </div>
+                  <div className="text-slate-600 font-mono text-[11px] break-all">
+                    XML: {activeAutopilotPlan.routes.scPremiereDir}/SC{scenePad3}_Premiere_Timeline_24fps.xml
+                  </div>
+                  <div className="text-slate-500 font-mono text-[11px] break-all">
+                    Links: ../03_RAW_15S_4K_ROLLS/ · ../05_AUDIO_STEMS/ · Start TC {framesToSmpte24(sceneStartFrameAt24fps(activeScene.sceneNumber))}
+                  </div>
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <div className="font-semibold text-slate-900">Locked 6-Track Map &amp; Gate</div>
+                  <div className="text-slate-600 font-mono text-[11px]">
+                    {autopilotServerState
+                      ? `${autopilotServerState.verifiedClipIds.length}/${autopilotServerState.verifiedClipIds.length + autopilotServerState.missingOrInvalidClipIds.length} EDL clips COMPLETED_LOCKED`
+                      : 'Inspection pending (local Node server required)'}
+                  </div>
+                  <div className="text-slate-600 font-mono text-[11px]">
+                    Tracks: V1 Primary · V2 Cutaways · A1 Dialogue · A2 VO · A3 Room/Foley · A4 Music
+                  </div>
+                  <div className="text-slate-500 font-mono text-[11px] break-words">
+                    Queue ({activeAutopilotPlan.queuedRolls.length}): {activeAutopilotPlan.queuedRolls.map((r) => r.rollId).join(' -> ')}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label className="inline-flex items-center gap-1.5 text-slate-700">
+                    <span className="font-medium">Premiere Codec:</span>
+                    <select
+                      aria-label="Premiere target codec"
+                      value={autopilotCodec}
+                      onChange={(e) => setAutopilotCodec(e.target.value as PremiereCodecProfile)}
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800"
+                    >
+                      <option value="prores_lt">Apple ProRes 422 LT (4K 24fps .mov)</option>
+                      <option value="prores">Apple ProRes 422 HQ (4K 24fps .mov)</option>
+                      <option value="h264">H.264 4K (3840×2160 24fps .mp4)</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleExportPremiereServerPackage}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export SC{scenePad3} Premiere XML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportFeatureAssemblyServerPackage}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 whitespace-nowrap"
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    Export Feature Assembly XML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadCmxEdl}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    Download CMX3600 .edl
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMarkersCsv}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    Download Markers .csv
+                  </button>
+                </div>
+
+                {premiereExportStatus && (
+                  <div
+                    role="status"
+                    className={`w-full px-3 py-2 rounded-lg border text-xs font-medium ${
+                      premiereExportStatus.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {premiereExportStatus.message}
+                  </div>
+                )}
+              </div>
+            </section>
+
             {/* COVERAGE_REELS MODE: Wide Master + Character Coverage Reels + 1/24s Straight-Cut EDL */}
             {effectivePlanMode === 'COVERAGE_REELS' ? (
               <section className="space-y-5" aria-label="Coverage by Character Reels and Straight-Cut EDL">
@@ -1377,6 +1838,13 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                                     Target MP4: {clip.clipFile} · Frame-0 Ref: {clip.imageReferences[0]}
                                   </div>
 
+                                  {clip.threeStageArc && (
+                                    <div className="text-[11px] text-indigo-900 bg-indigo-50/70 border border-indigo-100 rounded px-2.5 py-1.5">
+                                      <span className="font-semibold">15s 3-Stage Roll Arc:</span>{' '}
+                                      {clip.threeStageArc}
+                                    </div>
+                                  )}
+
                                   {clip.packedBeats.length > 0 && (
                                     <div className="space-y-1 pt-1">
                                       {clip.packedBeats.map((pb) => (
@@ -1433,7 +1901,7 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                         Straight-Cut Intercut EDL (<code className="font-mono text-sm">scene_{scenePad3}_edl.json</code>) · {activeCoverageReels.edl.events.length} Frame-Exact 1/24s Slices
                       </h4>
                       <p className="text-xs text-slate-600">
-                        Assembled Duration: <span className="font-mono font-semibold">{activeCoverageReels.edl.totalDurationSec.toFixed(3)}s</span> at <span className="font-mono">3840x2160 @ 24fps</span> · Lip-sync turns lock <span className="font-mono">motionTighten=1.00x</span> + <span className="font-mono">ONES_24FPS (fps=24)</span>.
+                        Assembled Duration: <span className="font-mono font-semibold">{activeCoverageReels.edl.totalDurationSec.toFixed(3)}s</span> at <span className="font-mono">3840x2160 @ 24fps</span> · Pacing: <span className="font-mono font-semibold">{activeCoverageReels.edl.scenePacingMode}</span> ({activeCoverageReels.edl.targetSliceDurationRangeSec[0].toFixed(1)}s–{activeCoverageReels.edl.targetSliceDurationRangeSec[1].toFixed(1)}s target slices · 6–12f handles).
                       </p>
                     </div>
                     <button
@@ -1460,62 +1928,106 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                       <thead>
                         <tr className="border-b border-slate-200 text-slate-500">
                           <th className="py-2 pr-3 font-medium">#</th>
-                          <th className="py-2 pr-3 font-medium">Beat / Role</th>
-                          <th className="py-2 pr-3 font-medium">Reel &amp; Clip</th>
-                          <th className="py-2 pr-3 font-medium text-right">1/24s Trim [in → out]</th>
+                          <th className="py-2 pr-3 font-medium">Beat / Role / Tier</th>
+                          <th className="py-2 pr-3 font-medium">Reel &amp; Multi-Slice Roll</th>
+                          <th className="py-2 pr-3 font-medium text-right">1/24s Trim &amp; Handles</th>
                           <th className="py-2 pr-3 font-medium">Speech &amp; Cadence Lock</th>
-                          <th className="py-2 font-medium">Dialogue / Cutaway</th>
+                          <th className="py-2 font-medium">Dialogue / Say-See Bridge</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {activeCoverageReels.edl.events.map((ev) => (
-                          <tr key={`${ev.editIndex}-${ev.beatId}`} className="hover:bg-slate-50/80 align-top">
-                            <td className="py-2 pr-3 font-mono font-semibold text-slate-900 tabular-nums">
-                              {String(ev.editIndex + 1).padStart(2, '0')}
-                            </td>
-                            <td className="py-2 pr-3 font-mono text-[11px]">
-                              <div className="font-semibold text-slate-900">{ev.beatId}</div>
-                              <div className="text-slate-500">{ev.sliceRole}</div>
-                            </td>
-                            <td className="py-2 pr-3 font-mono text-[11px]">
-                              <div className="text-slate-900">{ev.reelId}</div>
-                              <div className="text-slate-500">
-                                clip[{ev.clipIndex}] · {ev.clipId}
-                              </div>
-                            </td>
-                            <td className="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap">
-                              <div>
-                                {ev.inSec.toFixed(4)}s → {ev.outSec.toFixed(4)}s
-                              </div>
-                              <div className="text-slate-500">
-                                ({Math.round(ev.durationSec * 24)}f · {ev.durationSec.toFixed(3)}s)
-                              </div>
-                            </td>
-                            <td className="py-2 pr-3 font-mono text-[11px] whitespace-nowrap">
-                              <div>{ev.speechMode}</div>
-                              <div
-                                className={
-                                  ev.speechMode === SpeechMode.ONSCREEN_LIP_SYNC
-                                    ? 'text-indigo-700 font-semibold'
-                                    : 'text-slate-500'
-                                }
-                              >
-                                {ev.motionTighten.toFixed(2)}x · {ev.celCadence}
-                              </div>
-                            </td>
-                            <td className="py-2 text-slate-700">
-                              {ev.spokenLine ? (
-                                <span className="italic">&ldquo;{ev.spokenLine}&rdquo;</span>
-                              ) : ev.sliceRole === 'listener_reaction' ? (
-                                <span className="text-slate-500">
-                                  Silent listener reaction cutaway ({ev.speakerId})
+                        {activeCoverageReels.edl.events.map((ev) => {
+                          const reuseCount = edlClipUsageCounts[ev.clipId] ?? 1;
+                          return (
+                            <tr key={`${ev.editIndex}-${ev.beatId}`} className="hover:bg-slate-50/80 align-top">
+                              <td className="py-2 pr-3 font-mono font-semibold text-slate-900 tabular-nums">
+                                {String(ev.editIndex + 1).padStart(2, '0')}
+                              </td>
+                              <td className="py-2 pr-3 font-mono text-[11px] space-y-0.5">
+                                <div className="font-semibold text-slate-900">{ev.beatId}</div>
+                                <div className="text-slate-500">{ev.sliceRole}</div>
+                                <span
+                                  className={`inline-block px-1.5 py-0.2 rounded text-[10px] ${
+                                    ev.cutawayTier === 'OPTIONAL_MOTIF'
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {ev.cutawayTier}
                                 </span>
-                              ) : (
-                                <span className="text-slate-500">Wide Master room geography slice</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td className="py-2 pr-3 font-mono text-[11px] space-y-0.5">
+                                <div className="text-slate-900">{ev.reelId}</div>
+                                <div className="text-slate-500">
+                                  clip[{ev.clipIndex}] · {ev.clipId}
+                                </div>
+                                {reuseCount > 1 && (
+                                  <span className="inline-block px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">
+                                    Scrubbed {reuseCount}× (non-overlapping)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 font-mono text-[11px] text-right tabular-nums whitespace-nowrap">
+                                <div>
+                                  {ev.inSec.toFixed(4)}s → {ev.outSec.toFixed(4)}s
+                                </div>
+                                <div className="text-slate-500">
+                                  ({Math.round(ev.durationSec * 24)}f · {ev.durationSec.toFixed(3)}s)
+                                </div>
+                                <div className="text-[10px] text-emerald-700">
+                                  +{ev.handleHeadFrames}f head / +{ev.handleTailFrames}f tail
+                                </div>
+                              </td>
+                              <td className="py-2 pr-3 font-mono text-[11px] whitespace-nowrap">
+                                <div>{ev.speechMode}</div>
+                                <div
+                                  className={
+                                    ev.speechMode === SpeechMode.ONSCREEN_LIP_SYNC
+                                      ? 'text-indigo-700 font-semibold'
+                                      : 'text-slate-500'
+                                  }
+                                >
+                                  {ev.motionTighten.toFixed(2)}x · {ev.celCadence}
+                                </div>
+                              </td>
+                              <td className="py-2 text-slate-700 space-y-1">
+                                {ev.spokenLine ? (
+                                  <div className="italic">&ldquo;{ev.spokenLine}&rdquo;</div>
+                                ) : ev.sliceRole === 'listener_reaction' ? (
+                                  <div className="text-slate-500">
+                                    Silent listener reaction cutaway ({ev.speakerId})
+                                  </div>
+                                ) : ev.sliceRole === 'crisis_fragment' ? (
+                                  <div className="text-rose-800 font-medium">
+                                    Crisis montage fragment (stepped non-cut-in roll)
+                                  </div>
+                                ) : ev.sliceRole === 'contemplative_hold' ? (
+                                  <div className="text-amber-900 font-medium">
+                                    Contemplative Ma aftermath hold
+                                  </div>
+                                ) : (
+                                  <div className="text-slate-500">Wide Master room geography slice</div>
+                                )}
+                                {(ev.saySeeTrigger || ev.bridgePurpose) && (
+                                  <div className="text-[11px] text-amber-900 bg-amber-50/70 border border-amber-100 rounded px-2 py-1">
+                                    {ev.saySeeTrigger && (
+                                      <div>
+                                        <span className="font-semibold">Say-See Trigger:</span>{' '}
+                                        {ev.saySeeTrigger}
+                                      </div>
+                                    )}
+                                    {ev.bridgePurpose && (
+                                      <div>
+                                        <span className="font-semibold">Bridge Purpose:</span>{' '}
+                                        {ev.bridgePurpose}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1560,6 +2072,44 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
                         <h4 className="text-base font-semibold text-slate-900">
                           {shot.cutSpec.title}
                         </h4>
+                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
+                              shot.cutawayTier === 'OPTIONAL_MOTIF'
+                                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {shot.cutawayTier === 'OPTIONAL_MOTIF'
+                              ? 'OPTIONAL_MOTIF Bridge'
+                              : 'CORE Narrative Spine'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[10px] font-medium ${
+                              EDITORIAL_LENS_BADGES[shot.editorialLens ?? 'JUNO'].className
+                            }`}
+                          >
+                            {shot.editorialLens === 'GRAVE_OF_THE_FIREFLIES'
+                              ? 'Grave of the Fireflies Lens'
+                              : 'Juno Lens'}
+                          </span>
+                        </div>
+                        {(shot.saySeeTrigger || shot.bridgePurpose) && (
+                          <div className="text-xs text-amber-900 bg-amber-50/70 border border-amber-100 rounded px-2.5 py-1.5 mt-1">
+                            {shot.saySeeTrigger && (
+                              <div>
+                                <span className="font-semibold">Say-See Trigger:</span>{' '}
+                                {shot.saySeeTrigger}
+                              </div>
+                            )}
+                            {shot.bridgePurpose && (
+                              <div>
+                                <span className="font-semibold">Bridge Purpose:</span>{' '}
+                                {shot.bridgePurpose}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
@@ -2059,16 +2609,17 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
         </div>
       )}
 
-      {/* TAB 3: JUNO EDITORIAL REFERENCE */}
+      {/* TAB 3: JUNO & GRAVE OF THE FIREFLIES DUAL EDITORIAL LENSES */}
       {subTab === 'juno' && (
         <div className="space-y-6">
+          {/* Lens 1: Juno */}
           <section className="border border-slate-200 bg-white rounded-xl p-6 space-y-4">
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-slate-500">
-                Deliverable 2 · Honest Media &amp; Audio Availability Disclosure + Character-Driven Editorial Grammar
+              <p className="text-xs font-medium text-indigo-700">
+                Editorial Lens 1 · Character-Driven Dialogue, Deadpan Teen Reactions &amp; Rhetorical Turns
               </p>
               <h3 className="text-xl font-semibold text-slate-900">
-                Juno Reference Methodology &amp; Non-Fabrication Boundary
+                Juno (2007) Reference Methodology &amp; Non-Fabrication Boundary
               </h3>
             </div>
 
@@ -2095,37 +2646,106 @@ export function MovieDirectorView({ onOpenCutInValidator }: MovieDirectorViewPro
               </strong>{' '}
               {JUNO_EDITORIAL_REFERENCE.shotSizeVsCompositionRule}
             </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              {JUNO_EDITORIAL_REFERENCE.editorialPatterns.map((pat) => (
+                <article
+                  key={pat.patternId}
+                  className="border border-slate-200 bg-slate-50/50 rounded-xl p-5 space-y-2.5 text-xs leading-relaxed"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-slate-900">{pat.title}</h4>
+                    <span className="font-mono text-[11px] text-indigo-700">{pat.patternId}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-800">When Used: </span>
+                    <span className="text-slate-700">{pat.whenUsed}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-800">What Framing Lets Audience See: </span>
+                    <span className="text-slate-700">{pat.whatAudienceSees}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-700">{pat.editorialInterpretation}</span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 text-slate-600">
+                    <span className="font-semibold text-slate-800">
+                      Application in The Me Inside of Me:{' '}
+                    </span>
+                    {pat.appliedScenesInMovie}
+                  </div>
+                </article>
+              ))}
+            </div>
           </section>
 
-          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {JUNO_EDITORIAL_REFERENCE.editorialPatterns.map((pat) => (
-              <article
-                key={pat.patternId}
-                className="border border-slate-200 bg-white rounded-xl p-5 space-y-2.5 text-xs leading-relaxed"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-sm font-semibold text-slate-900">{pat.title}</h4>
-                  <span className="font-mono text-[11px] text-slate-500">{pat.patternId}</span>
+          {/* Lens 2: Grave of the Fireflies */}
+          <section className="border border-slate-200 bg-white rounded-xl p-6 space-y-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-emerald-700">
+                Editorial Lens 2 · Grief, Memory-Carrying Objects, Restrained Crisis Framing &amp; Contemplative Ma Holds
+              </p>
+              <h3 className="text-xl font-semibold text-slate-900">
+                Grave of the Fireflies (1988) Reference Methodology &amp; Non-Fabrication Boundary
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs leading-relaxed">
+              <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5">
+                <div className="font-semibold text-slate-900">
+                  Workspace Media Coverage Status (Grave of the Fireflies)
                 </div>
-                <div>
-                  <span className="font-semibold text-slate-800">When Used: </span>
-                  <span className="text-slate-700">{pat.whenUsed}</span>
+                <p className="text-slate-700">
+                  {GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE.coverageAvailabilityStatement}
+                </p>
+              </div>
+              <div className="p-4 rounded-lg border border-slate-200 bg-slate-50 space-y-1.5">
+                <div className="font-semibold text-slate-900">
+                  Silence, Ambient Room Tone &amp; Pacing Rhythm
                 </div>
-                <div>
-                  <span className="font-semibold text-slate-800">What Framing Lets Audience See: </span>
-                  <span className="text-slate-700">{pat.whatAudienceSees}</span>
-                </div>
-                <div>
-                  <span className="text-slate-700">{pat.editorialInterpretation}</span>
-                </div>
-                <div className="pt-2 border-t border-slate-100 text-slate-600">
-                  <span className="font-semibold text-slate-800">
-                    Application in The Me Inside of Me:{' '}
-                  </span>
-                  {pat.appliedScenesInMovie}
-                </div>
-              </article>
-            ))}
+                <p className="text-slate-700">
+                  {GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE.audioAvailabilityStatement}
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-lg border border-slate-200 text-xs text-slate-700 leading-relaxed">
+              <strong className="font-semibold text-slate-900">
+                Non-Cut-In Restraint &amp; Spatial Dignity:
+              </strong>{' '}
+              {GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE.shotSizeVsCompositionRule}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              {GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE.editorialPatterns.map((pat) => (
+                <article
+                  key={pat.patternId}
+                  className="border border-slate-200 bg-emerald-50/30 rounded-xl p-5 space-y-2.5 text-xs leading-relaxed"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold text-slate-900">{pat.title}</h4>
+                    <span className="font-mono text-[11px] text-emerald-800">{pat.patternId}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-800">When Used: </span>
+                    <span className="text-slate-700">{pat.whenUsed}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-800">What Framing Lets Audience See: </span>
+                    <span className="text-slate-700">{pat.whatAudienceSees}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-700">{pat.editorialInterpretation}</span>
+                  </div>
+                  <div className="pt-2 border-t border-slate-200 text-slate-600">
+                    <span className="font-semibold text-slate-800">
+                      Application in The Me Inside of Me:{' '}
+                    </span>
+                    {pat.appliedScenesInMovie}
+                  </div>
+                </article>
+              ))}
+            </div>
           </section>
         </div>
       )}

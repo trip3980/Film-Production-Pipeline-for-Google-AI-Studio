@@ -11,7 +11,11 @@ import { PythonCodeView } from './components/PythonCodeView';
 import { ShotMatrixView } from './components/ShotMatrixView';
 import { SidebarNav, WorkbenchTab } from './components/SidebarNav';
 import { ValidatorLabView } from './components/ValidatorLabView';
-import { TOTAL_COMPILED_MOVIE_CUTS } from './lib/cinematographyCompiler';
+import {
+   type PlanMode,
+  TOTAL_COMPILED_MOVIE_CUTS,
+} from './lib/cinematographyCompiler';
+import { type ScriptBeatSpec } from './lib/movieBibleData';
 import {
   BEST_PRACTICE_IMPROVEMENTS,
   CutAnimationSpec,
@@ -30,6 +34,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<WorkbenchTab>(WorkbenchTab.MOVIE_DIRECTOR);
   const [validatorCut, setValidatorCut] = useState<CutAnimationSpec>(SCENE_01_17_CUTS[14]); // Cut 11A default
   const [validatorOpenNonce, setValidatorOpenNonce] = useState<number>(0);
+  const [selectedDirectorSceneNum, setSelectedDirectorSceneNum] = useState<number>(30);
+  const [planModeByScene, setPlanModeByScene] = useState<Record<number, PlanMode>>({});
+  const [customBeatsByScene, setCustomBeatsByScene] = useState<
+    Record<number, ScriptBeatSpec[]>
+  >({});
+  const [fountainNoticeByScene, setFountainNoticeByScene] = useState<Record<number, string>>({});
 
   function handleOpenCutInValidator(cut: CutAnimationSpec) {
     setValidatorCut(cut);
@@ -50,7 +60,9 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Film Production Pipeline for Google AI Studio</span>
+            <span className="text-slate-500">
+              Film Production Pipeline for Google AI Studio · v1.4.0
+            </span>
             <span className="text-slate-300">/</span>
             <span className="font-semibold text-slate-900">{TAB_TITLES[activeTab]}</span>
           </div>
@@ -69,7 +81,17 @@ export default function App() {
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto">
           {activeTab === WorkbenchTab.MOVIE_DIRECTOR && (
-            <MovieDirectorView onOpenCutInValidator={handleOpenCutInValidator} />
+            <MovieDirectorView
+              onOpenCutInValidator={handleOpenCutInValidator}
+              selectedSceneNum={selectedDirectorSceneNum}
+              onSelectSceneNum={setSelectedDirectorSceneNum}
+              planModeByScene={planModeByScene}
+              onChangePlanModeByScene={setPlanModeByScene}
+              customBeatsByScene={customBeatsByScene}
+              onChangeCustomBeatsByScene={setCustomBeatsByScene}
+              fountainNoticeByScene={fountainNoticeByScene}
+              onChangeFountainNoticeByScene={setFountainNoticeByScene}
+            />
           )}
           {activeTab === WorkbenchTab.IMPROVEMENTS && (
             <ImprovementsView

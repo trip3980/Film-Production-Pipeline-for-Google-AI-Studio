@@ -32,12 +32,27 @@ export interface MasterLocationSpec {
   canonicalProps: string[];
 }
 
+export type ScenePacingMode =
+  | 'STANDARD_DIALOGUE'
+  | 'CONTEMPLATIVE_HOLD'
+  | 'CRISIS_MONTAGE'
+  | 'SPREE_MONTAGE';
+
+export type CutawayTier = 'CORE' | 'OPTIONAL_MOTIF';
+
+export type EditorialLens = 'JUNO' | 'GRAVE_OF_THE_FIREFLIES';
+
 export interface ScriptBeatSpec {
   beatId: string;
   speakerId: string | null;
   speechMode: SpeechMode;
   line: string | null;
   action: string;
+  cutawayTier?: CutawayTier;
+  saySeeTrigger?: string | null;
+  bridgePurpose?: string | null;
+  referenceHighlightRef?: string | null;
+  threeStageArc?: string | null;
 }
 
 export interface ScreenplaySceneSpec {
@@ -57,11 +72,27 @@ export interface ScreenplaySceneSpec {
   insertPropDetail: string;
   closingCoda: string | null;
   scriptHazardNote: string;
+  scenePacingMode?: ScenePacingMode;
   scriptBeats?: ScriptBeatSpec[];
+}
+
+export interface ApprovedSceneLockSpec {
+  status: 'LOCKED_APPROVED' | 'IN_PROGRESS';
+  locationKey: string;
+  canonicalRoomRef: string;
+  approvedCharacterRefs: string[];
+  approvedPropRefs: string[];
+}
+
+export interface EngineeringProtocolSpec {
+  strict4k15s24fpsOnly: boolean;
+  currentSceneNumber: number;
+  approvedScenes: Record<string, ApprovedSceneLockSpec>;
 }
 
 interface RawMovieBibleJson {
   version: string;
+  engineeringProtocol?: EngineeringProtocolSpec;
   characters: Record<string, CharacterReferenceSpec>;
   extraCharacterAliases?: ExtraCharacterAliasSpec[];
   locations: Record<string, MasterLocationSpec>;
@@ -71,6 +102,13 @@ interface RawMovieBibleJson {
 const MOVIE_BIBLE_JSON = rawBible as unknown as RawMovieBibleJson;
 
 export const MOVIE_BIBLE_VERSION: string = MOVIE_BIBLE_JSON.version;
+
+export const MOVIE_BIBLE_ENGINEERING_PROTOCOL: EngineeringProtocolSpec =
+  MOVIE_BIBLE_JSON.engineeringProtocol ?? {
+    strict4k15s24fpsOnly: true,
+    currentSceneNumber: 3,
+    approvedScenes: {},
+  };
 
 export const CHARACTER_REFERENCE_BIBLE: Record<string, CharacterReferenceSpec> =
   MOVIE_BIBLE_JSON.characters;

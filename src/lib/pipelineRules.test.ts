@@ -10,13 +10,17 @@ import {
   SCENE_01_17_CUTS,
   ShotScale,
   SpeechMode,
+  STRICT_4K_15S_24FPS_ONLY,
   VoiceContinuityStrategy,
+  assertLinearChronologicalOrder,
   auditSceneContinuity,
   buildFfmpegMasteringPreview,
+  clampPremiereInOutFrames,
   detectDampingAdverbs,
   exportVoiceoverCueSheet,
   snapToFrame24,
   validateAndCompileCutPrompt,
+  validateVideoFfprobeSpec,
 } from './pipelineRules';
 import {
   autoCropPngLetterboxBars,
@@ -520,5 +524,276 @@ test('v1.3.0: .fountain scene importer and --edl 1/24s FFmpeg mastering builder 
   assert.equal(vStageLip.includes('mpdecimate'), false);
   assert.ok(vStageLip.includes(',fps=24,'));
 });
+
+test('v1.3.1: Empty-Chair POV Continuity Guard, Completed-Movement Physics Guard, and Purposeful Bridge Cutaway Guard', () => {
+  // 1. Empty-Chair POV Continuity Guard: blocks non-character POV showing an empty desk chair where a seated character belongs
+  const badEmptyChairPov = validateAndCompileCutPrompt({
+    cutId: '07_BAD_POV',
+    actionPrompt:
+      'Locked 24mm exterior window cutaway looking across the room at an empty wooden desk chair beside the sunlit bedroom desk.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    voiceProfileId: 'freddie',
+    imageRefs: ['build/scenes/s001/keyframes/cut_07_start.png'],
+    framingLens: '24mm',
+    shotScale: ShotScale.WIDE,
+    characterLookRefs: [],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.STATIC_IN_PLACE,
+    frame0PlateRule: 'Frame 0 shows the bedroom window and wooden desk.',
+  });
+  assert.equal(badEmptyChairPov.valid, false);
+  assert.ok(
+    badEmptyChairPov.errors.some((e) => e.includes('Empty-Chair POV Continuity Guard')),
+    `Expected empty-chair POV error, got: ${badEmptyChairPov.errors.join('; ')}`,
+  );
+
+  // Scene 01 Cut 07 (framed past the desk chair) and memorial empty Captain's Chair remain valid
+  const cut07 = SCENE_01_17_CUTS.find((c) => c.cutId === '07')!;
+  const cut07Valid = validateAndCompileCutPrompt({
+    cutId: cut07.cutId,
+    actionPrompt: cut07.actionPrompt,
+    spokenLine: cut07.spokenLine,
+    speechMode: cut07.speechMode,
+    voiceProfileId: cut07.voiceProfileId,
+    imageRefs: [cut07.singleKeyframeRef],
+    framingLens: cut07.framingLens,
+    shotScale: cut07.shotScale,
+    characterLookRefs: cut07.characterLookRefs,
+    isInterior: cut07.isInterior,
+    propTrajectory: cut07.propTrajectory,
+    frame0PlateRule: cut07.frame0PlateRule,
+    depthStaging: cut07.depthStaging,
+    timedBeats: cut07.timedBeats,
+    cutawayTier: cut07.cutawayTier,
+    saySeeTrigger: cut07.saySeeTrigger,
+    bridgePurpose: cut07.bridgePurpose,
+  });
+  assert.equal(cut07Valid.valid, true, cut07Valid.errors.join('; '));
+
+  const memorialCaptainsChair = validateAndCompileCutPrompt({
+    cutId: 'S018_MEMORIAL_CHAIR',
+    actionPrompt:
+      "Locked 35mm living room cutaway holding on Jose's empty Captain's Chair and untouched evening newspaper.",
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    voiceProfileId: 'freddie',
+    imageRefs: ['build/scenes/s018/keyframes/s018_chair.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: [],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.STATIC_IN_PLACE,
+    frame0PlateRule: "Frame 0 locks Jose's empty Captain's Chair in silent memorial stillness.",
+  });
+  assert.equal(memorialCaptainsChair.valid, true, memorialCaptainsChair.errors.join('; '));
+
+  // 2. Completed-Movement Physics Guard: blocks truncated toss / mid-air freeze and incomplete ballistic exits/entries
+  const midAirFreeze = validateAndCompileCutPrompt({
+    cutId: '06_TRUNCATED_TOSS',
+    actionPrompt:
+      'Freddie crumples the tissue and tosses the tissue ball into the air above the desk.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    voiceProfileId: 'freddie',
+    imageRefs: ['build/scenes/s001/keyframes/cut_06_start.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: ['char-freddie-1981-home-01'],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.STATIC_IN_PLACE,
+    frame0PlateRule: 'Frame 0 shows Freddie seated at the desk.',
+  });
+  assert.equal(midAirFreeze.valid, false);
+  assert.ok(
+    midAirFreeze.errors.some((e) => e.includes('Completed-Movement Physics Guard')),
+    `Expected completed-movement physics error, got: ${midAirFreeze.errors.join('; ')}`,
+  );
+
+  const incompleteExit = validateAndCompileCutPrompt({
+    cutId: '06_NO_EXIT',
+    actionPrompt: 'Freddie flicks the tissue ball forward across the desk.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    voiceProfileId: 'freddie',
+    imageRefs: ['build/scenes/s001/keyframes/cut_06_start.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: ['char-freddie-1981-home-01'],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.EXIT_FRAME_CLEAN,
+    frame0PlateRule: 'Frame 0 holds the tissue ball in hand.',
+  });
+  assert.equal(incompleteExit.valid, false);
+  assert.ok(
+    incompleteExit.errors.some((e) => e.includes("propTrajectory='exit_frame_clean' requires")),
+  );
+
+  // 3. Purposeful Bridge Cutaway Guard: OPTIONAL_MOTIF requires saySeeTrigger or bridgePurpose
+  const unmotivatedMotif = validateAndCompileCutPrompt({
+    cutId: 'UNMOTIVATED_MOTIF',
+    actionPrompt: 'Locked 24mm atmospheric room cutaway framed past the desk chair.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    voiceProfileId: 'freddie',
+    imageRefs: ['build/scenes/s001/keyframes/cut_08_start.png'],
+    framingLens: '24mm',
+    shotScale: ShotScale.WIDE,
+    characterLookRefs: [],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.STATIC_IN_PLACE,
+    frame0PlateRule: 'Frame 0 frames past the desk chair.',
+    cutawayTier: 'OPTIONAL_MOTIF',
+    saySeeTrigger: null,
+    bridgePurpose: null,
+  });
+  assert.equal(unmotivatedMotif.valid, false);
+  assert.ok(
+    unmotivatedMotif.errors.some((e) => e.includes('Purposeful Bridge Cutaway Guard')),
+  );
+});
+
+test('Phase 1 (v1.4.0 prep): 4K/15s/24fps ffprobe lock, SHOT_FIRST_FRAME_KEYFRAME bridge, slow-mo/self-drawing blocks, and SPREE_MONTAGE pacing', () => {
+  assert.equal(STRICT_4K_15S_24FPS_ONLY, true);
+
+  // 1. validateVideoFfprobeSpec rejects 720p, 1080p, 8s/10s, 30fps, and non-48kHz audio unless overridden
+  const valid4k15s = validateVideoFfprobeSpec({
+    width: 3840,
+    height: 2160,
+    rFrameRate: '24/1',
+    nbFrames: 360,
+    durationSec: 15.0,
+    sampleRateHz: 48000,
+  });
+  assert.equal(valid4k15s.valid, true);
+  assert.equal(valid4k15s.status, 'COMPLETED_LOCKED');
+
+  const reject8s720p = validateVideoFfprobeSpec({
+    width: 1280,
+    height: 720,
+    rFrameRate: '30/1',
+    nbFrames: 240,
+    durationSec: 8.0,
+    sampleRateHz: 44100,
+  });
+  assert.equal(reject8s720p.valid, false);
+  assert.equal(reject8s720p.status, 'FAILED_SPEC_GATE');
+  assert.ok(reject8s720p.errors.some((e) => e.includes('3840x2160')));
+  assert.ok(reject8s720p.errors.some((e) => e.includes('24/1')));
+  assert.ok(reject8s720p.errors.some((e) => e.includes('360-frame')));
+  assert.ok(reject8s720p.errors.some((e) => e.includes('48000 Hz')));
+
+  const reject1080p10s = validateVideoFfprobeSpec({
+    width: 1920,
+    height: 1080,
+    rFrameRate: '24/1',
+    nbFrames: 240,
+    durationSec: 10.0,
+  });
+  assert.equal(reject1080p10s.valid, false);
+  assert.equal(reject1080p10s.status, 'FAILED_SPEC_GATE');
+
+  // 2. clampPremiereInOutFrames enforces 360-frame floor and clamps outFrame cleanly
+  assert.deepEqual(clampPremiereInOutFrames({ inFrame: 6, outFrame: 420, verifiedNbFrames: 360 }), {
+    inFrame: 6,
+    outFrame: 360,
+  });
+  assert.throws(
+    () => clampPremiereInOutFrames({ inFrame: 0, outFrame: 240, verifiedNbFrames: 240 }),
+    /360 required/,
+  );
+  assert.throws(() => assertLinearChronologicalOrder(['C01', 'C01']), /Duplicate cutId/);
+
+  // 3. SHOT_FIRST_FRAME_KEYFRAME blocks raw turnaround/prop/4-walls/2x2 plates directly into Stage 2
+  const rawTurnaroundRejected = validateAndCompileCutPrompt({
+    cutId: 'S003-RAW-REF',
+    actionPrompt: 'Locked 28mm classroom shot of Freddie painting at his easel.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['public/references/rooms/art_room_4walls.png'],
+    framingLens: '28mm',
+    shotScale: ShotScale.MEDIUM_WIDE,
+    characterLookRefs: ['char-freddie-1981-summer'],
+    isInterior: true,
+    propTrajectory: PropTrajectoryMode.STATIC_IN_PLACE,
+    frame0PlateRule: 'Frame 0 shows Freddie at easel.',
+  });
+  assert.equal(rawTurnaroundRejected.valid, false);
+  assert.ok(rawTurnaroundRejected.errors.some((e) => e.includes('SHOT_FIRST_FRAME_KEYFRAME')));
+
+  // 4. Blocks slow-mo generation and self-drawing clichés
+  const slowMoRejected = validateAndCompileCutPrompt({
+    cutId: 'S003-SLOMO',
+    actionPrompt: 'Locked 35mm shot in slow-motion 0.5x speed stretching the stroke to 15s.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['renders/scene_003/keyframes/S003-A_frame0.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: ['char-freddie-1981-summer'],
+    isInterior: true,
+  });
+  assert.equal(slowMoRejected.valid, false);
+  assert.ok(slowMoRejected.errors.some((e) => e.includes('No Slow-Motion Generation Guard')));
+
+  const selfDrawingRejected = validateAndCompileCutPrompt({
+    cutId: 'S003-SELFDRAW',
+    actionPrompt: 'Locked 35mm shot as Freddie watches the paper draw a picture and strokes appear without a hand.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['renders/scene_003/keyframes/S003-A_frame0.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: ['char-freddie-1981-summer'],
+    isInterior: true,
+  });
+  assert.equal(selfDrawingRejected.valid, false);
+  assert.ok(selfDrawingRejected.errors.some((e) => e.includes('Single Micro-Stroke Insert Lock')));
+
+  // 5. Compiled prompt emits multiplane 2D lock, bare watchless wrist negative surface lock, micro-stroke lock, and diegetic foley lock
+  const cleanCompiled = validateAndCompileCutPrompt({
+    cutId: 'S003-CLEAN',
+    actionPrompt: 'Locked 35mm shot of Freddie making one crisp charcoal contour line on cream paper.',
+    spokenLine: null,
+    speechMode: SpeechMode.NONE,
+    imageRefs: ['renders/scene_003/keyframes/S003-A_frame0.png'],
+    framingLens: '35mm',
+    shotScale: ShotScale.MEDIUM,
+    characterLookRefs: ['char-freddie-1981-summer'],
+    isInterior: true,
+    depthStaging: {
+      foreground: 'Corner of wooden desk',
+      midground: 'Freddie holding vine charcoal',
+      background: 'Art room chalkboard',
+      lightingAndDof: '35mm warm daylight',
+      environmentalClock: 'Dust motes',
+    },
+    timedBeats: [
+      { window: '00:00-00:07', phase: 'real_time_action', instruction: 'One crisp stroke.' },
+      { window: '00:07-00:15', phase: 'ma_hold', instruction: 'Holds still.' },
+    ],
+  });
+  assert.equal(cleanCompiled.valid, true, cleanCompiled.errors.join('; '));
+  assert.ok(cleanCompiled.compiledPrompt!.includes('Multiplane 2D lock:'));
+  assert.ok(cleanCompiled.compiledPrompt!.includes('Mid-motion negative surface lock: bare watchless left wrist'));
+  assert.ok(cleanCompiled.compiledPrompt!.includes('Micro-stroke choreography lock:'));
+  assert.ok(cleanCompiled.compiledPrompt!.includes('zero musical score, zero unprompted speech or vocal sighs'));
+
+  // 6. SPREE_MONTAGE pacing compiles upbeat 1.5s-3.5s rapid slices with JUNO lens
+  const baseScene = SCREENPLAY_135_SCENES[0];
+  const spreePlan = buildSceneCoverageReelsAndEdl({
+    ...baseScene,
+    sceneNumber: 62,
+    title: 'Credit Card Shopping Spree',
+    scenePacingMode: 'SPREE_MONTAGE',
+  });
+  assert.equal(spreePlan.scenePacingMode, 'SPREE_MONTAGE');
+  assert.equal(spreePlan.editorialLens, 'JUNO');
+  for (const ev of spreePlan.edl.events) {
+    assert.ok(ev.durationSec >= 1.5 - 1e-4 && ev.durationSec <= 3.5 + 1e-4);
+  }
+});
+
+
 
 

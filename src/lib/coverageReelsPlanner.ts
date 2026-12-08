@@ -435,8 +435,8 @@ export function buildSceneCoverageReelsAndEdl(
     includeCastRefs?: boolean;
   }): CoverageReelClipSpec => {
     const clipId = `${prefix}-MASTER-C${String(params.localClipIdx).padStart(2, '0')}`;
-    const clipFile = `renders/scene_${pad3}/clips/${clipId}.mp4`;
-    const keyframe = `build/scenes/s${pad3}/keyframes/${clipId.toLowerCase()}.png`;
+    const clipFile = `production_drive/SC_${pad3}/03_RAW_15S_4K_ROLLS/${clipId}.mov`;
+    const keyframe = `production_drive/SC_${pad3}/02_KEYFRAMES/${clipId}.png`;
     const cleanAct = sanitizeReelProse(params.actionSummary);
     const cleanArc = sanitizeReelProse(params.threeStageArc);
     const lookRefsForPlate =
@@ -766,8 +766,8 @@ export function buildSceneCoverageReelsAndEdl(
     for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
       const chunk = chunks[cIdx];
       const clipId = `${prefix}-${speakerId.toUpperCase()}-C${String(cIdx).padStart(2, '0')}`;
-      const clipFile = `renders/scene_${pad3}/clips/${clipId}.mp4`;
-      const kfRef = `build/scenes/s${pad3}/keyframes/${clipId.toLowerCase()}.png`;
+      const clipFile = `production_drive/SC_${pad3}/03_RAW_15S_4K_ROLLS/${clipId}.mov`;
+      const kfRef = `production_drive/SC_${pad3}/02_KEYFRAMES/${clipId}.png`;
       const combinedSpoken = chunk.items.map((it) => it.spokenLine).join(' ');
       const combinedAction = sanitizeReelProse(
         chunk.items.map((it) => it.action).join(' '),
@@ -904,8 +904,8 @@ export function buildSceneCoverageReelsAndEdl(
     for (let rIdx = 0; rIdx < reactionCount; rIdx += 1) {
       const clipIndex = reelClips.length;
       const clipId = `${prefix}-${speakerId.toUpperCase()}-RX${String(rIdx + 1).padStart(2, '0')}`;
-      const clipFile = `renders/scene_${pad3}/clips/${clipId}.mp4`;
-      const kfRef = `build/scenes/s${pad3}/keyframes/${clipId.toLowerCase()}.png`;
+      const clipFile = `production_drive/SC_${pad3}/03_RAW_15S_4K_ROLLS/${clipId}.mov`;
+      const kfRef = `production_drive/SC_${pad3}/02_KEYFRAMES/${clipId}.png`;
       const globalIdx = nextGlobalClipIndex++;
 
       const reactionArc =
@@ -1628,7 +1628,7 @@ export function buildEdlFfmpegMasteringPreview(params: {
     ...uniqueClipFiles.map((fp) => `-i ${posixShellQuote(fp)}`),
     ...voInputArgs,
   ].join(' ');
-  const tmpTarget = `${safeOutputPath.replace(/\.mp4$/i, '')}.tmp.mp4`;
+  const tmpTarget = `${safeOutputPath.replace(/\.(mp4|mov)$/i, '')}.tmp.mp4`;
 
   const command = [
     `ffmpeg -nostdin -y -v error ${allInputs} \\`,

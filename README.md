@@ -11,19 +11,19 @@ The repository pairs a TypeScript/React + Express full-stack workbench (`src/`, 
 | Module | Role |
 | :--- | :--- |
 | `public/movie_bible_135.json` | Single-source `v1.4.0` canon shared by TypeScript and Python: 135 scenes (pp. 1–150), `engineeringProtocol` (`currentSceneNumber`, `approvedScenes`), `scenePacingMode`, multi-turn `scriptBeats`, 28 Master Locations (`fh-*-4walls-01`), and 32 Character & Voice Turnaround specs. |
-| `public/reference_manifest.json` | Symbolic reference asset bindings mapping `canonicalRoomRef`, `characterLookRefs`, and `canonicalPropRefs` to PNG/JPG file paths plus `renders/scene_XXX/{keyframes,clips}` templates. |
+| `public/reference_manifest.json` | Symbolic reference asset bindings mapping `canonicalRoomRef`, `characterLookRefs`, and `canonicalPropRefs` to PNG/JPG file paths plus `production_drive/SC_NNN/{02_KEYFRAMES,03_RAW_15S_4K_ROLLS}` templates. |
 | `src/lib/movieBibleData.ts` | Typed loader for `movie_bible_135.json` and single-mention `formatCastVisualsLine` character visual descriptor formatter. |
 | `src/lib/sceneAutoResolver.ts` | Deterministic delta resolver scanning `approvedScenes` (`1..sceneNumber-1`) to mark shared rooms, characters, and props `REUSED_LOCKED` before queueing only net-new plates. |
 | `src/lib/referenceSheetEngine.ts` | Character Turnaround Sheet spec (strictly 1 character / 1 look, `#FAF5E8` neutral plate, 8-arm multi-angle, negative surface locks), Scene Sheet Anti-CAD Ghibli gouache lock, `Room360Spec` sequential `0°->90°->180°->270°` wall passes, and pure-Node 2x2 PNG sheet compositor. |
-| `src/lib/batchRenderOrchestrator.ts` & `src/lib/cloudDrivePurgeRunner.ts` | Sequential Veo queue (`maxVideoConcurrency: 1`), 5-step atomic `scene_checkpoint.json`, Google Drive `"Stream files"` `SC_NNN/` cloud-first routes, `00_PROJECT_STATE` ledgers, and Zero-Local-Bloat `Render -> ffprobe + SHA-256 -> Upload -> Purge Scratch` runner. |
+| `src/lib/batchRenderOrchestrator.ts` & `src/lib/cloudDrivePurgeRunner.ts` | Sequential Veo queue (`maxVideoConcurrency: 1`), 5-step atomic `SC_NNN/scene_checkpoint.json`, Google Drive `"Stream files"` `SC_NNN/` cloud-first routes, `00_PROJECT_STATE` ledgers, and Zero-Local-Bloat `Render -> ffprobe + SHA-256 -> Upload -> Purge Scratch` runner. |
 | `src/lib/premierePackageExporter.ts` | FFprobe-gated Adobe Premiere Pro XMEML v4 (`SC<NNN>_Premiere_Timeline_24fps.xml` defaulting to Apple ProRes 422 LT `.mov`, locked `V1/V2 + A1–A4` tracks, sequential `NN:00:00:00` timecodes, `../03_RAW_15S_4K_ROLLS/` links), `00_FEATURE_ASSEMBLY/FEATURE_ASSEMBLY_24fps.xml`, CMX3600 `.edl`, `.otio`, and `_Premiere_Markers.csv`. |
 | `src/lib/fountainImporter.ts` | Standard `.fountain` screenplay scene parser preserving every multi-speaker exchange, parenthetical, and `(V.O.)` / `(O.S.)` voiceover cue into `ScriptBeatSpec[]`. |
 | `src/lib/coverageReelsPlanner.ts` | `COVERAGE_REELS` planner compiling a locked 24mm Wide Master Reel, per-speaker 15s-chunked Character Coverage Reels (`len(imageReferences) === 1`) + silent reaction plates, `1/24`s-snapped `edl.json`, and `--edl` 4K24 FFmpeg filtergraphs. |
-| `src/lib/shotDecisionEngine.ts` | Scene-by-scene shot decision compiler separating **Shot Size** (`ShotScale`) from **Composition** (`CompositionType`), timing speech at 150 WPM (`0.4s/word`), enforcing `allowCutIns: false`, and computing the **Four-Decision Shot Evaluation**. |
+| `src/lib/shotDecisionEngine.ts` | Scene-by-scene shot decision compiler separating **Shot Size** (`ShotScale`) from **Composition** (`CompositionType`), timing speech at 150 WPM (`0.4s/word`), enforcing `allowCutIns: false`, computing the **Four-Decision Shot Evaluation**, and exporting `buildCanonicalSceneEdl` for both `COVERAGE_REELS` and `INTERCUT_TIMELINE`. |
 | `src/lib/cinematographyCompiler.ts` | Full-movie coverage and 150-minute runtime ledger, legacy 567-cut template audit (`17 + 120×4 + 14×5`), screenplay-to-locked-2D prompt sanitizer, and OTIO-aligned JSON manifest builder. |
 | `src/lib/pipelineRules.ts` | Approved 17-cut Scene 001 pilot specification, `STRICT_4K_15S_24FPS_ONLY` deliverable gate & Premiere `<in>`/`<out>` clampers, Frame-0 prop anti-snap-back rules, ballistic exit/entry trajectories, same-room scale-step continuity auditor, and `1/24`s-trimmed FFmpeg 4K24 filtergraph builder. |
 | `src/lib/pngLetterboxCrop.ts` | Pure-Buffer `< 28`-luma 16:9 PNG top/bottom letterbox auto-cropper preventing baked black bars on Stage 1 Frame-0 keyframes. |
-| `server.ts` | Express + Vite server (port `3000`) hosting the SPA and path-confined `/api/render/*` + `/api/autopilot/{state,premiere-export,feature-assembly}` routes. |
+| `server.ts` | Express + Vite server (port `3000`) hosting the SPA and path-confined `/api/render/*` (temp-scratch ProRes LT Zero-Local-Bloat mastering into `SC_NNN/`) + `/api/autopilot/{state,prep,next-scene,premiere-export,feature-assembly}` routes. |
 | `src/components/MovieDirectorView.tsx` | Full-Movie Director UI with Antigravity Autopilot HUD (`Scene 003` asset reuse delta, Roll Filter, GCS/Drive routes, gated Premiere XML/EDL/Markers exports), `COVERAGE_REELS` / `INTERCUT_TIMELINE` toggle, `.fountain` scene importer, `edl.json` exporter, two-stage Frame-0 & Veo runner controls, and Four-Decision breakdown. |
 | `src/components/ValidatorLabView.tsx` | Interactive 15s locked-2D prompt guardrail tester, Voiceover Continuity cue-sheet exporter, `1/24`s clip-trim controls, and FFmpeg 4K24 mastering command builder. |
 | `public/flores_animation_pipeline.py` | Hardened Python 3.10+ CLI (stdlib-only for compilation, validation, auto-reuse resolution, 2x2 PNG sheet compositing, sequential checkpointing, `--premiere`, `--export-edl`, and `--edl` / `--master-clips` 4K24 FFmpeg mastering; optional `google-genai` only for `--render-scene`). |
@@ -107,9 +107,9 @@ npm test
 # Type-check with TypeScript
 npm run lint
 
-# Build production web bundle into dist/ and start production Node server
+# Build production web bundle into dist/ and start production Express server
 npm run build
-npm start
+NODE_ENV=production NODE_OPTIONS="--import tsx" npm start   # or: NODE_ENV=production npx tsx server.ts
 
 # Compile a multi-speaker scene in COVERAGE_REELS mode & export 1/24s edl.json + manifest
 python3 public/flores_animation_pipeline.py --scene 30 --plan-mode COVERAGE_REELS \
@@ -132,9 +132,9 @@ python3 public/flores_animation_pipeline.py --self-test
 
 ## Security & Hygiene Notes
 
-- **Zero Hardcoded Secrets**: No API keys or credentials exist anywhere in source control; `.env*` files (except `.env.example`), `renders/`, and `production_drive/` outputs are gitignored, and `GEMINI_API_KEY` is read strictly server-side from `process.env`.
-- **Path-Confined Endpoints & Subprocess Hardening**: `server.ts` confines all `/api/render/*` and `/api/autopilot/*` file reads/writes strictly within the workspace (`renders/`, `production_drive/`, and read-only `public/`) with `validateSafeSegment` / `isConfinedTo` and `X-Content-Type-Options: nosniff`. In Python, `master_animated_clips_to_4k_24fps` and `_probe_clip_info` invoke `ffmpeg` / `ffprobe` with list `argv` (`shell=False`, `-nostdin`), validate presets against `ALLOWED_X264_PRESETS` and strict integer CRF bounds (`not isinstance(crf, bool)` and `0 <= crf <= 51`), reject control characters via `_validate_safe_fs_path`, and write outputs via atomic `os.replace`.
-- **Clean Static Assets**: `npm test` invokes Python with `-B` so `public/__pycache__` bytecode is never written inside Vite's static directory, and `npm run clean` strips `dist/`, `renders/`, `__pycache__/`, and `.playwright-cli/`.
+- **Zero Hardcoded Secrets**: No API keys or credentials exist anywhere in source control; `.env*` files (except `.env.example`), `renders/`, and `production_drive/` outputs are gitignored, and `GEMINI_API_KEY` is read strictly server-side from `process.env` (never bundled into client Vite assets).
+- **Path, Symlink & Subprocess Hardening**: `server.ts` enforces baseline security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`), rejects dot-prefixed segments and reserved workspace folders (`src`, `public`, `tests`, `dist`, `renders`, `node_modules`) in `driveRoot`, verifies real filesystem confinement via `fs.realpathSync` before reading/serving media or reference files, and safely recovers from corrupted ledger JSON files. In Python, `master_animated_clips_to_4k_24fps` and `_probe_clip_info` invoke `ffmpeg` / `ffprobe` with list `argv` (`shell=False`, `-nostdin`), validate presets against `ALLOWED_X264_PRESETS` and strict integer CRF bounds (`not isinstance(crf, bool)` and `0 <= crf <= 51`), reject reserved workspace `drive_root` folders and control characters, and write outputs via atomic `os.replace`.
+- **Clean Static Assets & Dependencies**: `npm test` invokes Python with `-B` so `public/__pycache__` bytecode is never written inside Vite's static directory, `npm run clean` strips `dist/`, `renders/`, `production_drive/`, `__pycache__/`, and `.playwright-cli/`, and `bun audit` passes with 0 known dependency vulnerabilities.
 
 ---
 

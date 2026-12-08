@@ -7,6 +7,7 @@ import {
   SpeechMode,
   VOICE_PROFILES,
   getScene01Cuts,
+  snapToFrame24,
 } from './pipelineRules';
 import {
   CHARACTER_REFERENCE_BIBLE,
@@ -624,10 +625,11 @@ function buildCutSpecFromSeed(
     ? cleanActionText(loc.environmentalClock)
     : 'Practical shadows and ambient room tone hold steady.';
 
+  const pad3 = String(scene.sceneNumber).padStart(3, '0');
   const cutSpec: CutAnimationSpec = {
     cutId,
-    title: `Scene ${String(scene.sceneNumber).padStart(3, '0')} · ${seed.title}`,
-    singleKeyframeRef: `build/scenes/s${String(scene.sceneNumber).padStart(3, '0')}/keyframes/${cutId.toLowerCase()}.png`,
+    title: `Scene ${pad3} · ${seed.title}`,
+    singleKeyframeRef: `production_drive/SC_${pad3}/02_KEYFRAMES/${cutId}.png`,
     actionPrompt: `Locked ${lens} ${finalScale.replace('_', '-')} (${COMPOSITION_LABELS[finalComposition]}) inside ${loc?.name ?? scene.slugline}. ${safeAction}`,
     spokenLine: finalSpokenLine,
     speechMode: finalSpeechMode,
@@ -2883,3 +2885,175 @@ export const EDITORIAL_REFERENCE_MODELS: Record<EditorialLens, JunoEditorialRefe
   JUNO: JUNO_EDITORIAL_REFERENCE,
   GRAVE_OF_THE_FIREFLIES: GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE,
 };
+
+function inferSpeakerIdForShot(
+  shot: ShotDecisionRecord,
+  scene: ScreenplaySceneSpec,
+): string | null {
+  const voiceId = shot.cutSpec.voiceProfileId?.trim();
+  if (voiceId && voiceId !== 'ensemble') {
+    return voiceId.split('_')[0];
+  }
+  if (scene.dialogueSpeakerId?.trim()) {
+    return scene.dialogueSpeakerId.trim();
+  }
+  return scene.characterKeys[0] ?? null;
+}
+
+export function buildIntercutTimelineEdl(
+  plan: SceneCoveragePlan,
+  scene: ScreenplaySceneSpec,
+): SceneEdlDocument {
+  const pad3 = String(scene.sceneNumber).padStart(3, '0');
+  const pacingMode = plan.scenePacingMode ?? resolveScenePacingMode(scene);
+  const editorialLens = plan.editorialLens ?? resolveSceneEditorialLens(scene);
+  const bounds = getPacingDurationBoundsSec(pacingMode);
+
+  let timelineCursor = 0;
+  const events: EdlEventSpec[] = [];
+  const clipUsageCounts = new Map<string, number>();
+
+  for (let idx = 0; idx < plan.shots.length; idx += 1) {
+    const shot = plan.shots[idx];
+    const clipId = shot.cutId;
+    const clipFile = `production_drive/SC_${pad3}/03_RAW_15S_4K_ROLLS/${clipId}.mov`;
+    const isMotif = shot.cutawayTier === 'OPTIONAL_MOTIF';
+    const speechMode = shot.cutSpec.speechMode;
+    const isLipSync = speechMode === SpeechMode.ONSCREEN_LIP_SYNC;
+    const isVo = speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
+
+    const sliceRole: EdlEventSpec['sliceRole'] = isMotif
+      ? 'motif_bridge'
+      : pacingMode === 'CRISIS_MONTAGE' || pacingMode === 'SPREE_MONTAGE'
+        ? 'crisis_fragment'
+        : pacingMode === 'CONTEMPLATIVE_HOLD'
+          ? 'contemplative_hold'
+          : isLipSync || isVo
+            ? 'spoken_turn'
+            : idx === 0
+              ? 'master_establish'
+              : 'action_master';
+
+    // Fit cleanly inside a verified 15.0s (360-frame) roll with 6-frame handles
+    const inSec = snapToFrame24(0.25);
+    const maxSpan = snapToFrame24(14.5);
+    const desiredDur = snapToFrame24(Math.max(1.0, Math.min(maxSpan, shot.durationSec || 4.0)));
+    const outSec = snapToFrame24(Math.min(14.75, inSec + desiredDur));
+    const dur = snapToFrame24(outSec - inSec);
+    const tlIn = snapToFrame24(timelineCursor);
+    const tlOut = snapToFrame24(tlIn + dur);
+    timelineCursor = tlOut;
+
+    clipUsageCounts.set(clipId, (clipUsageCounts.get(clipId) ?? 0) + 1);
+    events.push({
+      editIndex: events.length,
+      beatId: clipId,
+      sliceRole,
+      reelId: `S${pad3}-INTERCUT`,
+      clipIndex: idx,
+      globalClipIndex: idx,
+      clipId,
+      clipFile,
+      inSec,
+      outSec,
+      durationSec: dur,
+      handleHeadFrames: 6,
+      handleTailFrames: Math.max(6, Math.round((15.0 - outSec) * 24)),
+      timelineInSec: tlIn,
+      timelineOutSec: tlOut,
+      speakerId: speechMode === SpeechMode.NONE ? null : inferSpeakerIdForShot(shot, scene),
+      speechMode,
+      spokenLine: shot.cutSpec.spokenLine ?? null,
+      motionTighten: isLipSync ? 1.0 : 1.08,
+      celCadence: isLipSync ? CelCadence.ONES_24FPS : shot.cutSpec.recommendedCelCadence,
+      cutawayTier: shot.cutawayTier ?? 'CORE',
+      saySeeTrigger: shot.saySeeTrigger ?? null,
+      bridgePurpose: shot.bridgePurpose ?? null,
+      referenceHighlightRef: shot.referenceHighlightRef ?? null,
+      threeStageArc: shot.cutSpec.timedBeats.map((tb) => `${tb.window}: ${tb.instruction}`).join(' -> '),
+    });
+  }
+
+  return {
+    version: '1.4.0',
+    pipeline: 'Film Production Pipeline for Google AI Studio',
+    planMode: 'INTERCUT_TIMELINE',
+    scenePacingMode: pacingMode,
+    editorialLens,
+    targetSliceDurationRangeSec: bounds,
+    sceneNumber: scene.sceneNumber,
+    slugline: scene.slugline,
+    title: scene.title,
+    fps: 24,
+    resolution: '3840x2160',
+    totalDurationSec: snapToFrame24(timelineCursor),
+    multiSliceClipIds: Array.from(clipUsageCounts.entries())
+      .filter(([, cnt]) => cnt >= 2)
+      .map(([cid]) => cid),
+    reels: [
+      {
+        reelId: `S${pad3}-INTERCUT`,
+        reelType: 'WIDE_MASTER',
+        speakerId: null,
+        displayLabel: `Intercut Timeline (${scene.title})`,
+        cameraSetupId: `SETUP-S${pad3}-INTERCUT`,
+        shotScale: plan.shots[0]?.shotSize ?? ShotScale.WIDE,
+        composition: String(plan.shots[0]?.composition ?? 'establishing_wide'),
+        clips: plan.shots.map((shot, idx) => ({
+          clipIndex: idx,
+          globalClipIndex: idx,
+          clipId: shot.cutId,
+          clipRole: 'master_anchor',
+          clipFile: `production_drive/SC_${pad3}/03_RAW_15S_4K_ROLLS/${shot.cutId}.mov`,
+          durationSec: 15.0,
+          speechMode: shot.cutSpec.speechMode,
+          imageReferences: [shot.cutSpec.singleKeyframeRef],
+          threeStageArc: shot.cutSpec.timedBeats.map((tb) => tb.instruction).join(' -> '),
+        })),
+      },
+    ],
+    events,
+  };
+}
+
+export function buildCanonicalSceneEdl(
+  sceneQuery: number | string,
+  options?: {
+    planMode?: PlanMode;
+    customScriptBeats?: ScriptBeatSpec[];
+    allowCutIns?: boolean;
+  },
+): SceneEdlDocument {
+  const scene =
+    typeof sceneQuery === 'number'
+      ? MOVIE_SCENES_135.find((s) => s.sceneNumber === sceneQuery)
+      : MOVIE_SCENES_135.find((s) => s.sceneNumber === Number(sceneQuery));
+  const resolvedScene =
+    scene ??
+    MOVIE_SCENES_135.find((s) =>
+      `${String(s.sceneNumber).padStart(3, '0')} ${s.slugline} ${s.title}`
+        .toLowerCase()
+        .includes(String(sceneQuery).toLowerCase()),
+    );
+  if (!resolvedScene) {
+    throw new Error(`Scene '${sceneQuery}' not found in movie_bible_135.json.`);
+  }
+  const effectiveMode =
+    options?.planMode ?? resolveDefaultPlanMode(resolvedScene, options?.customScriptBeats);
+  if (effectiveMode === 'COVERAGE_REELS') {
+    return buildSceneCoverageReelsAndEdl(resolvedScene, {
+      customScriptBeats: options?.customScriptBeats,
+    }).edl;
+  }
+  const plan = buildSceneCoveragePlan(
+    resolvedScene.sceneNumber,
+    0,
+    undefined,
+    options?.allowCutIns ?? false,
+    {
+      planMode: 'INTERCUT_TIMELINE',
+      customScriptBeats: options?.customScriptBeats,
+    },
+  );
+  return buildIntercutTimelineEdl(plan, resolvedScene);
+}

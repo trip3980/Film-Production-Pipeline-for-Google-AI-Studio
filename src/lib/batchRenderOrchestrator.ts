@@ -10,6 +10,7 @@ import {
   assertLinearChronologicalOrder,
   validateVideoFfprobeSpec,
 } from './pipelineRules';
+import { type PlanMode } from './cinematographyCompiler';
 import { resolveSceneAssetReuse, type SceneAssetResolution } from './sceneAutoResolver';
 
 export const BATCH_PIPELINE_STEPS = [
@@ -195,15 +196,15 @@ export function buildCloudDriveStorageRoutes(params: {
     productionStateFile: `${stateDir}/production_state.json`,
     directorLessonsFile: `${stateDir}/director_lessons.json`,
     systemicBugEscalationsFile: `${stateDir}/systemic_bug_escalations.json`,
-    sceneRootDrive: `${driveRoot}/${sceneDir}`,
+    sceneRootDrive: scRootDrive,
     scRootDrive,
-    sceneRootGcs: `gs://${gcsBucket}/${gcsPrefix}/${sceneDir}`,
-    sceneCheckpointFile: `${driveRoot}/${sceneDir}/scene_checkpoint.json`,
-    keyframesDir: `${driveRoot}/${sceneDir}/keyframes`,
+    sceneRootGcs: `gs://${gcsBucket}/${gcsPrefix}/${scFolder}`,
+    sceneCheckpointFile: `${scRootDrive}/scene_checkpoint.json`,
+    keyframesDir: `${scRootDrive}/02_KEYFRAMES`,
     scKeyframesDir: `${scRootDrive}/02_KEYFRAMES`,
-    clipsDir: `${driveRoot}/${sceneDir}/clips`,
+    clipsDir: `${scRootDrive}/03_RAW_15S_4K_ROLLS`,
     rawRollsDir: `${scRootDrive}/03_RAW_15S_4K_ROLLS`,
-    premiereDir: `${driveRoot}/${sceneDir}/premiere`,
+    premiereDir: `${scRootDrive}/04_PREMIERE`,
     scPremiereDir: `${scRootDrive}/04_PREMIERE`,
     audioStemsDir: `${scRootDrive}/05_AUDIO_STEMS`,
     featureAssemblyDir,
@@ -232,6 +233,7 @@ export function planSequentialBatchQueue(params: {
   maxVideoConcurrency?: number;
   existingFilePaths?: Iterable<string>;
   allowCutIns?: boolean;
+  planMode?: PlanMode;
   gcsBucket?: string;
   gcsPrefix?: string;
   driveRoot?: string;
@@ -247,6 +249,8 @@ export function planSequentialBatchQueue(params: {
     sceneNumber: params.sceneNumber,
     existingFilePaths: params.existingFilePaths,
     allowCutIns: params.allowCutIns ?? false,
+    planMode: params.planMode,
+    driveRoot: params.driveRoot,
   });
   assertLinearChronologicalOrder(assetResolution.linearQueueCutIds);
 
@@ -336,6 +340,7 @@ export async function executeSequentialBatchWithCheckpoint(params: {
   batchSize?: number;
   existingFilePaths?: Iterable<string>;
   allowCutIns?: boolean;
+  planMode?: PlanMode;
   onStep: AtomicRollStepHandler;
   onCheckpointSave?: (checkpoint: SceneCheckpointDocument) => void | Promise<void>;
   gcsBucket?: string;
@@ -358,6 +363,7 @@ export async function executeSequentialBatchWithCheckpoint(params: {
     maxVideoConcurrency: 1,
     existingFilePaths: params.existingFilePaths,
     allowCutIns: params.allowCutIns,
+    planMode: params.planMode,
     gcsBucket: params.gcsBucket,
     gcsPrefix: params.gcsPrefix,
     driveRoot: params.driveRoot,
@@ -377,10 +383,10 @@ export async function executeSequentialBatchWithCheckpoint(params: {
 
     let keyframePath =
       prevFail?.keyframePath ??
-      `${plan.routes.keyframesDir}/${roll.cutId}_frame0.png`;
+      `${plan.routes.scKeyframesDir}/${roll.cutId}.png`;
     let outputClipPath =
       prevFail?.outputClipPath ??
-      `${plan.routes.clipsDir}/${roll.cutId}.mp4`;
+      `${plan.routes.rawRollsDir}/${roll.cutId}.mov`;
     let ffprobeSpec: VideoFfprobeMetadata | null = prevFail?.ffprobeSpec ?? null;
     let videoSpecOverride: VideoSpecOverride | null = null;
 

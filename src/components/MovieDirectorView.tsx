@@ -38,6 +38,7 @@ import {
   SAMPLE_FOUNTAIN_SCENE_030,
   SHOT_SCALE_LABELS,
   ShotDecisionRecord,
+  buildCanonicalSceneEdl,
   buildEdlFfmpegMasteringPreview,
   buildMovieCoverageAndRuntimeReport,
   buildSceneCoverageReelsAndEdl,
@@ -70,6 +71,7 @@ import {
   buildCmx3600EdlText,
   buildPremiereMarkersCsv,
   framesToSmpte24,
+  getCodecContainerExtension,
   sceneStartFrameAt24fps,
   type PremiereCodecProfile,
 } from '../lib/premierePackageExporter';
@@ -201,6 +203,7 @@ export function MovieDirectorView({
   const [autopilotCodec, setAutopilotCodec] = useState<PremiereCodecProfile>('prores_lt');
   const [onlyRollFilter, setOnlyRollFilter] = useState<string>('');
   const [copiedAutopilotCmd, setCopiedAutopilotCmd] = useState<boolean>(false);
+  const copyAutopilotCliTimerRef = useRef<number | null>(null);
   const [autopilotServerState, setAutopilotServerState] = useState<{
     verifiedClipIds: string[];
     missingOrInvalidClipIds: string[];
@@ -244,6 +247,9 @@ export function MovieDirectorView({
       }
       if (copyEdlCliTimerRef.current !== null) {
         window.clearTimeout(copyEdlCliTimerRef.current);
+      }
+      if (copyAutopilotCliTimerRef.current !== null) {
+        window.clearTimeout(copyAutopilotCliTimerRef.current);
       }
     };
   }, []);
@@ -326,25 +332,34 @@ export function MovieDirectorView({
     [activePlan.coverageReelsPlan, activeScene, activeCustomBeats],
   );
 
+  const activeSceneEdl = useMemo(
+    () =>
+      buildCanonicalSceneEdl(activeScene.sceneNumber, {
+        planMode: effectivePlanMode,
+        allowCutIns: DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+        customScriptBeats: activeCustomBeats,
+      }),
+    [activeScene.sceneNumber, effectivePlanMode, activeCustomBeats],
+  );
+
   const edlMasteringPreview = useMemo(() => {
+    const pad3 = String(activeScene.sceneNumber).padStart(3, '0');
     const voTracksBySpeaker: Record<string, string> = {};
-    for (const ev of activeCoverageReels.edl.events) {
+    for (const ev of activeSceneEdl.events) {
       if (ev.speechMode === SpeechMode.OFFSCREEN_VOICEOVER && ev.speakerId) {
-        voTracksBySpeaker[ev.speakerId] = `audio/vo/${ev.speakerId}_scene_${String(
-          activeScene.sceneNumber,
-        ).padStart(3, '0')}_vo.wav`;
+        voTracksBySpeaker[ev.speakerId] = `production_drive/SC_${pad3}/05_AUDIO_STEMS/SC${pad3}_${ev.speakerId}_VO.wav`;
       }
     }
     return buildEdlFfmpegMasteringPreview({
-      edl: activeCoverageReels.edl,
-      outputPath: `scene_${String(activeScene.sceneNumber).padStart(3, '0')}_edl_master_4k24.mp4`,
+      edl: activeSceneEdl,
+      outputPath: `SC${pad3}_edl_master_4k24.mp4`,
       preset: 'veryfast',
       crf: 18,
       celCadence: CelCadence.TWOS_12IN24,
       motionTightenFactor: 1.08,
       voTracksBySpeaker,
     });
-  }, [activeCoverageReels.edl, activeScene.sceneNumber]);
+  }, [activeSceneEdl, activeScene.sceneNumber]);
 
   const activeCuts = useMemo(
     () =>
@@ -375,15 +390,34 @@ export function MovieDirectorView({
         maxVideoConcurrency: 1,
         onlyRolls: onlyRollFilter ? [onlyRollFilter] : undefined,
         allowCutIns: DEFAULT_ANIMATION_RULES.allowCutIns ?? false,
+        planMode: effectivePlanMode,
       }),
-    [activeScene.sceneNumber, onlyRollFilter],
+    [activeScene.sceneNumber, onlyRollFilter, effectivePlanMode],
   );
+
+  const refreshAutopilotServerState = async (sceneNum: number, mode: PlanMode) => {
+    try {
+      const resp = await fetch(`/api/autopilot/state?scene=${sceneNum}&planMode=${mode}`);
+      const data = resp.ok ? await resp.json() : null;
+      if (data?.ok) {
+        setAutopilotServerState({
+          verifiedClipIds: Array.isArray(data.verifiedClipIds) ? data.verifiedClipIds : [],
+          missingOrInvalidClipIds: Array.isArray(data.missingOrInvalidClipIds)
+            ? data.missingOrInvalidClipIds
+            : [],
+          premiereReady: Boolean(data.premiereReady),
+        });
+      }
+    } catch {
+      setAutopilotServerState(null);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
     setOnlyRollFilter('');
     setPremiereExportStatus(null);
-    fetch(`/api/autopilot/state?scene=${activeScene.sceneNumber}`)
+    fetch(`/api/autopilot/state?scene=${activeScene.sceneNumber}&planMode=${effectivePlanMode}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!cancelled && data?.ok) {
@@ -402,7 +436,7 @@ export function MovieDirectorView({
     return () => {
       cancelled = true;
     };
-  }, [activeScene.sceneNumber]);
+  }, [activeScene.sceneNumber, effectivePlanMode]);
 
   const validationsByCutId = useMemo(() => {
     const map: Record<string, ReturnType<typeof validateAndCompileCutPrompt>> = {};
@@ -472,8 +506,8 @@ export function MovieDirectorView({
 
   async function handleGenerateStage1Keyframe(cut: CutAnimationSpec, compiledPrompt: string) {
     const cutKey = `${activeScene.sceneNumber}:${cut.cutId}`;
-    const sceneDir = `scene_${String(activeScene.sceneNumber).padStart(3, '0')}`;
-    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber);
+    const scFolder = `SC_${String(activeScene.sceneNumber).padStart(3, '0')}`;
+    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber, { codec: autopilotCodec });
     const referenceFilePaths = [
       refs.roomFilePath,
       ...refs.characterFilePaths,
@@ -489,7 +523,8 @@ export function MovieDirectorView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sceneDir,
+          sceneNumber: activeScene.sceneNumber,
+          sceneDir: scFolder,
           cutId: cut.cutId,
           prompt: `${cut.frame0PlateRule} ${compiledPrompt}`,
           referenceFilePaths,
@@ -526,8 +561,8 @@ export function MovieDirectorView({
 
   async function handleGenerateStage2Video(cut: CutAnimationSpec, compiledPrompt: string) {
     const cutKey = `${activeScene.sceneNumber}:${cut.cutId}`;
-    const sceneDir = `scene_${String(activeScene.sceneNumber).padStart(3, '0')}`;
-    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber);
+    const scFolder = `SC_${String(activeScene.sceneNumber).padStart(3, '0')}`;
+    const refs = resolveCutReferenceFiles(cut, activeScene.sceneNumber, { codec: autopilotCodec });
     setRenderBusyByCut((prev) => ({ ...prev, [cutKey]: 'video' }));
     setRenderStateByCut((prev) => ({
       ...prev,
@@ -538,10 +573,13 @@ export function MovieDirectorView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sceneDir,
+          sceneNumber: activeScene.sceneNumber,
+          sceneDir: scFolder,
           cutId: cut.cutId,
           compiledPrompt,
           imageReferences: [refs.keyframeFilePath],
+          codec: autopilotCodec,
+          planMode: effectivePlanMode,
         }),
       });
       const data = await resp.json();
@@ -554,10 +592,11 @@ export function MovieDirectorView({
           ...prev[cutKey],
           clipMediaUrl: data.mediaUrl,
           clipDownloadUrl: data.downloadUrl,
-          clipNote: `${data.clipPath} · 1 image_reference enforced (${Math.round((data.byteLength ?? 0) / 1024)} KB)`,
+          clipNote: `${data.clipPath} · 1 image_reference enforced (${Math.round((data.byteLength ?? 0) / 1024)} KB · temp purged)`,
           error: null,
         },
       }));
+      await refreshAutopilotServerState(activeScene.sceneNumber, effectivePlanMode);
     } catch (err) {
       setRenderStateByCut((prev) => ({
         ...prev,
@@ -582,9 +621,9 @@ export function MovieDirectorView({
   const scenePad3 = String(activeScene.sceneNumber).padStart(3, '0');
   const pythonCliCommand =
     effectivePlanMode === 'COVERAGE_REELS'
-      ? `python3 public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --plan-mode COVERAGE_REELS --export-edl scene_${scenePad3}_edl.json`
-      : `python3 public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --export-manifest scene_${scenePad3}_manifest.json`;
-  const pythonEdlMasterCliCommand = `python3 public/flores_animation_pipeline.py --edl scene_${scenePad3}_edl.json --output scene_${scenePad3}_master_4k24.mp4`;
+      ? `python3 -B public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --plan-mode COVERAGE_REELS --export-edl SC${scenePad3}_edl.json`
+      : `python3 -B public/flores_animation_pipeline.py --scene ${activeScene.sceneNumber} --plan-mode INTERCUT_TIMELINE --export-manifest SC${scenePad3}_manifest.json`;
+  const pythonEdlMasterCliCommand = `python3 -B public/flores_animation_pipeline.py --edl SC${scenePad3}_edl.json --output SC${scenePad3}_master_4k24.mp4`;
 
   const jumpToScene = (sceneNumber: number) => {
     setSelectedSceneNum(sceneNumber);
@@ -665,13 +704,13 @@ export function MovieDirectorView({
   };
 
   const handleDownloadEdlJson = () => {
-    const blob = new Blob([JSON.stringify(activeCoverageReels.edl, null, 2)], {
+    const blob = new Blob([JSON.stringify(activeSceneEdl, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `scene_${scenePad3}_edl.json`;
+    link.download = `SC${scenePad3}_edl.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -744,7 +783,7 @@ export function MovieDirectorView({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `scene_${scenePad3}_shot_decisions.json`;
+    link.download = `SC${scenePad3}_shot_decisions.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -752,14 +791,20 @@ export function MovieDirectorView({
   };
 
   const autopilotCliCommand = onlyRollFilter
-    ? `python3 -B public/flores_animation_pipeline.py --render-scene ${activeScene.sceneNumber} --only-roll ${onlyRollFilter} --resume`
-    : `npm run scene:prep -- --scene ${activeScene.sceneNumber} && npm run scene:render -- ${activeScene.sceneNumber}`;
+    ? `python3 -B public/flores_animation_pipeline.py --render-scene ${activeScene.sceneNumber} --plan-mode ${effectivePlanMode} --codec ${autopilotCodec} --only-roll ${onlyRollFilter} --resume`
+    : `npm run scene:prep -- --scene ${activeScene.sceneNumber} --plan-mode ${effectivePlanMode} && npm run scene:render -- ${activeScene.sceneNumber} --plan-mode ${effectivePlanMode} --codec ${autopilotCodec}`;
 
   const handleCopyAutopilotCli = async () => {
     try {
       await navigator.clipboard.writeText(autopilotCliCommand);
       setCopiedAutopilotCmd(true);
-      window.setTimeout(() => setCopiedAutopilotCmd(false), 1800);
+      if (copyAutopilotCliTimerRef.current !== null) {
+        window.clearTimeout(copyAutopilotCliTimerRef.current);
+      }
+      copyAutopilotCliTimerRef.current = window.setTimeout(() => {
+        setCopiedAutopilotCmd(false);
+        copyAutopilotCliTimerRef.current = null;
+      }, 1800);
     } catch {
       setCopiedAutopilotCmd(false);
     }
@@ -780,7 +825,7 @@ export function MovieDirectorView({
   const handleDownloadCmxEdl = () => {
     triggerTextDownload(
       `SC${scenePad3}_CMX3600.edl`,
-      buildCmx3600EdlText(activeCoverageReels.edl, autopilotCodec),
+      buildCmx3600EdlText(activeSceneEdl, autopilotCodec),
       'text/plain',
     );
   };
@@ -788,9 +833,74 @@ export function MovieDirectorView({
   const handleDownloadMarkersCsv = () => {
     triggerTextDownload(
       `SC${scenePad3}_Premiere_Markers.csv`,
-      buildPremiereMarkersCsv(activeCoverageReels.edl),
+      buildPremiereMarkersCsv(activeSceneEdl),
       'text/csv',
     );
+  };
+
+  const handlePrepAutopilotScene = async () => {
+    setPremiereExportStatus(null);
+    try {
+      const resp = await fetch('/api/autopilot/prep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneNumber: activeScene.sceneNumber,
+          planMode: effectivePlanMode,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        setPremiereExportStatus({
+          ok: false,
+          message: data?.error ?? 'Scene preflight ledger initialization failed.',
+        });
+        return;
+      }
+      await refreshAutopilotServerState(activeScene.sceneNumber, effectivePlanMode);
+      setPremiereExportStatus({
+        ok: true,
+        message: `Initialized ${data.routes?.sceneCheckpointFile} & 00_PROJECT_STATE ledgers for Scene ${scenePad3} (${data.planMode}).`,
+      });
+    } catch {
+      setPremiereExportStatus({
+        ok: false,
+        message: 'Could not reach local Autopilot prep endpoint.',
+      });
+    }
+  };
+
+  const handleAdvanceNextScene = async () => {
+    setPremiereExportStatus(null);
+    try {
+      const resp = await fetch('/api/autopilot/next-scene', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneNumber: activeScene.sceneNumber,
+          planMode: effectivePlanMode,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.ok) {
+        setPremiereExportStatus({
+          ok: false,
+          message: data?.error ?? 'Failed to advance active scene pointer.',
+        });
+        return;
+      }
+      setSelectedSceneNum(data.nextSceneNumber);
+      setFocusedCutId(null);
+      setPremiereExportStatus({
+        ok: true,
+        message: `Advanced 00_PROJECT_STATE currentSceneNumber -> Scene ${String(data.nextSceneNumber).padStart(3, '0')}.`,
+      });
+    } catch {
+      setPremiereExportStatus({
+        ok: false,
+        message: 'Could not reach local Autopilot next-scene endpoint.',
+      });
+    }
   };
 
   const handleExportPremiereServerPackage = async () => {
@@ -802,6 +912,7 @@ export function MovieDirectorView({
         body: JSON.stringify({
           sceneNumber: activeScene.sceneNumber,
           codec: autopilotCodec,
+          planMode: effectivePlanMode,
         }),
       });
       const data = await resp.json();
@@ -817,6 +928,7 @@ export function MovieDirectorView({
       if (typeof data.xmlContent === 'string' && typeof data.xmlFilename === 'string') {
         triggerTextDownload(data.xmlFilename, data.xmlContent, 'application/xml');
       }
+      await refreshAutopilotServerState(activeScene.sceneNumber, effectivePlanMode);
       setPremiereExportStatus({
         ok: true,
         message: `Exported ${data.xmlFilename} (Start TC ${data.sceneStartTimecode}) + CMX3600 + OTIO + Markers to ${data.premiereDir} (${data.verifiedClipCount} verified 4K/15s/24fps clips).`,
@@ -838,6 +950,7 @@ export function MovieDirectorView({
         body: JSON.stringify({
           sceneNumbers: [activeScene.sceneNumber],
           codec: autopilotCodec,
+          planMode: effectivePlanMode,
         }),
       });
       const data = await resp.json();
@@ -1687,6 +1800,13 @@ export function MovieDirectorView({
                   </label>
                   <button
                     type="button"
+                    onClick={handlePrepAutopilotScene}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap"
+                  >
+                    Prep SC{scenePad3} Ledgers
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleExportPremiereServerPackage}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
                   >
@@ -1714,6 +1834,13 @@ export function MovieDirectorView({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
                   >
                     Download Markers .csv
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAdvanceNextScene}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    Advance Next Scene
                   </button>
                 </div>
 
@@ -1770,7 +1897,7 @@ export function MovieDirectorView({
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Export scene_{scenePad3}_edl.json
+                        Export SC{scenePad3}_edl.json
                       </button>
                     </div>
                   </div>
@@ -1804,6 +1931,17 @@ export function MovieDirectorView({
                             {reel.clips.map((clip: CoverageReelClipSpec) => {
                               const val = validationsByCutId[clip.cutSpec.cutId];
                               const isExp = Boolean(expandedPromptCutIds[clip.cutSpec.cutId]);
+                              const resolvedClipRefs = resolveCutReferenceFiles(
+                                clip.cutSpec,
+                                activeScene.sceneNumber,
+                                { codec: autopilotCodec },
+                              );
+                              const codecExt = getCodecContainerExtension(autopilotCodec);
+                              const cutKey = `${activeScene.sceneNumber}:${clip.cutSpec.cutId}`;
+                              const busyStage = renderBusyByCut[cutKey] ?? null;
+                              const renderInfo = renderStateByCut[cutKey];
+                              const compiledPromptText =
+                                val?.compiledPrompt ?? clip.cutSpec.actionPrompt;
                               return (
                                 <div
                                   key={clip.clipId}
@@ -1835,8 +1973,74 @@ export function MovieDirectorView({
                                   </div>
 
                                   <div className="text-[11px] font-mono text-slate-500">
-                                    Target MP4: {clip.clipFile} · Frame-0 Ref: {clip.imageReferences[0]}
+                                    Target 4K Roll ({autopilotCodec}): {resolvedClipRefs.renderedClipFilePath} · Frame-0 Ref: {resolvedClipRefs.keyframeFilePath}
                                   </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={busyStage !== null}
+                                      onClick={() =>
+                                        handleGenerateStage1Keyframe(clip.cutSpec, compiledPromptText)
+                                      }
+                                      className="px-2.5 py-1 rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 font-medium text-[11px]"
+                                    >
+                                      {busyStage === 'keyframe'
+                                        ? 'Generating Frame-0...'
+                                        : `Stage 1: Frame-0 (${clip.clipId}.png)`}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyStage !== null}
+                                      onClick={() =>
+                                        handleGenerateStage2Video(clip.cutSpec, compiledPromptText)
+                                      }
+                                      className="px-2.5 py-1 rounded bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 font-medium text-[11px]"
+                                    >
+                                      {busyStage === 'video'
+                                        ? 'Rendering 4K Roll...'
+                                        : `Stage 2: Render 4K/15s (${codecExt})`}
+                                    </button>
+                                    {renderInfo?.clipDownloadUrl && (
+                                      <a
+                                        href={renderInfo.clipDownloadUrl}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 font-medium text-[11px]"
+                                      >
+                                        <Download className="w-3 h-3" />
+                                        Download {clip.clipId}{codecExt}
+                                      </a>
+                                    )}
+                                  </div>
+
+                                  {renderInfo?.error && (
+                                    <p className="text-xs text-rose-700 font-medium" role="alert">
+                                      {renderInfo.error}
+                                    </p>
+                                  )}
+                                  {renderInfo?.keyframeNote && (
+                                    <p className="text-[11px] font-mono text-emerald-700">
+                                      {renderInfo.keyframeNote}
+                                    </p>
+                                  )}
+                                  {renderInfo?.keyframeMediaUrl && (
+                                    <img
+                                      src={renderInfo.keyframeMediaUrl}
+                                      alt={`Stage 1 Frame-0 keyframe for clip ${clip.clipId}`}
+                                      className="w-full max-w-md rounded border border-slate-200 aspect-video object-cover"
+                                    />
+                                  )}
+                                  {renderInfo?.clipNote && (
+                                    <p className="text-[11px] font-mono text-indigo-700">
+                                      {renderInfo.clipNote}
+                                    </p>
+                                  )}
+                                  {renderInfo?.clipMediaUrl && (
+                                    <video
+                                      src={renderInfo.clipMediaUrl}
+                                      controls
+                                      className="w-full max-w-md rounded border border-slate-200 aspect-video bg-black"
+                                    />
+                                  )}
 
                                   {clip.threeStageArc && (
                                     <div className="text-[11px] text-indigo-900 bg-indigo-50/70 border border-indigo-100 rounded px-2.5 py-1.5">
@@ -1879,7 +2083,7 @@ export function MovieDirectorView({
                                     </button>
                                     {isExp && (
                                       <div className="mt-2 p-2.5 bg-slate-50 border border-slate-200 rounded font-mono text-[11px] text-slate-700 leading-relaxed">
-                                        {val?.compiledPrompt ?? clip.cutSpec.actionPrompt}
+                                        {compiledPromptText}
                                       </div>
                                     )}
                                   </div>
@@ -1898,7 +2102,7 @@ export function MovieDirectorView({
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div>
                       <h4 className="text-base font-semibold text-slate-900">
-                        Straight-Cut Intercut EDL (<code className="font-mono text-sm">scene_{scenePad3}_edl.json</code>) · {activeCoverageReels.edl.events.length} Frame-Exact 1/24s Slices
+                        Straight-Cut Intercut EDL (<code className="font-mono text-sm">SC{scenePad3}_edl.json</code>) · {activeCoverageReels.edl.events.length} Frame-Exact 1/24s Slices
                       </h4>
                       <p className="text-xs text-slate-600">
                         Assembled Duration: <span className="font-mono font-semibold">{activeCoverageReels.edl.totalDurationSec.toFixed(3)}s</span> at <span className="font-mono">3840x2160 @ 24fps</span> · Pacing: <span className="font-mono font-semibold">{activeCoverageReels.edl.scenePacingMode}</span> ({activeCoverageReels.edl.targetSliceDurationRangeSec[0].toFixed(1)}s–{activeCoverageReels.edl.targetSliceDurationRangeSec[1].toFixed(1)}s target slices · 6–12f handles).
@@ -2323,7 +2527,9 @@ export function MovieDirectorView({
                         const resolvedRefs = resolveCutReferenceFiles(
                           shot.cutSpec,
                           activeScene.sceneNumber,
+                          { codec: autopilotCodec },
                         );
+                        const codecExt = getCodecContainerExtension(autopilotCodec);
                         const cutKey = `${activeScene.sceneNumber}:${shot.cutId}`;
                         const busyStage = renderBusyByCut[cutKey] ?? null;
                         const renderInfo = renderStateByCut[cutKey];
@@ -2373,7 +2579,9 @@ export function MovieDirectorView({
                                   {resolvedRefs.characterFilePaths.join(', ') || 'None'}
                                 </div>
                                 <div>
-                                  <span className="text-slate-800 font-semibold">Target Clip MP4:</span>{' '}
+                                  <span className="text-slate-800 font-semibold">
+                                    Target 4K Roll ({autopilotCodec}):
+                                  </span>{' '}
                                   {resolvedRefs.renderedClipFilePath}
                                 </div>
                               </div>
@@ -2401,7 +2609,7 @@ export function MovieDirectorView({
                                 >
                                   {busyStage === 'video'
                                     ? 'Rendering Stage 2 Veo Clip...'
-                                    : 'Stage 2: Render 15s Veo Clip (1 Keyframe Ref -> .mp4)'}
+                                    : `Stage 2: Render 15s Veo Clip (1 Keyframe Ref -> ${codecExt})`}
                                 </button>
                                 {renderInfo?.clipDownloadUrl && (
                                   <a
@@ -2409,7 +2617,7 @@ export function MovieDirectorView({
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 font-medium text-xs"
                                   >
                                     <Download className="w-3.5 h-3.5" />
-                                    Download {shot.cutId}.mp4
+                                    Download {shot.cutId}{codecExt}
                                   </a>
                                 )}
                               </div>

@@ -13,7 +13,11 @@ import {
   resolveRoomReferencePath,
 } from './referenceManifest';
 import { assertLinearChronologicalOrder } from './pipelineRules';
-import { compileSceneShotList } from './cinematographyCompiler';
+import {
+  type PlanMode,
+  compileSceneShotList,
+  resolveDefaultPlanMode,
+} from './cinematographyCompiler';
 
 export type AssetReuseStatus = 'REUSED_LOCKED' | 'DELTA_TO_GENERATE';
 
@@ -39,6 +43,7 @@ export interface SceneAssetResolution {
   sceneTitle: string;
   slugline: string;
   locationKey: string;
+  planMode: PlanMode;
   room: ResolvedAssetDelta;
   characters: ResolvedAssetDelta[];
   props: ResolvedAssetDelta[];
@@ -62,6 +67,8 @@ export function resolveSceneAssetReuse(params: {
   approvedScenes?: Record<string, ApprovedSceneLockSpec>;
   existingFilePaths?: Iterable<string>;
   allowCutIns?: boolean;
+  planMode?: PlanMode;
+  driveRoot?: string;
 }): SceneAssetResolution {
   const scene = resolveScreenplaySceneByNumber(params.sceneNumber);
   const locationKey = scene.locationKey;
@@ -168,8 +175,16 @@ export function resolveSceneAssetReuse(params: {
   const reusedLockedCount = allDeltas.filter((d) => d.status === 'REUSED_LOCKED').length;
   const deltaToGenerateCount = allDeltas.filter((d) => d.status === 'DELTA_TO_GENERATE').length;
 
-  const sceneDir = `scene_${String(scene.sceneNumber).padStart(3, '0')}`;
-  const cuts = compileSceneShotList(scene.sceneNumber, {}, params.allowCutIns ?? false);
+  const pad3 = String(scene.sceneNumber).padStart(3, '0');
+  const scFolder = `SC_${pad3}`;
+  const dRoot = (params.driveRoot?.trim() || 'production_drive').replace(/\/+$/, '');
+  const effectivePlanMode = params.planMode ?? resolveDefaultPlanMode(scene);
+  const cuts = compileSceneShotList(
+    scene.sceneNumber,
+    {},
+    params.allowCutIns ?? false,
+    { planMode: effectivePlanMode },
+  );
   const linearQueueCutIds = cuts.map((c) => c.cutId);
   assertLinearChronologicalOrder(linearQueueCutIds);
 
@@ -178,7 +193,7 @@ export function resolveSceneAssetReuse(params: {
     cutId: cut.cutId,
     title: cut.title,
     singleKeyframeRef: cut.singleKeyframeRef,
-    outputClipPath: `renders/${sceneDir}/clips/${cut.cutId}.mp4`,
+    outputClipPath: `${dRoot}/${scFolder}/03_RAW_15S_4K_ROLLS/${cut.cutId}.mov`,
   }));
 
   return {
@@ -186,6 +201,7 @@ export function resolveSceneAssetReuse(params: {
     sceneTitle: scene.title,
     slugline: scene.slugline,
     locationKey,
+    planMode: effectivePlanMode,
     room: roomDelta,
     characters,
     props,

@@ -5,8 +5,8 @@
     "currentSceneNumber": 3,
     "lockedScenes": [1, 2]
   },
-  "keyframePathTemplate": "renders/{sceneDir}/keyframes/{cutId}.png",
-  "clipPathTemplate": "renders/{sceneDir}/clips/{cutId}.mp4",
+  "keyframePathTemplate": "production_drive/{scFolder}/02_KEYFRAMES/{cutId}.png",
+  "clipPathTemplate": "production_drive/{scFolder}/03_RAW_15S_4K_ROLLS/{cutId}.mov",
   "rooms": {
     "fh-freddie-bedroom-4walls-01": {
       "filePath": "public/references/rooms/fh-freddie-bedroom-4walls-01.png",
@@ -829,71 +829,71 @@
   },
   "keyframes": {
     "fh-freddie-bedroom-master": {
-      "filePath": "renders/scene_001/keyframes/00.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/00.png",
       "cutId": "00"
     },
     "fh-cut01-charcoal-tip": {
-      "filePath": "renders/scene_001/keyframes/01.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/01.png",
       "cutId": "01"
     },
     "fh-cut02-overhead-drawing": {
-      "filePath": "renders/scene_001/keyframes/02.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/02.png",
       "cutId": "02"
     },
     "fh-cut03-studies-hand": {
-      "filePath": "renders/scene_001/keyframes/03.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/03.png",
       "cutId": "03"
     },
     "fh-cut04-kneaded-eraser": {
-      "filePath": "renders/scene_001/keyframes/04.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/04.png",
       "cutId": "04"
     },
     "fh-cut05-sneeze": {
-      "filePath": "renders/scene_001/keyframes/05.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/05.png",
       "cutId": "05"
     },
     "fh-cut06-floor-toss": {
-      "filePath": "renders/scene_001/keyframes/06.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/06.png",
       "cutId": "06"
     },
     "fh-window-pov-01": {
-      "filePath": "renders/scene_001/keyframes/07.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/07.png",
       "cutId": "07"
     },
     "fh-cut08-unplugged-ac": {
-      "filePath": "renders/scene_001/keyframes/08.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/08.png",
       "cutId": "08"
     },
     "fh-cut09-nightstand-meds": {
-      "filePath": "renders/scene_001/keyframes/09.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/09.png",
       "cutId": "09"
     },
     "fh-mamas-bedroom-packing": {
-      "filePath": "renders/scene_001/keyframes/10A.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/10A.png",
       "cutId": "10A"
     },
     "fh-cut10b-irene-calling": {
-      "filePath": "renders/scene_001/keyframes/10B.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/10B.png",
       "cutId": "10B"
     },
     "fh-cut10c-doorway-hall": {
-      "filePath": "renders/scene_001/keyframes/10C.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/10C.png",
       "cutId": "10C"
     },
     "fh-cut10d-hallway-boombox": {
-      "filePath": "renders/scene_001/keyframes/10D.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/10D.png",
       "cutId": "10D"
     },
     "fh-cut11a-sisters-room": {
-      "filePath": "renders/scene_001/keyframes/11A.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/11A.png",
       "cutId": "11A"
     },
     "fh-cut11b-pilot-snoopy": {
-      "filePath": "renders/scene_001/keyframes/11B.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/11B.png",
       "cutId": "11B"
     },
     "fh-cut12-freddie-wry-smile": {
-      "filePath": "renders/scene_001/keyframes/12.png",
+      "filePath": "production_drive/SC_001/02_KEYFRAMES/12.png",
       "cutId": "12"
     }
   }

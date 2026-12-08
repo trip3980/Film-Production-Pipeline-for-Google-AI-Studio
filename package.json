@@ -10,7 +10,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist renders public/__pycache__ tests/__pycache__ .playwright-cli",
+    "clean": "rm -rf dist renders production_drive __pycache__ public/__pycache__ tests/__pycache__ .playwright-cli",
     "lint": "tsc --noEmit",
     "scene:status": "python3 -B public/flores_animation_pipeline.py --status",
     "scene:prep": "python3 -B public/flores_animation_pipeline.py --prep",
@@ -18,7 +18,7 @@
     "scene:premiere": "python3 -B public/flores_animation_pipeline.py --premiere",
     "scene:assembly": "python3 -B public/flores_animation_pipeline.py --feature-assembly",
     "scene:next": "python3 -B public/flores_animation_pipeline.py --next-scene",
-    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts src/lib/referenceSheetEngine.test.ts src/lib/premiereAndBatch.test.ts && python3 -B -m unittest discover -s tests -v"
+    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts src/lib/referenceSheetEngine.test.ts src/lib/premiereAndBatch.test.ts src/lib/serverSecurity.test.ts && python3 -B -m unittest discover -s tests -v"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

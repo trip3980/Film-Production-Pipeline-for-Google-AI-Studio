@@ -23,10 +23,10 @@ To keep your personal computer's SSD completely light across all 135 scenes of *
 |---|---|---|
 | Global State Ledgers | `00_PROJECT_STATE/{production_state,director_lessons,systemic_bug_escalations}.json` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/00_PROJECT_STATE/` |
 | Feature Master Timeline | `00_FEATURE_ASSEMBLY/FEATURE_ASSEMBLY_24fps.xml` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/00_FEATURE_ASSEMBLY/` |
-| Stage 1 Keyframes | `SC_NNN/02_KEYFRAMES/<cutId>_frame0.png` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/scene_NNN/keyframes/` |
-| Stage 2 4K/15s ProRes LT Rolls | `SC_NNN/03_RAW_15S_4K_ROLLS/<cutId>.mov` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/scene_NNN/clips/` |
-| Per-Scene Premiere Timeline | `SC_NNN/04_PREMIERE/SC<NNN>_Premiere_Timeline_24fps.xml` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/scene_NNN/premiere/` |
-| Scene Audio Stems | `SC_NNN/05_AUDIO_STEMS/{SC<NNN>_*_VO,SC<NNN>_room_tone_foley,SC<NNN>_score_music}.wav` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/scene_NNN/stems/` |
+| Stage 1 Keyframes | `SC_NNN/02_KEYFRAMES/<cutId>.png` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/SC_NNN/02_KEYFRAMES/` |
+| Stage 2 4K/15s ProRes LT Rolls | `SC_NNN/03_RAW_15S_4K_ROLLS/<cutId>.mov` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/SC_NNN/03_RAW_15S_4K_ROLLS/` |
+| Per-Scene Premiere Timeline | `SC_NNN/04_PREMIERE/SC<NNN>_Premiere_Timeline_24fps.xml` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/SC_NNN/04_PREMIERE/` |
+| Scene Audio Stems | `SC_NNN/05_AUDIO_STEMS/{SC<NNN>_*_VO,SC<NNN>_room_tone_foley,SC<NNN>_score_music}.wav` | `gs://${FLORES_GCS_BUCKET}/${FLORES_GCS_PREFIX}/SC_NNN/05_AUDIO_STEMS/` |
 
 ---
 

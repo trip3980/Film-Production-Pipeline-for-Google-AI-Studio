@@ -17,7 +17,7 @@ import {
   computeFileSha256,
   executeZeroLocalBloatUploadAndPurge,
 } from './cloudDrivePurgeRunner.ts';
-import { compileSceneCoverageReels } from './cinematographyCompiler.ts';
+import { buildCanonicalSceneEdl, compileSceneCoverageReels } from './cinematographyCompiler.ts';
 import type { VideoFfprobeMetadata } from './pipelineRules.ts';
 import {
   buildFeatureAssemblyXmemlXml,
@@ -48,10 +48,11 @@ test('Phase 3 BatchRenderOrchestrator enforces sequential concurrency=1, 5-step 
     driveRoot: 'my_drive',
   });
   assert.equal(routes.productionStateFile, 'my_drive/00_PROJECT_STATE/production_state.json');
-  assert.equal(routes.sceneCheckpointFile, 'my_drive/scene_003/scene_checkpoint.json');
-  assert.equal(routes.sceneRootGcs, 'gs://flores-test-bucket/flores-prod/scene_003');
+  assert.equal(routes.sceneCheckpointFile, 'my_drive/SC_003/scene_checkpoint.json');
+  assert.equal(routes.sceneRootGcs, 'gs://flores-test-bucket/flores-prod/SC_003');
   assert.equal(routes.driveStreamPolicy, 'STREAM_FILES_NEVER_MIRROR');
   assert.equal(routes.scFolder, 'SC_003');
+  assert.equal(routes.keyframesDir, 'my_drive/SC_003/02_KEYFRAMES');
   assert.equal(routes.rawRollsDir, 'my_drive/SC_003/03_RAW_15S_4K_ROLLS');
   assert.equal(routes.scPremiereDir, 'my_drive/SC_003/04_PREMIERE');
   assert.equal(routes.audioStemsDir, 'my_drive/SC_003/05_AUDIO_STEMS');
@@ -59,10 +60,15 @@ test('Phase 3 BatchRenderOrchestrator enforces sequential concurrency=1, 5-step 
   assert.equal(routes.premiereProductionName, 'The_Me_Inside_of_Me_Production');
   assert.equal(routes.sceneProjectName, 'SC003.prproj');
 
+  const edl3 = buildCanonicalSceneEdl(3);
+  assert.equal(edl3.planMode, 'INTERCUT_TIMELINE');
+  assert.equal(edl3.events[0].clipId, 'S003-01');
+
   const initialPlan = planSequentialBatchQueue({ sceneNumber: 3, batchSize: 2 });
   assert.equal(initialPlan.queuedRolls.length, 2);
   const firstRoll = initialPlan.queuedRolls[0].rollId;
   const secondRoll = initialPlan.queuedRolls[1].rollId;
+  assert.equal(edl3.events[0].clipId, firstRoll);
 
   const seenSteps: string[] = [];
   const firstRun = await executeSequentialBatchWithCheckpoint({

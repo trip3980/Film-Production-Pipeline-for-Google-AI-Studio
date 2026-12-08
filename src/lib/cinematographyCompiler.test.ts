@@ -23,6 +23,7 @@ import {
   LEGACY_COMPILED_MOVIE_CUTS,
   LEGACY_COMPILER_AUDIT,
   TOTAL_COMPILED_MOVIE_CUTS,
+  buildCanonicalSceneEdl,
   buildMovieCoverageAndRuntimeReport,
   buildSceneManifestObject,
   compileLegacyTemplateSceneShotList,
@@ -38,6 +39,7 @@ import {
   resolveScenePacingMode,
   sanitizeScreenplayTextForLocked2D,
 } from './cinematographyCompiler';
+import { planSequentialBatchQueue } from './batchRenderOrchestrator';
 import { CelCadence, SpeechMode } from './pipelineRules';
 
 test('legacy compiler audit verifies exact 567 cut math (17 + 120x4 + 14x5) and 4-cut Scene 030 bottleneck', () => {
@@ -321,7 +323,7 @@ test('Scene 120 manifest separates OTIO multi-plate rawPlateCapacitySec from fin
       (c) =>
         c.referenceFiles?.roomFilePath.endsWith('.png') &&
         c.referenceFiles?.keyframeFilePath.endsWith('.png') &&
-        c.referenceFiles?.renderedClipFilePath.endsWith('.mp4'),
+        c.referenceFiles?.renderedClipFilePath.endsWith('.mov'),
     ),
   );
 });
@@ -336,7 +338,20 @@ test('reference_manifest.json resolves canonical rooms, character looks, props, 
       assert.ok(refs.characterFilePaths.every((p) => p.endsWith('.png')));
       assert.equal(refs.propFilePaths.length, cut.canonicalPropRefs.length);
       assert.ok(refs.keyframeFilePath.endsWith(`${cut.cutId}.png`));
-      assert.ok(refs.renderedClipFilePath.endsWith(`${cut.cutId}.mp4`));
+      assert.ok(refs.renderedClipFilePath.endsWith(`${cut.cutId}.mov`));
+    }
+  }
+
+  // Canonical queue/EDL parity check on both INTERCUT_TIMELINE (Scene 3) and COVERAGE_REELS (Scene 30)
+  for (const sNum of [3, 30]) {
+    const queuePlan = planSequentialBatchQueue({ sceneNumber: sNum });
+    const edlDoc = buildCanonicalSceneEdl(sNum);
+    const edlClipIds = new Set(edlDoc.events.map((e) => e.clipId));
+    for (const cid of edlClipIds) {
+      assert.ok(
+        queuePlan.assetResolution.linearQueueCutIds.includes(cid),
+        `Scene ${sNum} EDL clipId '${cid}' missing from sequential queue cut IDs`,
+      );
     }
   }
 });

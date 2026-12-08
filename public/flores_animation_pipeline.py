@@ -678,8 +678,11 @@ def _extract_manifest_file_path(entry: Any, fallback: str) -> str:
 def resolve_cut_reference_files(
     scene_or_cut: int | CutAnimationSpec,
     cut_or_scene: CutAnimationSpec | int = 1,
+    *,
+    drive_root: str | None = None,
+    codec: str = "prores_lt",
 ) -> dict[str, Any]:
-    """Maps symbolic room, character, prop, and keyframe IDs to real PNG/JPG paths."""
+    """Maps symbolic room, character, prop, and keyframe IDs to real PNG/JPG and SC_NNN paths."""
     if isinstance(scene_or_cut, CutAnimationSpec):
         cut = scene_or_cut
         scene_number = int(cut_or_scene)  # type: ignore[arg-type]
@@ -688,16 +691,35 @@ def resolve_cut_reference_files(
         if not isinstance(cut_or_scene, CutAnimationSpec):
             raise TypeError("Expected CutAnimationSpec in resolve_cut_reference_files")
         cut = cut_or_scene
-    scene_dir = f"scene_{scene_number:03d}"
+    pad3 = f"{scene_number:03d}"
+    scene_dir = f"scene_{pad3}"
+    sc_folder = f"SC_{pad3}"
+    droot = _sanitize_drive_root(
+        drive_root or os.environ.get("FLORES_DRIVE_ROOT") or "production_drive",
+        "production_drive",
+    ).rstrip("/")
+    clip_ext = ".mp4" if codec == "h264" else ".mov"
+
+    def _apply_tpl(tpl: str) -> str:
+        out = (
+            tpl.replace("{driveRoot}", droot)
+            .replace("{scFolder}", sc_folder)
+            .replace("{sceneDir}", scene_dir)
+            .replace("{cutId}", cut.cut_id)
+        )
+        if droot != "production_drive" and out.startswith("production_drive/"):
+            out = f"{droot}/{out[len('production_drive/'):]}"
+        return out
+
     rooms_map: Mapping[str, Any] = REFERENCE_MANIFEST.get("rooms", {})
     chars_map: Mapping[str, Any] = REFERENCE_MANIFEST.get("characters", {})
     props_map: Mapping[str, Any] = REFERENCE_MANIFEST.get("props", {})
     keyframes_map: Mapping[str, Any] = REFERENCE_MANIFEST.get("keyframes", {})
     kf_tpl: str = REFERENCE_MANIFEST.get(
-        "keyframePathTemplate", "renders/{sceneDir}/keyframes/{cutId}_frame0.png"
+        "keyframePathTemplate", "production_drive/{scFolder}/02_KEYFRAMES/{cutId}.png"
     )
     clip_tpl: str = REFERENCE_MANIFEST.get(
-        "clipPathTemplate", "renders/{sceneDir}/clips/{cutId}.mp4"
+        "clipPathTemplate", "production_drive/{scFolder}/03_RAW_15S_4K_ROLLS/{cutId}.mov"
     )
 
     room_file = _extract_manifest_file_path(
@@ -724,11 +746,14 @@ def resolve_cut_reference_files(
         }
         for ref_id in cut.canonical_prop_refs
     ]
-    keyframe_file = _extract_manifest_file_path(
-        keyframes_map.get(cut.single_keyframe_ref),
-        kf_tpl.format(sceneDir=scene_dir, cutId=cut.cut_id),
-    )
-    clip_file = clip_tpl.format(sceneDir=scene_dir, cutId=cut.cut_id)
+    explicit_kf = keyframes_map.get(cut.single_keyframe_ref)
+    if explicit_kf is not None:
+        keyframe_file = _apply_tpl(
+            _extract_manifest_file_path(explicit_kf, _apply_tpl(kf_tpl))
+        )
+    else:
+        keyframe_file = _apply_tpl(kf_tpl)
+    clip_file = re.sub(r"\.(mov|mp4)$", clip_ext, _apply_tpl(clip_tpl), flags=re.IGNORECASE)
     stage1_refs = [room_file] + [c["filePath"] for c in char_files] + [
         p["filePath"] for p in prop_files
     ]
@@ -737,6 +762,8 @@ def resolve_cut_reference_files(
     return {
         "sceneDir": scene_dir,
         "scene_dir": scene_dir,
+        "scFolder": sc_folder,
+        "sc_folder": sc_folder,
         "roomRefId": cut.canonical_room_ref,
         "room_ref_id": cut.canonical_room_ref,
         "roomFilePath": room_file,
@@ -1255,6 +1282,10 @@ def _normalize_speech_mode(mode: SpeechMode | str) -> SpeechMode:
     return mode if isinstance(mode, SpeechMode) else SpeechMode(str(mode))
 
 
+def _normalize_cel_cadence(cadence: CelCadence | str) -> CelCadence:
+    return cadence if isinstance(cadence, CelCadence) else CelCadence(str(cadence))
+
+
 def audit_scene_continuity(cuts: Sequence[CutAnimationSpec]) -> dict[str, list[str]]:
     scale_warnings: list[str] = []
     voice_warnings: list[str] = []
@@ -1526,8 +1557,8 @@ def compile_scene_coverage_reels_and_edl(
 
     master_clips: list[dict[str, Any]] = []
     master_clip_id = f"{prefix}-MASTER-C00"
-    master_clip_file = f"renders/scene_{pad3}/clips/{master_clip_id}.mp4"
-    master_kf = f"build/scenes/s{pad3}/keyframes/{master_clip_id.lower()}.png"
+    master_clip_file = f"production_drive/SC_{pad3}/03_RAW_15S_4K_ROLLS/{master_clip_id}.mov"
+    master_kf = f"production_drive/SC_{pad3}/02_KEYFRAMES/{master_clip_id}.png"
     master_cut = CutAnimationSpec(
         cut_id=master_clip_id,
         label=f"Scene {pad3} — Wide Master 3-Stage Roll ({loc.name})",
@@ -1580,8 +1611,8 @@ def compile_scene_coverage_reels_and_edl(
     secondary_master_clip_dict: dict[str, Any] | None = None
     if is_rapid_montage or pacing_mode == ScenePacingMode.CONTEMPLATIVE_HOLD:
         sec_clip_id = f"{prefix}-MASTER-C01"
-        sec_clip_file = f"renders/scene_{pad3}/clips/{sec_clip_id}.mp4"
-        sec_kf = f"build/scenes/s{pad3}/keyframes/{sec_clip_id.lower()}.png"
+        sec_clip_file = f"production_drive/SC_{pad3}/03_RAW_15S_4K_ROLLS/{sec_clip_id}.mov"
+        sec_kf = f"production_drive/SC_{pad3}/02_KEYFRAMES/{sec_clip_id}.png"
         sec_arc = (
             "Stage 1 (0.0s-5.0s): upbeat kinetic setup -> "
             "Stage 2 (5.0s-10.0s): brisk spree handoff or prop reveal -> "
@@ -1719,8 +1750,8 @@ def compile_scene_coverage_reels_and_edl(
         reel_clips: list[dict[str, Any]] = []
         for c_idx, ch in enumerate(chunks):
             clip_id = f"{prefix}-{speaker_id.upper()}-C{c_idx:02d}"
-            clip_file = f"renders/scene_{pad3}/clips/{clip_id}.mp4"
-            kf_ref = f"build/scenes/s{pad3}/keyframes/{clip_id.lower()}.png"
+            clip_file = f"production_drive/SC_{pad3}/03_RAW_15S_4K_ROLLS/{clip_id}.mov"
+            kf_ref = f"production_drive/SC_{pad3}/02_KEYFRAMES/{clip_id}.png"
             combined_spoken = " ".join(it["spoken_line"] for it in ch["items"])
             combined_action = sanitize_screenplay_text_for_locked_2d(
                 " ".join(it["action"] for it in ch["items"])
@@ -1807,8 +1838,8 @@ def compile_scene_coverage_reels_and_edl(
         for r_idx in range(reaction_count):
             clip_idx = len(reel_clips)
             clip_id = f"{prefix}-{speaker_id.upper()}-RX{r_idx + 1:02d}"
-            clip_file = f"renders/scene_{pad3}/clips/{clip_id}.mp4"
-            kf_ref = f"build/scenes/s{pad3}/keyframes/{clip_id.lower()}.png"
+            clip_file = f"production_drive/SC_{pad3}/03_RAW_15S_4K_ROLLS/{clip_id}.mov"
+            kf_ref = f"production_drive/SC_{pad3}/02_KEYFRAMES/{clip_id}.png"
             rx_arc = (
                 f"Stage 1 (0.0s-5.0s): {short_label} listens in guarded stillness -> "
                 f"Stage 2 (5.0s-10.0s): subtle brow/eye-line recognition shift -> "
@@ -2197,6 +2228,166 @@ def compile_scene_coverage_reels_and_edl(
     }
 
 
+def build_intercut_timeline_edl(
+    scene_query: int | str,
+    allow_cut_ins: bool = False,
+) -> dict[str, Any]:
+    """Builds a canonical 1/24s SceneEdlDocument from INTERCUT_TIMELINE cuts so queue IDs match EDL clipIds 1:1."""
+    scene = resolve_screenplay_scene(scene_query)
+    cuts = compile_scene_shot_list(
+        scene.scene_number,
+        allow_cut_ins=allow_cut_ins,
+        plan_mode=PlanMode.INTERCUT_TIMELINE,
+    )
+    pad3 = f"{scene.scene_number:03d}"
+    pacing_mode = resolve_scene_pacing_mode(scene)
+    editorial_lens = resolve_scene_editorial_lens(scene)
+    min_slice_sec, max_slice_sec = get_pacing_duration_bounds_sec(pacing_mode)
+
+    events: list[dict[str, Any]] = []
+    timeline_cursor = 0.0
+    reel_clips: list[dict[str, Any]] = []
+    clip_usage: dict[str, int] = {}
+
+    for idx, cut in enumerate(cuts):
+        clip_id = cut.cut_id
+        clip_file = f"production_drive/SC_{pad3}/03_RAW_15S_4K_ROLLS/{clip_id}.mov"
+        s_mode = _normalize_speech_mode(cut.speech_mode)
+        tier = _normalize_cutaway_tier(cut.cutaway_tier)
+        is_lip_sync = s_mode == SpeechMode.ONSCREEN_LIP_SYNC
+        is_vo = s_mode == SpeechMode.OFFSCREEN_VOICEOVER
+
+        if tier == CutawayTier.OPTIONAL_MOTIF:
+            slice_role = "motif_bridge"
+        elif pacing_mode in (ScenePacingMode.CRISIS_MONTAGE, ScenePacingMode.SPREE_MONTAGE):
+            slice_role = "crisis_fragment"
+        elif pacing_mode == ScenePacingMode.CONTEMPLATIVE_HOLD:
+            slice_role = "contemplative_hold"
+        elif is_lip_sync or is_vo:
+            slice_role = "spoken_turn"
+        else:
+            slice_role = "master_establish" if idx == 0 else "action_master"
+
+        words = _count_spoken_words(cut.spoken_line or "")
+        est_dur = max(3.5, words * 0.4 + 1.2)
+        in_sec = snap_to_frame_24(0.25)
+        dur = snap_to_frame_24(max(1.5, min(14.5, est_dur)))
+        out_sec = snap_to_frame_24(min(14.75, in_sec + dur))
+        actual_dur = snap_to_frame_24(out_sec - in_sec)
+        tl_in = snap_to_frame_24(timeline_cursor)
+        tl_out = snap_to_frame_24(tl_in + actual_dur)
+        timeline_cursor = tl_out
+
+        speaker_id: str | None = None
+        if s_mode != SpeechMode.SILENT:
+            vp = (cut.voice_profile_id or "").strip()
+            speaker_id = vp.split("_")[0] if vp else (scene.dialogue_speaker_key or "freddie")
+
+        arc_text = (
+            " -> ".join(f"{tb.window}: {tb.instruction}" for tb in cut.timed_beats)
+            if cut.timed_beats
+            else cut.action_prompt
+        )
+        reel_clips.append(
+            {
+                "clipIndex": idx,
+                "globalClipIndex": idx,
+                "clipId": clip_id,
+                "clipRole": "master_anchor",
+                "clipFile": clip_file,
+                "durationSec": 15.0,
+                "speechMode": s_mode.value,
+                "imageReferences": [cut.single_keyframe_ref],
+                "threeStageArc": arc_text,
+            }
+        )
+        clip_usage[clip_id] = clip_usage.get(clip_id, 0) + 1
+        events.append(
+            {
+                "editIndex": len(events),
+                "beatId": clip_id,
+                "sliceRole": slice_role,
+                "reelId": f"S{pad3}-INTERCUT",
+                "clipIndex": idx,
+                "globalClipIndex": idx,
+                "clipId": clip_id,
+                "clipFile": clip_file,
+                "inSec": in_sec,
+                "outSec": out_sec,
+                "durationSec": actual_dur,
+                "handleHeadFrames": 6,
+                "handleTailFrames": max(6, int(round((15.0 - out_sec) * 24))),
+                "timelineInSec": tl_in,
+                "timelineOutSec": tl_out,
+                "speakerId": speaker_id,
+                "speechMode": s_mode.value,
+                "spokenLine": cut.spoken_line,
+                "motionTighten": 1.0 if is_lip_sync else 1.08,
+                "celCadence": (
+                    CelCadence.ONES_24FPS.value
+                    if is_lip_sync
+                    else _normalize_cel_cadence(cut.recommended_cel_cadence).value
+                ),
+                "cutawayTier": tier.value,
+                "saySeeTrigger": cut.say_see_trigger,
+                "bridgePurpose": cut.bridge_purpose,
+                "referenceHighlightRef": cut.reference_highlight_ref,
+                "threeStageArc": arc_text,
+            }
+        )
+
+    return {
+        "version": PIPELINE_VERSION,
+        "pipeline": "Film Production Pipeline for Google AI Studio",
+        "planMode": PlanMode.INTERCUT_TIMELINE.value,
+        "scenePacingMode": pacing_mode.value,
+        "editorialLens": editorial_lens.value,
+        "targetSliceDurationRangeSec": [min_slice_sec, max_slice_sec],
+        "sceneNumber": scene.scene_number,
+        "slugline": scene.slugline,
+        "title": scene.title,
+        "fps": 24,
+        "resolution": "3840x2160",
+        "totalDurationSec": snap_to_frame_24(timeline_cursor),
+        "multiSliceClipIds": [cid for cid, cnt in clip_usage.items() if cnt >= 2],
+        "reels": [
+            {
+                "reelId": f"S{pad3}-INTERCUT",
+                "reelType": "WIDE_MASTER",
+                "speakerId": None,
+                "displayLabel": f"Intercut Timeline ({scene.title})",
+                "cameraSetupId": f"SETUP-S{pad3}-INTERCUT",
+                "shotScale": _normalize_scale(cuts[0].shot_scale).value if cuts else ShotScale.WIDE.value,
+                "composition": cuts[0].composition if cuts else "establishing_wide",
+                "clips": reel_clips,
+            }
+        ],
+        "events": events,
+    }
+
+
+def build_canonical_scene_edl(
+    scene_query: int | str,
+    *,
+    plan_mode: PlanMode | str | None = None,
+    allow_cut_ins: bool = False,
+) -> dict[str, Any]:
+    """Resolves the canonical EDL matching the active scene's PlanMode (COVERAGE_REELS or INTERCUT_TIMELINE)."""
+    scene = resolve_screenplay_scene(scene_query)
+    if plan_mode is not None:
+        effective_mode = (
+            plan_mode if isinstance(plan_mode, PlanMode) else PlanMode(str(plan_mode).strip().upper())
+        )
+    else:
+        effective_mode = resolve_default_plan_mode(scene)
+
+    if effective_mode == PlanMode.COVERAGE_REELS:
+        return compile_scene_coverage_reels_and_edl(
+            scene.scene_number, allow_cut_ins=allow_cut_ins
+        )["edl"]
+    return build_intercut_timeline_edl(scene.scene_number, allow_cut_ins=allow_cut_ins)
+
+
 def compile_scene_shot_list(
     scene_query: int | str,
     allow_cut_ins: bool = False,
@@ -2245,7 +2436,7 @@ def compile_scene_shot_list(
                 CutAnimationSpec(
                     cut_id=f"{prefix}-M{idx + 1:02d}",
                     label=f"{scene.title} — Crisis Fragment {idx + 1}",
-                    single_keyframe_ref=f"{prefix.lower()}-m{idx + 1:02d}-frame0",
+                    single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-M{idx + 1:02d}.png",
                     action_prompt=(
                         f"Locked {SCALE_TO_LENS_MM[sc]} {sc.value.replace('_', '-')} Flight 245 cabin crisis shot keeping figures and props in frame. "
                         f"{b_clean} Continuous 3-stage progression: {arc_note}."
@@ -2287,7 +2478,7 @@ def compile_scene_shot_list(
         CutAnimationSpec(
             cut_id=f"{prefix}-A",
             label=f"{scene.title} — Establishing Geography",
-            single_keyframe_ref=f"{prefix.lower()}-a-frame0",
+            single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-A.png",
             action_prompt=(
                 f"Locked {s_a.value.replace('_', '-')} shot inside {loc.name} ({scene.era}). "
                 f"{est_clean} Visual anchor: {sanitize_screenplay_text_for_locked_2d(loc.visual_anchor)}."
@@ -2312,7 +2503,7 @@ def compile_scene_shot_list(
         CutAnimationSpec(
             cut_id=f"{prefix}-B",
             label=f"{scene.title} — Staging & Blocking",
-            single_keyframe_ref=f"{prefix.lower()}-b-frame0",
+            single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-B.png",
             action_prompt=(
                 f"Locked {s_b.value.replace('_', '-')} {comp_b.replace('_', '-')} in {loc.name}. "
                 f"{act_clean}"
@@ -2350,7 +2541,7 @@ def compile_scene_shot_list(
                 if allow_cut_ins
                 else f"{scene.title} — Prop-Integrated Performance"
             ),
-            single_keyframe_ref=f"{prefix.lower()}-c-frame0",
+            single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-C.png",
             action_prompt=prop_framing_clause,
             framing_lens=SCALE_TO_LENS_MM[s_c],
             shot_scale=s_c,
@@ -2395,7 +2586,7 @@ def compile_scene_shot_list(
         CutAnimationSpec(
             cut_id=f"{prefix}-D",
             label=f"{scene.title} — Key Turn & Reaction",
-            single_keyframe_ref=f"{prefix.lower()}-d-frame0",
+            single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-D.png",
             action_prompt=(
                 f"Locked {s_d.value.replace('_', '-')} {comp_d.replace('_', '-')} inside {loc.name} holding on "
                 f"facial micro-acting, posture shift, and eye-line reaction across the beat."
@@ -2422,7 +2613,7 @@ def compile_scene_shot_list(
             CutAnimationSpec(
                 cut_id=f"{prefix}-E",
                 label=f"{scene.title} — Closing Button Hold",
-                single_keyframe_ref=f"{prefix.lower()}-e-frame0",
+                single_keyframe_ref=f"production_drive/SC_{scene.scene_number:03d}/02_KEYFRAMES/{prefix}-E.png",
                 action_prompt=(
                     f"Locked {s_e.value.replace('_', '-')} closing hold in {loc.name}. {close_clean}"
                 ),
@@ -3117,6 +3308,8 @@ def resolve_scene_asset_reuse(
     approved_scenes: Mapping[str, Mapping[str, Any]] | None = None,
     existing_file_paths: Sequence[str] | None = None,
     allow_cut_ins: bool = False,
+    plan_mode: PlanMode | str | None = None,
+    drive_root: str | None = None,
 ) -> dict[str, Any]:
     """Resolves strictly earlier LOCKED_APPROVED assets as REUSED_LOCKED vs missing DELTA_TO_GENERATE."""
     scene = resolve_screenplay_scene(scene_number)
@@ -3224,8 +3417,21 @@ def resolve_scene_asset_reuse(
     reused_count = sum(1 for d in all_deltas if d["status"] == "REUSED_LOCKED")
     delta_count = sum(1 for d in all_deltas if d["status"] == "DELTA_TO_GENERATE")
 
-    scene_dir = f"scene_{scene.scene_number:03d}"
-    cuts = compile_scene_shot_list(scene.scene_number, allow_cut_ins=allow_cut_ins)
+    if plan_mode is not None:
+        effective_mode = (
+            plan_mode if isinstance(plan_mode, PlanMode) else PlanMode(str(plan_mode).strip().upper())
+        )
+    else:
+        effective_mode = resolve_default_plan_mode(scene)
+
+    droot = _sanitize_drive_root(
+        drive_root or os.environ.get("FLORES_DRIVE_ROOT") or "production_drive",
+        "production_drive",
+    )
+    sc_folder = f"SC_{scene.scene_number:03d}"
+    cuts = compile_scene_shot_list(
+        scene.scene_number, allow_cut_ins=allow_cut_ins, plan_mode=effective_mode
+    )
     linear_ids = [c.cut_id for c in cuts]
     assert_linear_chronological_order(linear_ids)
     linear_items = [
@@ -3234,7 +3440,7 @@ def resolve_scene_asset_reuse(
             "cutId": c.cut_id,
             "title": c.label,
             "singleKeyframeRef": c.single_keyframe_ref,
-            "outputClipPath": f"renders/{scene_dir}/clips/{c.cut_id}.mp4",
+            "outputClipPath": f"{droot}/{sc_folder}/03_RAW_15S_4K_ROLLS/{c.cut_id}.mov",
         }
         for idx, c in enumerate(cuts)
     ]
@@ -3244,6 +3450,7 @@ def resolve_scene_asset_reuse(
         "sceneTitle": scene.title,
         "slugline": scene.slugline,
         "locationKey": scene.location_key,
+        "planMode": effective_mode.value,
         "room": room_delta,
         "characters": char_deltas,
         "props": prop_deltas,
@@ -4656,97 +4863,214 @@ def master_single_clip_to_4k_15s_24fps(
 # ---------------------------------------------------------------------------
 
 
+def _extract_interaction_media_b64(interaction: Any, media_kind: str) -> str | None:
+    """Extract base64 image/video payload from top-level output_* or steps[].content[]."""
+    direct_attr = "output_image" if media_kind == "image" else "output_video"
+    direct_obj = (
+        interaction.get(direct_attr)
+        if isinstance(interaction, Mapping)
+        else getattr(interaction, direct_attr, None)
+    )
+    if direct_obj is not None:
+        data = (
+            direct_obj.get("data")
+            if isinstance(direct_obj, Mapping)
+            else getattr(direct_obj, "data", None)
+        )
+        if isinstance(data, str) and data.strip():
+            return data
+
+    steps = (
+        interaction.get("steps")
+        if isinstance(interaction, Mapping)
+        else getattr(interaction, "steps", None)
+    ) or ()
+    for step in steps:
+        s_type = step.get("type") if isinstance(step, Mapping) else getattr(step, "type", None)
+        if s_type != "model_output":
+            continue
+        content = (
+            step.get("content")
+            if isinstance(step, Mapping)
+            else getattr(step, "content", None)
+        ) or ()
+        for part in content:
+            p_type = part.get("type") if isinstance(part, Mapping) else getattr(part, "type", None)
+            p_data = part.get("data") if isinstance(part, Mapping) else getattr(part, "data", None)
+            if p_type == media_kind and isinstance(p_data, str) and p_data.strip():
+                return p_data
+    return None
+
+
 def render_scene_two_stage_genai(
     scene_number: int,
-    output_dir: Path,
+    output_dir: str | Path | None = None,
     *,
     allow_cut_ins: bool = False,
     cut_filter: str | None = None,
+    only_rolls: Sequence[str] | None = None,
+    batch_size: int | None = None,
+    resume: bool = True,
+    plan_mode: PlanMode | str | None = None,
+    codec: str = "prores_lt",
+    gcs_bucket: str | None = None,
+    gcs_prefix: str | None = None,
+    drive_root: str | Path | None = None,
     image_model: str = "gemini-3.1-flash-lite-image",
     video_model: str = "gemini-omni-1.2-flash",
     video_spec_override: Mapping[str, Any] | None = None,
+    genai_client: Any = None,
 ) -> dict[str, Any]:
-    """Two-stage live runner: Stage 1 16:9 Frame-0 keyframe (+ <28-luma crop), Stage 2 1-ref Veo clip + 4K/15s/24fps ffprobe lock."""
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise PipelineValidationError(
-            "GEMINI_API_KEY environment variable is not set; cannot run --render-scene."
-        )
-    try:
-        from google import genai  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise PipelineValidationError(
-            "Optional 'google-genai' Python SDK is not installed (pip install google-genai)."
-        ) from exc
+    """Unified Antigravity live runner: Stage 1 16:9 Frame-0 (+ <28-luma crop) -> Stage 2 1-ref Veo + temp scratch 4K/15s/24fps ProRes mastering -> Zero-Local-Bloat upload/purge -> scene_checkpoint & production_state ledgers."""
+    if genai_client is None:
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise PipelineValidationError(
+                "GEMINI_API_KEY environment variable is not set; cannot run --render-scene."
+            )
+        try:
+            from google import genai  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise PipelineValidationError(
+                "Optional 'google-genai' Python SDK is not installed (pip install google-genai)."
+            ) from exc
+        client = genai.Client(api_key=api_key)
+    else:
+        client = genai_client
 
     import base64
+    import tempfile
 
-    client = genai.Client(api_key=api_key)
-    cuts = compile_scene_shot_list(scene_number, allow_cut_ins=allow_cut_ins)
-    if cut_filter:
-        cuts = [c for c in cuts if c.cut_id == cut_filter]
-        if not cuts:
-            raise PipelineValidationError(
-                f"Cut ID {cut_filter!r} not found in Scene {scene_number:03d}."
-            )
+    if codec not in ("prores_lt", "prores", "h264"):
+        raise PipelineValidationError(
+            f"Unsupported render codec '{codec}': expected 'prores_lt', 'prores', or 'h264'."
+        )
+    clip_ext = ".mov" if codec in ("prores_lt", "prores") else ".mp4"
+    effective_drive_root = str(
+        drive_root
+        if drive_root is not None
+        else (output_dir if output_dir is not None else (os.environ.get("FLORES_DRIVE_ROOT") or "production_drive"))
+    )
+    routes = build_cloud_drive_storage_routes(
+        scene_number,
+        gcs_bucket=gcs_bucket,
+        gcs_prefix=gcs_prefix,
+        drive_root=effective_drive_root,
+    )
+    ckpt_path = Path(routes["sceneCheckpointFile"])
+    existing_ckpt = load_scene_checkpoint(ckpt_path) if resume else None
 
-    assert_linear_chronological_order([c.cut_id for c in cuts])
+    effective_only_rolls = [str(r).strip() for r in (only_rolls or ()) if str(r).strip()]
+    if cut_filter and cut_filter not in effective_only_rolls:
+        effective_only_rolls.append(cut_filter)
+
+    plan_preview = plan_sequential_batch_queue(
+        scene_number,
+        existing_checkpoint=existing_ckpt,
+        only_rolls=effective_only_rolls or None,
+        batch_size=batch_size,
+        max_video_concurrency=1,
+        allow_cut_ins=allow_cut_ins,
+        plan_mode=plan_mode,
+        gcs_bucket=gcs_bucket,
+        gcs_prefix=gcs_prefix,
+        drive_root=effective_drive_root,
+    )
+    if cut_filter and cut_filter not in plan_preview["assetResolution"]["linearQueueCutIds"]:
+        raise PipelineValidationError(
+            f"Cut ID {cut_filter!r} not found in Scene {scene_number:03d}."
+        )
+
+    effective_plan_mode = plan_preview["assetResolution"]["planMode"]
+    compiled_cuts = {
+        c.cut_id: c
+        for c in compile_scene_shot_list(
+            scene_number, allow_cut_ins=allow_cut_ins, plan_mode=effective_plan_mode
+        )
+    }
     rules = AnimationRulesConfig(
         allow_cut_ins=allow_cut_ins,
         video_spec_override=video_spec_override,
     )
-    scene_dir = output_dir / f"scene_{scene_number:03d}"
-    kf_dir = scene_dir / "keyframes"
-    clips_dir = scene_dir / "clips"
-    kf_dir.mkdir(parents=True, exist_ok=True)
-    clips_dir.mkdir(parents=True, exist_ok=True)
+    sc_kf_dir = _validate_safe_fs_path(routes["scKeyframesDir"], "scKeyframesDir")
+    raw_rolls_dir = _validate_safe_fs_path(routes["rawRollsDir"], "rawRollsDir")
+    sc_kf_dir.mkdir(parents=True, exist_ok=True)
+    raw_rolls_dir.mkdir(parents=True, exist_ok=True)
 
     target_dur = float((video_spec_override or {}).get("durationSec") or 15.0)
     target_fps = int((video_spec_override or {}).get("fps") or 24)
     rendered_clips: list[dict[str, Any]] = []
+    roll_ctx: dict[str, dict[str, Any]] = {}
 
-    for cut in cuts:
-        compiled_prompt = compile_15s_cut_prompt(cut, [cut.single_keyframe_ref], rules)
-        kf_path = kf_dir / f"{cut.cut_id}_frame0.png"
-        if not kf_path.is_file():
-            kf_prompt = (
-                "Full-bleed 16:9 traditional 2D hand-drawn cel-animation starting keyframe plate "
-                f"(Frame 0), edge-to-edge composition with zero black letterbox bars: {compiled_prompt}"
+    def _cleanup_roll_ctx(cid: str) -> None:
+        st = roll_ctx.pop(cid, None)
+        if st and st.get("tmpdir"):
+            shutil.rmtree(str(st["tmpdir"]), ignore_errors=True)
+
+    def _on_step(step_ctx: dict[str, Any]) -> dict[str, Any]:
+        cid = str(step_ctx["cutId"])
+        step = str(step_ctx["step"])
+        cut = compiled_cuts[cid]
+        st = roll_ctx.setdefault(cid, {})
+
+        if step == "PREFLIGHT":
+            st["compiledPrompt"] = compile_15s_cut_prompt(
+                cut, [cut.single_keyframe_ref], rules
             )
-            img_interaction = client.interactions.create(
-                model=image_model,
-                input=kf_prompt,
-                response_modalities=["image", "text"],
-                generation_config={
-                    "image_config": {"aspect_ratio": "16:9", "image_size": "1K"}
-                },
-            )
-            img_b64 = getattr(getattr(img_interaction, "output_image", None), "data", None)
-            if not img_b64:
-                raise PipelineValidationError(
-                    f"[{cut.cut_id}] Stage 1 keyframe generation returned no image data."
+            return {}
+
+        compiled_prompt = str(
+            st.get("compiledPrompt")
+            or compile_15s_cut_prompt(cut, [cut.single_keyframe_ref], rules)
+        )
+        kf_path = sc_kf_dir / f"{cid}.png"
+
+        if step == "COMPOSED_KEYFRAME":
+            if not kf_path.is_file():
+                kf_prompt = (
+                    "Full-bleed 16:9 traditional 2D hand-drawn cel-animation starting keyframe plate "
+                    f"(Frame 0), edge-to-edge composition with zero black letterbox bars: {compiled_prompt}"
                 )
-            raw_png = base64.b64decode(img_b64)
-            clean_png, _ = auto_crop_png_letterbox_bars(raw_png, 28)
-            kf_path.write_bytes(clean_png)
+                image_cfg: dict[str, str] = {"aspect_ratio": "16:9"}
+                if image_model in ("gemini-nano-banana-2.1", "gemini-3-pro-image"):
+                    image_cfg["image_size"] = "1K"
+                img_interaction = client.interactions.create(
+                    model=image_model,
+                    input=kf_prompt,
+                    response_modalities=["image", "text"],
+                    generation_config={"image_config": image_cfg},
+                )
+                img_b64 = _extract_interaction_media_b64(img_interaction, "image")
+                if not img_b64:
+                    raise PipelineValidationError(
+                        f"[{cid}] Stage 1 keyframe generation returned no image data."
+                    )
+                raw_png = base64.b64decode(img_b64)
+                clean_png, _ = auto_crop_png_letterbox_bars(raw_png, 28)
+                kf_path.write_bytes(clean_png)
 
-        if RAW_SHEET_IMAGE_REF_REGEX.search(str(kf_path)):
-            raise PipelineValidationError(
-                f"[{cut.cut_id}] SHOT_FIRST_FRAME_KEYFRAME violation: '{kf_path}' is a raw reference sheet."
-            )
+            if RAW_SHEET_IMAGE_REF_REGEX.search(str(kf_path)):
+                raise PipelineValidationError(
+                    f"[{cid}] SHOT_FIRST_FRAME_KEYFRAME violation: '{kf_path}' is a raw reference sheet."
+                )
+            st["kfPath"] = str(kf_path)
+            return {"keyframePath": str(kf_path)}
 
-        stage2_image_refs = [kf_path]
-        if len(stage2_image_refs) != 1:
-            raise PipelineValidationError("Stage 2 strictly requires len(image_references) == 1.")
+        if step == "VEO_EXTEND_15S":
+            if not kf_path.is_file():
+                raise PipelineValidationError(
+                    f"[{cid}] Missing composed Frame-0 keyframe '{kf_path}' before Stage 2 Veo."
+                )
+            stage2_image_refs = [kf_path]
+            if len(stage2_image_refs) != 1:
+                raise PipelineValidationError("Stage 2 strictly requires len(image_references) == 1.")
+            tmpdir = Path(tempfile.mkdtemp(prefix=f"flores-{cid}-"))
+            st["tmpdir"] = str(tmpdir)
+            raw_segments: list[Path] = []
+            total_raw_dur = 0.0
+            cur_frame_b64 = base64.b64encode(kf_path.read_bytes()).decode("ascii")
+            ext_passes = 0
 
-        clip_path = clips_dir / f"{cut.cut_id}.mp4"
-        raw_segments: list[Path] = []
-        scratch_paths: list[Path] = []
-        total_raw_dur = 0.0
-        cur_frame_b64 = base64.b64encode(stage2_image_refs[0].read_bytes()).decode("ascii")
-        ext_passes = 0
-
-        try:
             for pass_idx in range(3):
                 pass_prompt = (
                     compiled_prompt
@@ -4762,6 +5086,9 @@ def render_scene_two_stage_genai(
                         {"type": "image", "mime_type": "image/png", "data": cur_frame_b64},
                         {"type": "text", "text": pass_prompt},
                     ],
+                    background=False,
+                    store=False,
+                    stream=False,
                     response_format={
                         "type": "video",
                         "aspect_ratio": "16:9",
@@ -4769,15 +5096,14 @@ def render_scene_two_stage_genai(
                         "resolution": "720p",
                     },
                 )
-                vid_b64 = getattr(getattr(vid_interaction, "output_video", None), "data", None)
+                vid_b64 = _extract_interaction_media_b64(vid_interaction, "video")
                 if not vid_b64:
                     raise PipelineValidationError(
-                        f"[{cut.cut_id}] Stage 2 video generation pass {pass_idx} returned no video bytes."
+                        f"[{cid}] Stage 2 video generation pass {pass_idx} returned no video bytes."
                     )
-                seg_path = clips_dir / f"{cut.cut_id}.raw{pass_idx}.mp4"
+                seg_path = tmpdir / f"{cid}.raw{pass_idx}.mp4"
                 seg_path.write_bytes(base64.b64decode(vid_b64))
                 raw_segments.append(seg_path)
-                scratch_paths.append(seg_path)
                 if pass_idx > 0:
                     ext_passes += 1
 
@@ -4786,7 +5112,7 @@ def render_scene_two_stage_genai(
                 if total_raw_dur >= target_dur - (1.0 / target_fps):
                     break
 
-                tail_png = clips_dir / f"{cut.cut_id}.tail{pass_idx}.png"
+                tail_png = tmpdir / f"{cid}.tail{pass_idx}.png"
                 subprocess.run(
                     [
                         "ffmpeg", "-nostdin", "-y", "-v", "error",
@@ -4795,31 +5121,108 @@ def render_scene_two_stage_genai(
                     ],
                     check=True,
                 )
-                scratch_paths.append(tail_png)
                 cur_frame_b64 = base64.b64encode(tail_png.read_bytes()).decode("ascii")
 
-            mastered = master_single_clip_to_4k_15s_24fps(
-                raw_segments,
-                clip_path,
-                video_spec_override=video_spec_override,
-            )
-            rendered_clips.append(
-                {
-                    "cut_id": cut.cut_id,
-                    "clip_path": str(clip_path),
-                    "status": mastered["status"],
-                    "extension_passes_run": ext_passes,
-                    "ffprobe_spec": mastered["probe"],
-                }
-            )
-        finally:
-            for sp in scratch_paths:
-                sp.unlink(missing_ok=True)
+            st["rawSegments"] = raw_segments
+            st["extPasses"] = ext_passes
+            return {}
+
+        if step == "FFMPEG_4K_MASTER":
+            tmpdir_raw = st.get("tmpdir")
+            raw_segments = st.get("rawSegments") or []
+            if not tmpdir_raw or not raw_segments:
+                raise PipelineValidationError(
+                    f"[{cid}] Missing temp Veo segments at FFMPEG_4K_MASTER."
+                )
+            tmpdir = Path(str(tmpdir_raw))
+            scratch_master = tmpdir / f"{cid}.scratch{clip_ext}"
+            dest_clip = raw_rolls_dir / f"{cid}{clip_ext}"
+            try:
+                mastered = master_single_clip_to_4k_15s_24fps(
+                    raw_segments,
+                    scratch_master,
+                    codec=codec,
+                    video_spec_override=video_spec_override,
+                )
+                purge_receipt = execute_zero_local_bloat_upload_and_purge(
+                    scratch_master,
+                    ffprobe_spec=mastered["probe"],
+                    video_spec_override=video_spec_override,
+                    remote_dest_file_path=dest_clip,
+                )
+                st["probe"] = mastered["probe"]
+                st["destClip"] = str(dest_clip)
+                st["purgeReceipt"] = purge_receipt
+                rendered_clips.append(
+                    {
+                        "cut_id": cid,
+                        "keyframe_path": str(kf_path),
+                        "clip_path": str(dest_clip),
+                        "status": mastered["status"],
+                        "codec": codec,
+                        "extension_passes_run": int(st.get("extPasses", 0)),
+                        "local_scratch_purged": purge_receipt["localPurged"],
+                        "sha256": purge_receipt["sha256"],
+                        "ffprobe_spec": mastered["probe"],
+                    }
+                )
+            finally:
+                _cleanup_roll_ctx(cid)
+            return {
+                "keyframePath": str(kf_path),
+                "outputClipPath": str(dest_clip),
+                "ffprobeSpec": st["probe"],
+                "videoSpecOverride": video_spec_override,
+            }
+
+        if step == "FFPROBE_GATE_LOCKED":
+            dest_clip = Path(str(st.get("destClip") or (raw_rolls_dir / f"{cid}{clip_ext}")))
+            probe_spec = st.get("probe") or probe_video_ffprobe_metadata(dest_clip)
+            return {
+                "keyframePath": str(kf_path),
+                "outputClipPath": str(dest_clip),
+                "ffprobeSpec": probe_spec,
+                "videoSpecOverride": video_spec_override,
+            }
+
+        return {}
+
+    try:
+        exec_res = execute_sequential_batch_with_checkpoint(
+            scene_number,
+            existing_checkpoint=existing_ckpt,
+            only_rolls=effective_only_rolls or None,
+            batch_size=batch_size,
+            allow_cut_ins=allow_cut_ins,
+            plan_mode=effective_plan_mode,
+            on_step=_on_step,
+            checkpoint_path=ckpt_path,
+            gcs_bucket=gcs_bucket,
+            gcs_prefix=gcs_prefix,
+            drive_root=effective_drive_root,
+        )
+    finally:
+        for leftover_cid in list(roll_ctx.keys()):
+            _cleanup_roll_ctx(leftover_cid)
+
+    record_project_state_ledgers(
+        routes,
+        checkpoint=exec_res["checkpoint"],
+        total_rolls=len(plan_preview["assetResolution"]["linearQueueCutIds"]),
+    )
 
     return {
         "scene_number": scene_number,
-        "status": "COMPLETED_LOCKED",
+        "plan_mode": effective_plan_mode,
+        "codec": codec,
+        "status": "FAILED_SPEC_GATE" if exec_res["haltedOnFailure"] else "COMPLETED_LOCKED",
+        "halted_on_failure": exec_res["haltedOnFailure"],
+        "routes": routes,
+        "checkpoint_file": str(ckpt_path),
         "rendered_clips": rendered_clips,
+        "executed_roll_ids": exec_res["executedRollIds"],
+        "preserved_completed_roll_ids": exec_res["preservedCompletedRollIds"],
+        "failed_roll_ids": exec_res["failedRollIds"],
         "image_reference_count_per_cut": 1,
     }
 
@@ -4846,6 +5249,20 @@ def _sanitize_route_segment(raw: str, fallback: str) -> str:
     return cleaned or fallback
 
 
+RESERVED_RELATIVE_DRIVE_DIRS: frozenset[str] = frozenset({
+    "src",
+    "public",
+    "tests",
+    "node_modules",
+    "dist",
+    "build",
+    "coverage",
+    "renders",
+    "venv",
+    "scripts",
+})
+
+
 def _sanitize_drive_root(raw: str, fallback: str) -> str:
     stripped = raw.strip()
     if not stripped:
@@ -4860,6 +5277,13 @@ def _sanitize_drive_root(raw: str, fallback: str) -> str:
     safe_parts = [p for p in safe_parts if p]
     if not safe_parts:
         return fallback
+    if not is_abs:
+        if any(p.startswith(".") for p in safe_parts):
+            raise PipelineValidationError("Relative drive_root cannot use dot-prefixed segments.")
+        if safe_parts[0].lower() in RESERVED_RELATIVE_DRIVE_DIRS:
+            raise PipelineValidationError(
+                f"Relative drive_root cannot target reserved workspace folder '{safe_parts[0]}'."
+            )
     joined = "/".join(safe_parts)
     return f"/{joined}" if is_abs else joined
 
@@ -4905,15 +5329,15 @@ def build_cloud_drive_storage_routes(
         "productionStateFile": f"{state_dir}/production_state.json",
         "directorLessonsFile": f"{state_dir}/director_lessons.json",
         "systemicBugEscalationsFile": f"{state_dir}/systemic_bug_escalations.json",
-        "sceneRootDrive": f"{droot}/{scene_dir}",
+        "sceneRootDrive": sc_root,
         "scRootDrive": sc_root,
-        "sceneRootGcs": f"gs://{bucket}/{prefix}/{scene_dir}",
-        "sceneCheckpointFile": f"{droot}/{scene_dir}/scene_checkpoint.json",
-        "keyframesDir": f"{droot}/{scene_dir}/keyframes",
+        "sceneRootGcs": f"gs://{bucket}/{prefix}/{sc_folder}",
+        "sceneCheckpointFile": f"{sc_root}/scene_checkpoint.json",
+        "keyframesDir": f"{sc_root}/02_KEYFRAMES",
         "scKeyframesDir": f"{sc_root}/02_KEYFRAMES",
-        "clipsDir": f"{droot}/{scene_dir}/clips",
+        "clipsDir": f"{sc_root}/03_RAW_15S_4K_ROLLS",
         "rawRollsDir": f"{sc_root}/03_RAW_15S_4K_ROLLS",
-        "premiereDir": f"{droot}/{scene_dir}/premiere",
+        "premiereDir": f"{sc_root}/04_PREMIERE",
         "scPremiereDir": f"{sc_root}/04_PREMIERE",
         "audioStemsDir": f"{sc_root}/05_AUDIO_STEMS",
         "featureAssemblyDir": feature_assembly_dir,
@@ -5050,6 +5474,7 @@ def plan_sequential_batch_queue(
     max_video_concurrency: int = 1,
     existing_file_paths: Sequence[str] | None = None,
     allow_cut_ins: bool = False,
+    plan_mode: PlanMode | str | None = None,
     gcs_bucket: str | None = None,
     gcs_prefix: str | None = None,
     drive_root: str | None = None,
@@ -5062,6 +5487,8 @@ def plan_sequential_batch_queue(
         scene_number,
         existing_file_paths=existing_file_paths,
         allow_cut_ins=allow_cut_ins,
+        plan_mode=plan_mode,
+        drive_root=drive_root,
     )
     assert_linear_chronological_order(resolution["linearQueueCutIds"])
     routes = build_cloud_drive_storage_routes(
@@ -5100,6 +5527,7 @@ def plan_sequential_batch_queue(
     queued = candidates[:req_batch]
     return {
         "sceneNumber": int(scene_number),
+        "planMode": resolution["planMode"],
         "maxVideoConcurrency": 1,
         "batchSize": req_batch,
         "assetResolution": resolution,
@@ -5119,6 +5547,7 @@ def execute_sequential_batch_with_checkpoint(
     batch_size: int | None = None,
     existing_file_paths: Sequence[str] | None = None,
     allow_cut_ins: bool = False,
+    plan_mode: PlanMode | str | None = None,
     on_step: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     checkpoint_path: str | Path | None = None,
     gcs_bucket: str | None = None,
@@ -5142,6 +5571,7 @@ def execute_sequential_batch_with_checkpoint(
         max_video_concurrency=1,
         existing_file_paths=existing_file_paths,
         allow_cut_ins=allow_cut_ins,
+        plan_mode=plan_mode,
         gcs_bucket=gcs_bucket,
         gcs_prefix=gcs_prefix,
         drive_root=drive_root,
@@ -5166,12 +5596,12 @@ def execute_sequential_batch_with_checkpoint(
         kf_path = (
             prev_fail.get("keyframePath")
             if isinstance(prev_fail, Mapping) and prev_fail.get("keyframePath")
-            else f"{plan['routes']['keyframesDir']}/{roll['cutId']}_frame0.png"
+            else f"{plan['routes']['scKeyframesDir']}/{roll['cutId']}.png"
         )
         out_clip = (
             prev_fail.get("outputClipPath")
             if isinstance(prev_fail, Mapping) and prev_fail.get("outputClipPath")
-            else f"{plan['routes']['clipsDir']}/{roll['cutId']}.mp4"
+            else f"{plan['routes']['rawRollsDir']}/{roll['cutId']}.mov"
         )
         probe_spec: dict[str, Any] | None = (
             dict(prev_fail["ffprobeSpec"])
@@ -6475,7 +6905,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--export-movie-bible", default=None, help="Export full 135-scene movie bible summary JSON to path")
     parser.add_argument("--export-vo-script", default=None, help="Export unified Freddie voice-over cue sheet JSON to path")
     parser.add_argument("--render-scene", type=int, default=None, help="Run live 2-stage google-genai keyframe + 1-ref Veo generation for scene 1..135")
-    parser.add_argument("--render-out-dir", default="renders", help="Output directory for --render-scene (default: renders)")
+    parser.add_argument("--render-out-dir", default=None, help="Drive root override for --render-scene (defaults to --drive-root or production_drive)")
     parser.add_argument("--cut-id", default=None, help="Optional single cut ID filter for --render-scene")
     parser.add_argument("--edl", default=None, help="Path to edl.json for 1/24s straight-cut 4K 24fps EDL mastering")
     parser.add_argument("--master-clips", nargs="+", default=None, help="Input MP4 clip paths to master into 4K 24fps CFR (or clip search pool for --edl)")
@@ -6551,13 +6981,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.scene is not None
             else int(proto.get("currentSceneNumber", 3))
         )
+        effective_drive_root = args.drive_root or args.render_out_dir
 
         if args.status or args.prep or args.next_scene:
             routes = build_cloud_drive_storage_routes(
                 active_scene_num,
                 gcs_bucket=args.gcs_bucket,
                 gcs_prefix=args.gcs_prefix,
-                drive_root=args.drive_root,
+                drive_root=effective_drive_root,
             )
             ckpt_existing = load_scene_checkpoint(routes["sceneCheckpointFile"])
             plan = plan_sequential_batch_queue(
@@ -6567,9 +6998,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 batch_size=args.batch_size,
                 max_video_concurrency=1,
                 allow_cut_ins=bool(args.allow_cut_ins),
+                plan_mode=args.plan_mode,
                 gcs_bucket=args.gcs_bucket,
                 gcs_prefix=args.gcs_prefix,
-                drive_root=args.drive_root,
+                drive_root=effective_drive_root,
             )
             if args.prep:
                 ckpt_to_save = ckpt_existing or create_initial_scene_checkpoint(active_scene_num)
@@ -6596,22 +7028,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 active_scene_num,
                 gcs_bucket=args.gcs_bucket,
                 gcs_prefix=args.gcs_prefix,
-                drive_root=args.drive_root,
+                drive_root=effective_drive_root,
             )
-            reels_bundle = compile_scene_coverage_reels_and_edl(
-                active_scene_num, allow_cut_ins=bool(args.allow_cut_ins)
+            edl_doc = build_canonical_scene_edl(
+                active_scene_num,
+                plan_mode=args.plan_mode,
+                allow_cut_ins=bool(args.allow_cut_ins),
             )
-            edl_doc = reels_bundle["edl"]
             probes_by_clip: dict[str, dict[str, Any]] = {}
             for ev in edl_doc["events"]:
                 cid = str(ev["clipId"])
                 if cid in probes_by_clip:
                     continue
-                for base_dir in (
-                    Path(routes["rawRollsDir"]),
-                    Path(routes["clipsDir"]),
-                    Path(args.render_out_dir) / routes["sceneDir"] / "clips",
-                ):
+                search_dirs = [Path(routes["rawRollsDir"])]
+                if args.render_out_dir:
+                    search_dirs.append(
+                        Path(args.render_out_dir) / routes["scFolder"] / "03_RAW_15S_4K_ROLLS"
+                    )
+                for base_dir in search_dirs:
                     for ext in (".mov", ".mp4"):
                         cand = base_dir / f"{cid}{ext}"
                         if cand.is_file():
@@ -6635,6 +7069,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     {
                         "ok": True,
                         "sceneNumber": active_scene_num,
+                        "planMode": edl_doc["planMode"],
                         "codec": args.codec,
                         "premiereDir": str(prem_dir),
                         "premiereProduction": pkg["premiereProduction"],
@@ -6665,23 +7100,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                     s_num,
                     gcs_bucket=args.gcs_bucket,
                     gcs_prefix=args.gcs_prefix,
-                    drive_root=args.drive_root,
+                    drive_root=effective_drive_root,
                 )
                 if assembly_routes is None:
                     assembly_routes = routes
-                edl_doc = compile_scene_coverage_reels_and_edl(
-                    s_num, allow_cut_ins=bool(args.allow_cut_ins)
-                )["edl"]
+                edl_doc = build_canonical_scene_edl(
+                    s_num,
+                    plan_mode=args.plan_mode,
+                    allow_cut_ins=bool(args.allow_cut_ins),
+                )
                 probes_by_clip: dict[str, dict[str, Any]] = {}
                 for ev in edl_doc["events"]:
                     cid = str(ev["clipId"])
                     if cid in probes_by_clip:
                         continue
-                    for base_dir in (
-                        Path(routes["rawRollsDir"]),
-                        Path(routes["clipsDir"]),
-                        Path(args.render_out_dir) / routes["sceneDir"] / "clips",
-                    ):
+                    search_dirs = [Path(routes["rawRollsDir"])]
+                    if args.render_out_dir:
+                        search_dirs.append(
+                            Path(args.render_out_dir) / routes["scFolder"] / "03_RAW_15S_4K_ROLLS"
+                        )
+                    for base_dir in search_dirs:
                         for ext in (".mov", ".mp4"):
                             cand = base_dir / f"{cid}{ext}"
                             if cand.is_file():
@@ -6711,14 +7149,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
 
-        if args.scene is not None:
+        if args.scene is not None and args.render_scene is None:
             if args.export_edl:
                 out_edl = _validate_safe_fs_path(args.export_edl, "export_edl")
                 out_edl.parent.mkdir(parents=True, exist_ok=True)
-                reels_bundle = compile_scene_coverage_reels_and_edl(
-                    args.scene, allow_cut_ins=bool(args.allow_cut_ins)
+                edl_doc = build_canonical_scene_edl(
+                    args.scene,
+                    plan_mode=args.plan_mode,
+                    allow_cut_ins=bool(args.allow_cut_ins),
                 )
-                out_edl.write_text(json.dumps(reels_bundle["edl"], indent=2), encoding="utf-8")
+                out_edl.write_text(json.dumps(edl_doc, indent=2), encoding="utf-8")
 
             manifest = build_scene_manifest_dict(
                 args.scene,
@@ -6733,15 +7173,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(manifest, indent=2))
 
         if args.render_scene is not None:
-            out_dir = _validate_safe_fs_path(args.render_out_dir, "render_out_dir")
+            out_dir = (
+                _validate_safe_fs_path(effective_drive_root, "drive_root")
+                if effective_drive_root
+                else None
+            )
             effective_cut_filter = args.cut_id or (only_rolls_list[0] if len(only_rolls_list) == 1 else None)
             render_report = render_scene_two_stage_genai(
                 args.render_scene,
                 out_dir,
                 allow_cut_ins=bool(args.allow_cut_ins),
                 cut_filter=effective_cut_filter,
+                only_rolls=only_rolls_list or None,
+                batch_size=args.batch_size,
+                resume=bool(args.resume),
+                plan_mode=args.plan_mode,
+                codec=args.codec,
+                gcs_bucket=args.gcs_bucket,
+                gcs_prefix=args.gcs_prefix,
+                drive_root=out_dir,
             )
             print(json.dumps(render_report, indent=2))
+            if render_report.get("halted_on_failure"):
+                return 1
 
         if args.edl:
             vo_by_idx, vo_by_speaker = _parse_vo_tracks_spec(args.vo_tracks)

@@ -191,7 +191,11 @@ class FloresAnimationPipelineTests(unittest.TestCase):
                     self.assertIn("Callen's Probate Law Office", compiled)
                 refs = pipeline.resolve_cut_reference_files(num, cut)
                 self.assertTrue(refs["room_file_path"].endswith(".png"))
-                self.assertTrue(refs["rendered_clip_file_path"].endswith(f"{cut.cut_id}.mp4"))
+                self.assertTrue(
+                    refs["rendered_clip_file_path"].endswith(
+                        f"SC_{num:03d}/03_RAW_15S_4K_ROLLS/{cut.cut_id}.mov"
+                    )
+                )
 
     def test_screenplay_hazard_sanitizer_neutralizes_banned_tokens(self) -> None:
         raw = (
@@ -883,10 +887,11 @@ class FloresAnimationPipelineTests(unittest.TestCase):
             3, gcs_bucket="flores-bucket", gcs_prefix="flores-prod", drive_root="drive_mirror"
         )
         self.assertEqual(routes["productionStateFile"], "drive_mirror/00_PROJECT_STATE/production_state.json")
-        self.assertEqual(routes["sceneCheckpointFile"], "drive_mirror/scene_003/scene_checkpoint.json")
-        self.assertEqual(routes["sceneRootGcs"], "gs://flores-bucket/flores-prod/scene_003")
+        self.assertEqual(routes["sceneCheckpointFile"], "drive_mirror/SC_003/scene_checkpoint.json")
+        self.assertEqual(routes["sceneRootGcs"], "gs://flores-bucket/flores-prod/SC_003")
         self.assertEqual(routes["driveStreamPolicy"], "STREAM_FILES_NEVER_MIRROR")
         self.assertEqual(routes["scFolder"], "SC_003")
+        self.assertEqual(routes["keyframesDir"], "drive_mirror/SC_003/02_KEYFRAMES")
         self.assertEqual(routes["rawRollsDir"], "drive_mirror/SC_003/03_RAW_15S_4K_ROLLS")
         self.assertEqual(routes["scPremiereDir"], "drive_mirror/SC_003/04_PREMIERE")
         self.assertEqual(routes["audioStemsDir"], "drive_mirror/SC_003/05_AUDIO_STEMS")
@@ -907,7 +912,7 @@ class FloresAnimationPipelineTests(unittest.TestCase):
         second_roll = plan["queuedRolls"][1]["rollId"]
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            ckpt_path = Path(tmpdir) / "scene_003" / "scene_checkpoint.json"
+            ckpt_path = Path(tmpdir) / "SC_003" / "scene_checkpoint.json"
 
             def _step_fail_second(ctx: dict[str, Any]) -> dict[str, Any]:
                 if ctx["step"] == "FFPROBE_GATE_LOCKED":
@@ -1033,6 +1038,155 @@ class FloresAnimationPipelineTests(unittest.TestCase):
                     {"edlDoc": edl_s30, "verifiedClipProbes": bad_probes},
                 ]
             )
+
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "ffmpeg/ffprobe required for offline Antigravity E2E render test",
+    )
+    def test_unified_antigravity_render_scene_zero_local_bloat_and_parity(self) -> None:
+        import base64
+
+        # Verify canonical EDL + Queue parity for both INTERCUT_TIMELINE (Scene 3) & COVERAGE_REELS (Scene 30)
+        for s_num in (3, 30):
+            q_plan = pipeline.plan_sequential_batch_queue(s_num)
+            c_edl = pipeline.build_canonical_scene_edl(s_num)
+            self.assertEqual(q_plan["planMode"], c_edl["planMode"])
+            q_ids = set(q_plan["assetResolution"]["linearQueueCutIds"])
+            for ev in c_edl["events"]:
+                self.assertIn(ev["clipId"], q_ids)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_p = Path(tmpdir)
+            raw_mp4 = tmp_p / "sample_raw_1s.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=0x557799:s=640x360:r=24:d=1.2",
+                    "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000:d=1.2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                    str(raw_mp4),
+                ],
+                check=True,
+            )
+            sample_png_b64 = base64.b64encode(
+                pipeline.build_test_letterboxed_png(64, 36, body_rgb=(90, 140, 180))
+            ).decode("ascii")
+            sample_mp4_b64 = base64.b64encode(raw_mp4.read_bytes()).decode("ascii")
+
+            class _Payload:
+                def __init__(self, data: str) -> None:
+                    self.data = data
+
+            class _Resp:
+                def __init__(self, *, image: str | None = None, video: str | None = None) -> None:
+                    self.output_image = _Payload(image) if image else None
+                    self.output_video = _Payload(video) if video else None
+
+            class _Interactions:
+                def create(self, **kwargs: Any) -> _Resp:
+                    rf = kwargs.get("response_format") or {}
+                    if isinstance(rf, dict) and rf.get("type") == "video":
+                        return _Resp(video=sample_mp4_b64)
+                    return _Resp(image=sample_png_b64)
+
+            class _MockGenAIClient:
+                interactions = _Interactions()
+
+            drive_dir = tmp_p / "drive"
+            res = pipeline.render_scene_two_stage_genai(
+                3,
+                drive_dir,
+                only_rolls=["S003-A"],
+                codec="prores_lt",
+                video_spec_override={"width": 640, "height": 360, "fps": 24, "durationSec": 1.0},
+                genai_client=_MockGenAIClient(),
+            )
+            self.assertEqual(res["status"], "COMPLETED_LOCKED")
+            self.assertFalse(res["halted_on_failure"])
+            self.assertEqual(res["executed_roll_ids"], ["S003-A"])
+            self.assertEqual(res["image_reference_count_per_cut"], 1)
+
+            kf_file = drive_dir / "SC_003" / "02_KEYFRAMES" / "S003-A.png"
+            mov_file = drive_dir / "SC_003" / "03_RAW_15S_4K_ROLLS" / "S003-A.mov"
+            ckpt_file = drive_dir / "SC_003" / "scene_checkpoint.json"
+            state_file = drive_dir / "00_PROJECT_STATE" / "production_state.json"
+            self.assertTrue(kf_file.is_file())
+            self.assertTrue(mov_file.is_file())
+            self.assertTrue(ckpt_file.is_file())
+            self.assertTrue(state_file.is_file())
+
+            # No raw/scratch remnants left inside SC_003
+            sc_files = [p.name for p in (drive_dir / "SC_003" / "03_RAW_15S_4K_ROLLS").iterdir()]
+            self.assertEqual(sc_files, ["S003-A.mov"])
+
+            ckpt_doc = json.loads(ckpt_file.read_text(encoding="utf-8"))
+            self.assertEqual(ckpt_doc["completedRolls"]["S003-A"]["status"], "COMPLETED_LOCKED")
+            state_doc = json.loads(state_file.read_text(encoding="utf-8"))
+            self.assertEqual(state_doc["sceneStatuses"]["3"]["completedRolls"], 1)
+
+            # Verify steps[].content[] media extraction fallback + model-gated image_size
+            self.assertEqual(
+                pipeline._extract_interaction_media_b64(
+                    {
+                        "steps": [
+                            {
+                                "type": "model_output",
+                                "content": [{"type": "image", "data": sample_png_b64}],
+                            }
+                        ]
+                    },
+                    "image",
+                ),
+                sample_png_b64,
+            )
+
+            recorded_calls: list[dict[str, Any]] = []
+
+            class _StepsInteractions:
+                def create(self, **kwargs: Any) -> dict[str, Any]:
+                    recorded_calls.append(kwargs)
+                    rf = kwargs.get("response_format") or {}
+                    if isinstance(rf, dict) and rf.get("type") == "video":
+                        return {
+                            "steps": [
+                                {
+                                    "type": "model_output",
+                                    "content": [{"type": "video", "data": sample_mp4_b64}],
+                                }
+                            ]
+                        }
+                    return {
+                        "steps": [
+                            {
+                                "type": "model_output",
+                                "content": [{"type": "image", "data": sample_png_b64}],
+                            }
+                        ]
+                    }
+
+            class _StepsClient:
+                interactions = _StepsInteractions()
+
+            drive_steps = tmp_p / "drive_steps"
+            res_steps = pipeline.render_scene_two_stage_genai(
+                3,
+                drive_steps,
+                only_rolls=["S003-A"],
+                codec="prores_lt",
+                image_model="gemini-3.1-flash-lite-image",
+                video_spec_override={"width": 640, "height": 360, "fps": 24, "durationSec": 1.0},
+                genai_client=_StepsClient(),
+            )
+            self.assertEqual(res_steps["status"], "COMPLETED_LOCKED")
+            self.assertNotIn("image_size", recorded_calls[0]["generation_config"]["image_config"])
+            self.assertFalse(recorded_calls[1]["background"])
+            self.assertFalse(recorded_calls[1]["store"])
+            self.assertFalse(recorded_calls[1]["stream"])
+
+            # Reserved workspace dirs & dot-prefixed relative drive_root rejection
+            for bad_root in ("src", "public", "tests", "node_modules", ".git", ".env"):
+                with self.assertRaises(pipeline.PipelineValidationError):
+                    pipeline._sanitize_drive_root(bad_root, "production_drive")
 
 
 if __name__ == "__main__":

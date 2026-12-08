@@ -42,6 +42,7 @@ export const REFERENCE_MANIFEST: ReferenceManifest = rawManifest as ReferenceMan
 
 export interface ResolvedCutReferences {
   sceneDir: string;
+  scFolder: string;
   roomFilePath: string;
   characterFilePaths: string[];
   propFilePaths: string[];
@@ -107,11 +108,35 @@ export interface CutReferenceLookupInput {
 }
 
 export function resolveCutReferenceFiles(
-  cutOrParams: CutReferenceLookupInput & { sceneNumber?: number },
+  cutOrParams: CutReferenceLookupInput & {
+    sceneNumber?: number;
+    driveRoot?: string;
+    codec?: 'prores_lt' | 'prores' | 'h264';
+  },
   maybeSceneNumber?: number,
+  options?: { driveRoot?: string; codec?: 'prores_lt' | 'prores' | 'h264' },
 ): ResolvedCutReferences {
   const sceneNumber = maybeSceneNumber ?? cutOrParams.sceneNumber ?? 1;
-  const sceneDir = `scene_${String(sceneNumber).padStart(3, '0')}`;
+  const pad3 = String(sceneNumber).padStart(3, '0');
+  const sceneDir = `scene_${pad3}`;
+  const scFolder = `SC_${pad3}`;
+  const rawDriveRoot = (options?.driveRoot ?? cutOrParams.driveRoot ?? 'production_drive').trim().replace(/\/+$/, '');
+  const driveRoot = rawDriveRoot || 'production_drive';
+  const codec = options?.codec ?? cutOrParams.codec ?? 'prores_lt';
+  const clipExt = codec === 'h264' ? '.mp4' : '.mov';
+
+  const applyTemplate = (tpl: string): string => {
+    let out = tpl
+      .replace(/\{driveRoot\}/g, driveRoot)
+      .replace(/\{scFolder\}/g, scFolder)
+      .replace(/\{sceneDir\}/g, sceneDir)
+      .replace(/\{cutId\}/g, cutOrParams.cutId);
+    if (driveRoot !== 'production_drive' && out.startsWith('production_drive/')) {
+      out = `${driveRoot}/${out.slice('production_drive/'.length)}`;
+    }
+    return out;
+  };
+
   const roomFilePath = resolveRoomReferencePath(cutOrParams.canonicalRoomRef);
   const characterEntries = (cutOrParams.characterLookRefs ?? [])
     .filter((r) => Boolean(r?.trim()))
@@ -128,18 +153,14 @@ export function resolveCutReferenceFiles(
 
   const explicitKeyframe =
     cutOrParams.singleKeyframeRef && REFERENCE_MANIFEST.keyframes[cutOrParams.singleKeyframeRef]
-      ? REFERENCE_MANIFEST.keyframes[cutOrParams.singleKeyframeRef].filePath
+      ? applyTemplate(REFERENCE_MANIFEST.keyframes[cutOrParams.singleKeyframeRef].filePath)
       : null;
 
   const frame0KeyframePath =
-    explicitKeyframe ??
-    REFERENCE_MANIFEST.keyframePathTemplate
-      .replace('{sceneDir}', sceneDir)
-      .replace('{cutId}', cutOrParams.cutId);
+    explicitKeyframe ?? applyTemplate(REFERENCE_MANIFEST.keyframePathTemplate);
 
-  const outputClipPath = REFERENCE_MANIFEST.clipPathTemplate
-    .replace('{sceneDir}', sceneDir)
-    .replace('{cutId}', cutOrParams.cutId);
+  const rawClipPath = applyTemplate(REFERENCE_MANIFEST.clipPathTemplate);
+  const outputClipPath = rawClipPath.replace(/\.(mov|mp4)$/i, clipExt);
 
   const stage1ReferencePaths = Array.from(
     new Set([
@@ -151,6 +172,7 @@ export function resolveCutReferenceFiles(
 
   return {
     sceneDir,
+    scFolder,
     roomFilePath,
     characterFilePaths,
     propFilePaths,

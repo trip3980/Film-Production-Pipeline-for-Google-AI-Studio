@@ -1,0 +1,138 @@
+name: Build Portable Desktop Releases (Rust / Tauri + storytold/craft-libs)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-web-studio:
+    name: Test, Typecheck & Build Vite Studio Core
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install clean web dependencies
+        run: '[ -f package-lock.json ] && npm ci || npm install'
+
+      - name: Run full Vitest suite & strict TypeScript check
+        run: |
+          npm test
+          npx tsc --noEmit
+
+      - name: Verify portable Vite static bundle build (base ./)
+        run: npm run build
+
+  package-craft-desktop:
+    name: Package ${{ matrix.label }}
+    needs: verify-web-studio
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows Portable (.exe)
+            artifact_name: Google-Flow-Studio-Windows-Portable
+          - os: macos-latest
+            label: macOS (.app / .dmg / .zip)
+            artifact_name: Google-Flow-Studio-macOS
+          - os: ubuntu-latest
+            label: Linux Portable (.AppImage)
+            artifact_name: Google-Flow-Studio-Linux-AppImage
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK & AppImage system libraries
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            file \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup stable Rust toolchain for desktop/ (storytold/craft-libs)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & desktop/target
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'desktop -> target'
+
+      - name: Build portable Vite frontend bundle (dist/)
+        run: |
+          [ -f package-lock.json ] && npm ci || npm install
+          npm run build
+
+      - name: Compile native Rust/Tauri craft-libs Desktop Host & OS bundles
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          npx --yes @tauri-apps/cli@^2.2.0 build --config desktop/tauri.conf.json
+          mkdir -p release-desktop
+
+          cp NOTICE ATTRIBUTION.md SKILLS.md release-desktop/
+
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp desktop/target/release/google-flow-film-studio-desktop.exe \
+              "release-desktop/Google-Flow-Film-Studio-${VERSION}-Windows-Portable.exe"
+            printf "portable=1\n" > release-desktop/portable.flag
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            find desktop/target/release/bundle/dmg -name "*.dmg" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS.dmg" \;
+            if [ -d "desktop/target/release/bundle/macos/Google Flow Film Studio.app" ]; then
+              ditto -c -k --sequesterRsrc --keepParent \
+                "desktop/target/release/bundle/macos/Google Flow Film Studio.app" \
+                "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-App.zip"
+            fi
+          elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            find desktop/target/release/bundle/appimage -name "*.AppImage" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Linux-x64.AppImage" \;
+            chmod +x release-desktop/*.AppImage || true
+          fi
+
+      - name: Upload workflow portable binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            release-desktop/*.exe
+            release-desktop/*.dmg
+            release-desktop/*.zip
+            release-desktop/*.AppImage
+            release-desktop/portable.flag
+            release-desktop/NOTICE
+            release-desktop/ATTRIBUTION.md
+            release-desktop/SKILLS.md
+          if-no-files-found: error
+
+      - name: Attach portable desktop binaries to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-desktop/*.exe
+            release-desktop/*.dmg
+            release-desktop/*.zip
+            release-desktop/*.AppImage

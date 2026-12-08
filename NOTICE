@@ -1,0 +1,54 @@
+Google Flow Feature-Film Studio (Film Production Pipeline for Google AI Studio)
+Copyright (c) 2026 Google Flow Feature-Film Studio Contributors
+Licensed under the Apache License, Version 2.0 (SPDX-License-Identifier: Apache-2.0).
+
+-------------------------------------------------------------------------------
+Third-Party Software Notices & Attribution
+-------------------------------------------------------------------------------
+
+1. ArtCraft / storytold/craft-libs
+   Repository: https://github.com/storytold/craft-libs
+   Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
+   License: MIT OR Apache-2.0
+   Usage:
+   - Desktop Rust/Tauri host workspace (`desktop/`) integrates the `craft-settings`,
+     `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`,
+     and `craft-web-host` crates.
+   - Web studio shell (`src/craft/`) implements the matching `craft-web-api`,
+     `craft-keymap`, `craft-menu`, Backstage (`File`), Help Center, and atomic
+     `.bak` section-isolated `craft-settings` contract for pure browser/Vite execution.
+
+2. Mozilla PDF.js (`pdfjs-dist`)
+   Repository: https://github.com/mozilla/pdf.js
+   Copyright (c) Mozilla and individual contributors
+   License: Apache-2.0
+
+3. React & React DOM
+   Repository: https://github.com/facebook/react
+   Copyright (c) Meta Platforms, Inc. and affiliates
+   License: MIT
+
+4. Vite & @vitejs/plugin-react
+   Repository: https://github.com/vitejs/vite
+   Copyright (c) VoidZero Inc. and Vite contributors
+   License: MIT
+
+5. Tailwind CSS
+   Repository: https://github.com/tailwindlabs/tailwindcss
+   Copyright (c) Tailwind Labs, Inc.
+   License: MIT
+
+6. Lucide Icons (`lucide-react`)
+   Repository: https://github.com/lucide-icons/lucide
+   Copyright (c) Lucide Contributors
+   License: ISC
+
+7. Google Gen AI SDK (`@google/genai`)
+   Repository: https://github.com/googleapis/js-genai
+   Copyright (c) Google LLC
+   License: Apache-2.0
+
+8. Tauri (Desktop Host Packaging via GitHub Actions)
+   Repository: https://github.com/tauri-apps/tauri
+   Copyright (c) Tauri Programme within The Commons Conservancy
+   License: MIT OR Apache-2.0

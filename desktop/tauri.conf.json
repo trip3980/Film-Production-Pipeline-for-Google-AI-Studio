@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Google Flow Film Studio",
+  "version": "2.2.0",
+  "identifier": "io.github.googleflow.filmstudio",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:3000"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Google Flow Feature-Film Studio v2.2.0",
+        "width": 1480,
+        "height": 940,
+        "minWidth": 1024,
+        "minHeight": 700,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "app", "appimage", "nsis"],
+    "category": "Video",
+    "shortDescription": "135-Scene Feature Film Google Flow Prompt, @Ingredient & Premiere 24fps XML Studio",
+    "longDescription": "Offline-capable multi-project Feature Film Google Flow Prompt, @Ingredient Reference Sheet Slicer, and Premiere Pro 24fps XML Studio powered by storytold/craft-libs."
+  }
+}

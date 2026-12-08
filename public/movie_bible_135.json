@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
+  "version": "2.0.0",
   "engineeringProtocol": {
     "strict4k15s24fpsOnly": true,
     "currentSceneNumber": 3,
@@ -44,11 +44,11 @@
       "key": "freddie_barrio",
       "lookRefId": "look-freddie-17-barrio-tee-01",
       "characterName": "Alfredo 'Freddie' Flores",
-      "ageEra": "17 · July–Sept 1981 (Santa Amelia)",
-      "wardrobeSummary": "Plain white cotton tee, faded blue jeans, scuffed canvas sneakers, neat Santa Amelia D.A. hair, Callen's scratched 10th-birthday stainless watch",
+      "ageEra": "17 · July 1981 (Santa Amelia)",
+      "wardrobeSummary": "Plain white cotton tee, faded blue jeans, scuffed canvas sneakers, neat Santa Amelia D.A. hair, bare watchless left wrist",
       "voiceProfileId": "freddie",
       "referenceSheetPdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
-      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
       "nameAliases": [
         "Alfredo \"Freddie\" Flores",
         "Alfredo 'Freddie' Flores",

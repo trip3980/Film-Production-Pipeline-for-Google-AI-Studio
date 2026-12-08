@@ -1,43 +1,34 @@
 {
   "name": "film-production-pipeline-for-google-ai-studio",
-  "description": "Film Production Pipeline for Google AI Studio — 135-scene shot-decision compiler, locked-camera 2D prompt validator, and 4K 24fps FFmpeg mastering pipeline",
+  "description": "Film Production Pipeline for Google AI Studio — 135-scene Google Flow @Ingredient & 5-slot prompt workbench with Premiere Pro 24fps dailies XML export",
   "license": "Apache-2.0",
   "private": true,
-  "version": "1.4.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "clean": "rm -rf dist renders production_drive __pycache__ public/__pycache__ tests/__pycache__ .playwright-cli",
+    "clean": "rm -rf dist .playwright-cli",
     "lint": "tsc --noEmit",
-    "scene:status": "python3 -B public/flores_animation_pipeline.py --status",
-    "scene:prep": "python3 -B public/flores_animation_pipeline.py --prep",
-    "scene:render": "python3 -B public/flores_animation_pipeline.py --render-scene",
-    "scene:premiere": "python3 -B public/flores_animation_pipeline.py --premiere",
-    "scene:assembly": "python3 -B public/flores_animation_pipeline.py --feature-assembly",
-    "scene:next": "python3 -B public/flores_animation_pipeline.py --next-scene",
-    "test": "npx --yes tsx --test src/lib/pipelineRules.test.ts src/lib/cinematographyCompiler.test.ts src/lib/referenceSheetEngine.test.ts src/lib/premiereAndBatch.test.ts src/lib/serverSecurity.test.ts && python3 -B -m unittest discover -s tests -v"
+    "test": "vitest run"
   },
   "dependencies": {
-    "@google/genai": "^3.7.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/express": "^5.0.6",
-    "@vitejs/plugin-react": "^6.1.1",
-    "express": "^5.3.0",
+    "@google/genai": "^3.8.0",
     "lucide-react": "^0.546.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1",
-    "vite": "^8.3.0"
+    "react-dom": "^19.0.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "esbuild": "^0.25.0",
+    "@vitejs/plugin-react": "^6.1.1",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0",
+    "vitest": "^5.1.2"
   }
 }

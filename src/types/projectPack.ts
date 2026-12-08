@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  CharacterReferenceSpec,
+  MasterLocationSpec,
+  ScenePacingMode,
+  ScreenplaySceneSpec,
+  ScriptBeatSpec,
+} from '../lib/movieBibleData';
+import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
+import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
+
+export type VisualStylePresetId =
+  | 'GHIBLI_1980S_2D_CEL_GOUACHE'
+  | 'MODERN_2D_ANIME'
+  | 'PAINTERLY_CINEMA'
+  | 'CUSTOM_LIVE_ACTION_STYLE';
+
+export type CameraLockPresetId =
+  | 'LOCKED_2D_MULTIPLANE'
+  | 'LOCKED_TRIPOD_CINEMA'
+  | 'MOTIVATED_CINEMA_PRIME';
+
+export interface VisualStylePresetSpec {
+  id: VisualStylePresetId;
+  label: string;
+  shortTag: string;
+  stylePromptClause: string;
+  defaultNegativeLock: string;
+}
+
+export interface CameraLockPresetSpec {
+  id: CameraLockPresetId;
+  label: string;
+  cameraStandClause: string;
+}
+
+export const VISUAL_STYLE_PRESETS: ReadonlyArray<VisualStylePresetSpec> = [
+  {
+    id: 'GHIBLI_1980S_2D_CEL_GOUACHE',
+    label: '1980s Studio Ghibli 2D Cel & Gouache (Gold-Standard Default)',
+    shortTag: '1980s Studio Ghibli 2D Cel',
+    stylePromptClause:
+      '1980s Studio Ghibli hand-drawn 2D cel animation over Studio Ghibli poster-color watercolor-gouache background (Whisper of the Heart and From Up on Poppy Hill aesthetic), crisp cel ink lines, cel shading',
+    defaultNegativeLock:
+      'hand-painted 2D cel and watercolor-gouache plate, zero 3D CGI render sheen, zero legible printed text',
+  },
+  {
+    id: 'MODERN_2D_ANIME',
+    label: 'Modern Theatrical 2D Anime (Layered Light & Crisp Ink)',
+    shortTag: 'Modern Theatrical 2D Anime',
+    stylePromptClause:
+      'Modern theatrical hand-drawn 2D anime feature aesthetic (Makoto Shinkai and Kyoto Animation atmospheric lighting), fine ink linework, multi-layered painted sky and interior light shafts, subtle cel-shaded skin tones',
+    defaultNegativeLock:
+      'clean 2D theatrical anime linework, zero 3D plastic shading, zero legible text overlays',
+  },
+  {
+    id: 'PAINTERLY_CINEMA',
+    label: 'Painterly Hand-Crafted 2D Cinema (Gouache & Oil Brushwork)',
+    shortTag: 'Painterly 2D Cinema',
+    stylePromptClause:
+      'Hand-painted theatrical 2D illustration cinema with tactile gouache and dry-brush oil pigment texture, warm expressive character silhouettes, rich naturalistic light and shadow',
+    defaultNegativeLock:
+      'tactile hand-painted brushwork, zero glossy 3D render artifacts, zero readable printed text',
+  },
+  {
+    id: 'CUSTOM_LIVE_ACTION_STYLE',
+    label: 'Photorealistic 35mm Live-Action Cinema (Natural Film Grain)',
+    shortTag: '35mm Live-Action Cinema',
+    stylePromptClause:
+      'Photorealistic 35mm theatrical motion-picture photography on Kodak Vision3 color negative stock, natural practical tungsten and window light, subtle organic film grain, authentic tactile wardrobe and lived-in set dressing',
+    defaultNegativeLock:
+      'authentic 35mm theatrical photography, zero CGI wax skin, zero legible printed text on signs or paper',
+  },
+];
+
+export const CAMERA_LOCK_PRESETS: ReadonlyArray<CameraLockPresetSpec> = [
+  {
+    id: 'LOCKED_2D_MULTIPLANE',
+    label: 'Locked 2D Multiplane Stand (Zero Parallax / Zero Pan / Zero Zoom)',
+    cameraStandClause:
+      'on a 2D multiplane animation stand: locked hand-painted watercolor-gouache background plate with zero 3D camera parallax, zero zoom, zero pan, zero tilt, zero rack focus, and zero pixel drift.',
+  },
+  {
+    id: 'LOCKED_TRIPOD_CINEMA',
+    label: 'Locked Cinema Tripod Prime (Fixed Horizon & Zero Camera Drift)',
+    cameraStandClause:
+      'on a locked fluid-head cinema tripod: fixed prime focal length and level horizon with zero unmotivated zoom, zero whip-pan, zero handheld jitter, and zero background geometry drift.',
+  },
+  {
+    id: 'MOTIVATED_CINEMA_PRIME',
+    label: 'Composed Cinema Prime Stand (Steady Theatrical Staging)',
+    cameraStandClause:
+      'in steady theatrical prime-lens staging: composed architectural frame with grounded spatial continuity, zero sudden zoom, and zero background warping.',
+  },
+];
+
+export function getVisualStylePresetSpec(id: VisualStylePresetId): VisualStylePresetSpec {
+  return VISUAL_STYLE_PRESETS.find((p) => p.id === id) ?? VISUAL_STYLE_PRESETS[0];
+}
+
+export function getCameraLockPresetSpec(id: CameraLockPresetId): CameraLockPresetSpec {
+  return CAMERA_LOCK_PRESETS.find((p) => p.id === id) ?? CAMERA_LOCK_PRESETS[0];
+}
+
+export interface ProjectCharacterManifestEntry {
+  lookId: string;
+  handle: `@${string}`;
+  characterKey: string;
+  characterName: string;
+  speakerId: string;
+  label: string;
+  pdfName: string;
+  pdfPage: number;
+  visualDescriptor: string;
+  negativeSurfaceLock: string;
+  sceneNumbers: number[]; // empty array means available across all scenes where characterKey appears
+  watchAllowed?: boolean;
+}
+
+export interface ProjectSceneSheetManifestEntry {
+  refId: string;
+  handle: `@${string}`;
+  kind: 'scene' | 'prop';
+  locationKey?: string;
+  label: string;
+  pdfName: string;
+  pdfPage: number;
+  visualDescriptor: string;
+  negativeSurfaceLock: string;
+  sceneNumbers: number[]; // scenes mapped to this location/prop plate
+}
+
+export interface CustomTriggerPropSpec {
+  propId: string;
+  handle: `@${string}`;
+  label: string;
+  keywords: string[];
+  pdfName: string;
+  pdfPage: number;
+  visualDescriptor: string;
+  negativeSurfaceLock: string;
+  sceneNumbers?: number[];
+}
+
+export interface ProjectPack {
+  projectId: string;
+  projectTitle: string;
+  subtitle: string;
+  isBuiltInGoldStandard: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+  visualStylePreset: VisualStylePresetId;
+  customStyleNotes: string;
+  cameraLockPreset: CameraLockPresetId;
+  scenes: ScreenplaySceneSpec[];
+  charactersByKey: Record<string, CharacterReferenceSpec>;
+  locationsByKey: Record<string, MasterLocationSpec>;
+  characterManifest: ProjectCharacterManifestEntry[];
+  sceneSheetManifest: ProjectSceneSheetManifestEntry[];
+  customTriggerProps: CustomTriggerPropSpec[];
+  sceneShotOverrides: Record<number, TheatricalCutDescriptor[]>;
+  customFountainBeatsByScene: Record<number, ScriptBeatSpec[]>;
+  fountainNoticeByScene: Record<number, string>;
+  completedShotIds: Record<string, boolean>;
+}
+
+export function manifestCharacterToIngredient(
+  entry: ProjectCharacterManifestEntry,
+): FlowIngredientSpec {
+  return {
+    handle: entry.handle,
+    refId: entry.lookId,
+    kind: 'character',
+    label: entry.label,
+    pdfName: entry.pdfName,
+    pdfPage: entry.pdfPage,
+    filePath: `public/references/characters/${entry.lookId}.png`,
+    visualDescriptor: entry.visualDescriptor,
+    negativeSurfaceLock: entry.negativeSurfaceLock,
+    characterKey: entry.characterKey,
+    speakerId: entry.speakerId,
+    watchAllowed: entry.watchAllowed,
+  };
+}
+
+export function manifestSceneSheetToIngredient(
+  entry: ProjectSceneSheetManifestEntry,
+): FlowIngredientSpec {
+  return {
+    handle: entry.handle,
+    refId: entry.refId,
+    kind: entry.kind,
+    label: entry.label,
+    pdfName: entry.pdfName,
+    pdfPage: entry.pdfPage,
+    filePath: `public/references/${entry.kind === 'prop' ? 'props' : 'rooms'}/${entry.refId}.png`,
+    visualDescriptor: entry.visualDescriptor,
+    negativeSurfaceLock: entry.negativeSurfaceLock,
+  };
+}
+
+export interface GeminiSceneRefinementItem {
+  sceneNumber: number;
+  scenePacingMode: ScenePacingMode;
+  activeCharacterHandles: string[];
+  primarySceneHandle: string;
+  heroPropTriggers: Array<{
+    keyword: string;
+    propHandle: string;
+    propLabel: string;
+    visualDescriptor: string;
+  }>;
+}

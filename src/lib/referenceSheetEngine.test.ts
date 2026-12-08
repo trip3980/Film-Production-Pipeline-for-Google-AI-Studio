@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import zlib from 'node:zlib';
 
 import { resolveSceneAssetReuse } from './sceneAutoResolver.ts';

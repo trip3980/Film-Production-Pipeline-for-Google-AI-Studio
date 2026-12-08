@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Platform-neutral command & chord catalog modeled on `storytold/craft-libs` (`craft-keymap`).
+ * - Uses dotted command identifiers (`file.backstage`, `scene.copyCombinedPrompt`, `app.settings`, ...).
+ * - Filters out browser-reserved chords (`Ctrl/Cmd+W`, `Ctrl/Cmd+N`, `Ctrl/Cmd+T`, `Ctrl/Cmd+Q`, `Ctrl/Cmd+R`)
+ *   when running inside a web browser so shortcuts never clash with tab/window controls.
+ */
+
+export type CraftCommandCategory =
+  | 'File'
+  | 'Edit'
+  | 'Scene'
+  | 'Ingredients'
+  | 'View'
+  | 'Help';
+
+export type CraftCommandId =
+  | 'file.backstage'
+  | 'file.newProject'
+  | 'file.commitScript'
+  | 'file.importFountainScene'
+  | 'file.saveSlots'
+  | 'file.exportBackup'
+  | 'file.exportPremiereXml'
+  | 'file.exportMasterAssemblyXml'
+  | 'edit.resetSceneOverrides'
+  | 'scene.prev'
+  | 'scene.next'
+  | 'scene.search'
+  | 'scene.copyCombinedPrompt'
+  | 'scene.addShot'
+  | 'scene.exportMarkdown'
+  | 'scene.exportJson'
+  | 'ingredients.upload'
+  | 'ingredients.charPromptCode'
+  | 'ingredients.scenePromptCode'
+  | 'view.toggleOmniVeo'
+  | 'view.toggleRemainingShots'
+  | 'view.toggleCompactRendered'
+  | 'app.actionsPalette'
+  | 'app.settings'
+  | 'app.help';
+
+export interface CraftChordSpec {
+  /** Normalized chord key: e.g. `Mod+K`, `Mod+,`, `F1`, `[`, `]`, `/`, `Alt+Shift+C` */
+  chord: string;
+  /** Optional desktop-only chord (active only inside native `craft-web-host` WebView) */
+  nativeDesktopOnlyChord?: string;
+}
+
+export interface CraftCommandDefinition {
+  id: CraftCommandId;
+  category: CraftCommandCategory;
+  title: string;
+  description: string;
+  chordSpec?: CraftChordSpec;
+  keywords: readonly string[];
+}
+
+/**
+ * Browser-reserved `Mod+<Key>` combinations that `craft-keymap` strips in web mode
+ * so web apps never fight browser window/tab management.
+ */
+export const FORBIDDEN_WEB_MOD_KEYS = new Set<string>(['W', 'N', 'T', 'Q', 'R']);
+
+export function isWebSafeChord(chord: string): boolean {
+  const trimmed = chord.trim();
+  if (!trimmed) return false;
+  const upper = trimmed.toUpperCase();
+  const m = /^(?:MOD|CTRL|CMD|META)\+([A-Z])$/.exec(upper);
+  if (m && FORBIDDEN_WEB_MOD_KEYS.has(m[1])) {
+    return false;
+  }
+  return true;
+}
+
+export function detectMacPlatform(userAgentOverride?: string): boolean {
+  const ua =
+    userAgentOverride ??
+    (typeof navigator !== 'undefined' ? `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}` : '');
+  return /Mac|iPhone|iPad|iPod/i.test(ua);
+}
+
+/**
+ * Formats a normalized `craft-keymap` chord (`Mod+K`, `Mod+,`, `Alt+Shift+C`) for display.
+ */
+export function formatCraftChordForDisplay(
+  chord: string | null | undefined,
+  options?: { isMac?: boolean },
+): string {
+  if (!chord) return '';
+  const isMac = options?.isMac ?? detectMacPlatform();
+  const parts = chord.split('+').map((p) => p.trim()).filter(Boolean);
+
+  if (isMac) {
+    return parts
+      .map((part) => {
+        const lower = part.toLowerCase();
+        if (lower === 'mod' || lower === 'cmd' || lower === 'meta') return '⌘';
+        if (lower === 'alt' || lower === 'option') return '⌥';
+        if (lower === 'shift') return '⇧';
+        if (lower === 'ctrl') return '⌃';
+        return part.toUpperCase();
+      })
+      .join('');
+  }
+
+  return parts
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (lower === 'mod' || lower === 'ctrl') return 'Ctrl';
+      if (lower === 'alt') return 'Alt';
+      if (lower === 'shift') return 'Shift';
+      return part.length === 1 ? part.toUpperCase() : part;
+    })
+    .join('+');
+}
+
+export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
+  {
+    id: 'file.backstage',
+    category: 'File',
+    title: 'Open File Backstage (Home / Recent / Open)',
+    description: 'Open Craft Backstage to switch projects, import packs, or export full backups.',
+    chordSpec: { chord: 'Alt+B' },
+    keywords: ['backstage', 'home', 'recent', 'open', 'projects', 'file'],
+  },
+  {
+    id: 'file.newProject',
+    category: 'File',
+    title: 'New Film Project (.fountain / .txt)',
+    description: 'Onboard a new feature or short screenplay into a multi-scene ProjectPack.',
+    chordSpec: { chord: 'Alt+N', nativeDesktopOnlyChord: 'Mod+N' },
+    keywords: ['new', 'project', 'onboard', 'fountain', 'script'],
+  },
+  {
+    id: 'file.commitScript',
+    category: 'File',
+    title: 'Update Script (Git-Diff LCS Commit)',
+    description: 'Commit a revised screenplay draft while preserving unchanged custom scene cuts and checkmarks.',
+    chordSpec: { chord: 'Alt+U' },
+    keywords: ['git', 'diff', 'commit', 'update', 'revision', 'rewrite'],
+  },
+  {
+    id: 'file.importFountainScene',
+    category: 'File',
+    title: 'Override Active Scene Beats (.fountain)',
+    description: 'Paste or upload scene-level Fountain dialogue and action beats for the active scene.',
+    keywords: ['fountain', 'scene', 'beats', 'dialogue'],
+  },
+  {
+    id: 'file.saveSlots',
+    category: 'File',
+    title: 'Save / Load Studio Slots',
+    description: 'Manage Auto-Save and named IndexedDB workspace checkpoint slots.',
+    chordSpec: { chord: 'Mod+S' },
+    keywords: ['save', 'load', 'slot', 'checkpoint', 'indexeddb'],
+  },
+  {
+    id: 'file.exportBackup',
+    category: 'File',
+    title: 'Export Full Studio Backup (.json)',
+    description: 'Download all projects, custom scene cuts, and Save Slots in one portable JSON file.',
+    keywords: ['backup', 'export', 'json', 'portable', 'restore'],
+  },
+  {
+    id: 'file.exportPremiereXml',
+    category: 'File',
+    title: 'Download Scene Premiere 24fps XML',
+    description: 'Export pre-trimmed XMEML v4 24.000fps offline edit sequence for the active scene.',
+    chordSpec: { chord: 'Alt+E' },
+    keywords: ['premiere', 'xml', '24fps', 'dailies', 'xmeml'],
+  },
+  {
+    id: 'file.exportMasterAssemblyXml',
+    category: 'File',
+    title: 'Download Full Film Master Assembly XML',
+    description: 'Export the full multi-scene 3840x2160 24fps Premiere Pro master assembly XML.',
+    keywords: ['master', 'assembly', 'premiere', 'xml', '4k', 'prores'],
+  },
+  {
+    id: 'edit.resetSceneOverrides',
+    category: 'Edit',
+    title: 'Reset Active Scene Custom Edits',
+    description: 'Restore the active scene back to its deterministic 12-Trigger theatrical shot list.',
+    keywords: ['reset', 'revert', 'overrides', 'cuts'],
+  },
+  {
+    id: 'scene.prev',
+    category: 'Scene',
+    title: 'Previous Scene',
+    description: 'Step backward to the preceding screenplay scene.',
+    chordSpec: { chord: '[' },
+    keywords: ['previous', 'back', 'scene', 'navigate'],
+  },
+  {
+    id: 'scene.next',
+    category: 'Scene',
+    title: 'Next Scene',
+    description: 'Advance to the next chronological screenplay scene.',
+    chordSpec: { chord: ']' },
+    keywords: ['next', 'forward', 'scene', 'navigate'],
+  },
+  {
+    id: 'scene.search',
+    category: 'Scene',
+    title: 'Focus Scene & @Handle Search',
+    description: 'Jump focus into the left Scene Navigator search field.',
+    chordSpec: { chord: '/' },
+    keywords: ['find', 'search', 'filter', 'slugline', 'handle'],
+  },
+  {
+    id: 'scene.copyCombinedPrompt',
+    category: 'Scene',
+    title: 'Copy Entire Scene as One Prompt',
+    description: 'Copy the complete numbered whole-scene Google Flow prompt packet to clipboard.',
+    chordSpec: { chord: 'Alt+Shift+C' },
+    keywords: ['copy', 'combined', 'whole', 'scene', 'prompt', 'flow'],
+  },
+  {
+    id: 'scene.addShot',
+    category: 'Scene',
+    title: 'Add Custom Shot / Prompt to Scene',
+    description: 'Append a guided @Ingredient shot or verbatim custom Flow prompt to the active scene.',
+    chordSpec: { chord: 'Alt+A' },
+    keywords: ['add', 'shot', 'custom', 'prompt', 'insert', 'append'],
+  },
+  {
+    id: 'scene.exportMarkdown',
+    category: 'Scene',
+    title: 'Export Active Scene Flow Deck (.md)',
+    description: 'Download a Markdown shot list and 5-slot prompt deck for the active scene.',
+    keywords: ['markdown', 'md', 'deck', 'export'],
+  },
+  {
+    id: 'scene.exportJson',
+    category: 'Scene',
+    title: 'Export Active Scene Flow Package (.json)',
+    description: 'Download structured JSON metadata and 5-slot prompts for the active scene.',
+    keywords: ['json', 'package', 'export', 'scene'],
+  },
+  {
+    id: 'ingredients.upload',
+    category: 'Ingredients',
+    title: 'Add Ingredients (Single or Batch .pdf / .png / .jpg)',
+    description: 'Open the sequential low-memory reference sheet picker to auto-crop and hot-swap plates.',
+    chordSpec: { chord: 'Alt+I' },
+    keywords: ['upload', 'ingredients', 'pdf', 'png', 'reference', 'batch'],
+  },
+  {
+    id: 'ingredients.charPromptCode',
+    category: 'Ingredients',
+    title: 'Generate Character Sheet Prompt + Frozen PDF Code',
+    description: 'Build a dynamic character outfit/era brief paired with byte-identical static PDF builder code.',
+    chordSpec: { chord: 'Alt+1' },
+    keywords: ['character', 'reference', 'sheet', 'pdf', 'static', 'code'],
+  },
+  {
+    id: 'ingredients.scenePromptCode',
+    category: 'Ingredients',
+    title: 'Generate Scene & 360° Sheet Prompt + Frozen PDF Code',
+    description: 'Build a dynamic location/360° 4-wall brief paired with byte-identical static PDF builder code.',
+    chordSpec: { chord: 'Alt+2' },
+    keywords: ['scene', 'location', '360', 'sheet', 'pdf', 'static', 'code'],
+  },
+  {
+    id: 'view.toggleOmniVeo',
+    category: 'View',
+    title: 'Switch Google Flow Mode (Omni Flash 1.2 / Veo 3.1)',
+    description: 'Toggle between Omni Flash 1.2 (15s 720p Dailies) and Veo 3.1 (8s Base + 7s Extend).',
+    chordSpec: { chord: 'Alt+M' },
+    keywords: ['omni', 'veo', 'mode', 'toggle', '15s'],
+  },
+  {
+    id: 'view.toggleRemainingShots',
+    category: 'View',
+    title: 'Toggle Remaining Unrendered Shots Filter',
+    description: 'Show all cuts in the active scene or filter strictly to unrendered cuts.',
+    keywords: ['remaining', 'filter', 'unrendered', 'completed'],
+  },
+  {
+    id: 'view.toggleCompactRendered',
+    category: 'View',
+    title: 'Toggle Collapse Rendered Shot Cards',
+    description: 'Collapse completed shot cards into compact 1-line summary rows.',
+    keywords: ['collapse', 'compact', 'rendered', 'view'],
+  },
+  {
+    id: 'app.actionsPalette',
+    category: 'View',
+    title: 'Open Actions & Command Palette',
+    description: 'Search and invoke any studio command by name or dotted key.',
+    chordSpec: { chord: 'Mod+K' },
+    keywords: ['palette', 'commands', 'actions', 'search', 'keymap'],
+  },
+  {
+    id: 'app.settings',
+    category: 'File',
+    title: 'Studio Settings & Memory Vault',
+    description: 'Configure startup, Flow defaults, AI-MODELS flags, PDF memory scale, and backups.',
+    chordSpec: { chord: 'Mod+,' },
+    keywords: ['settings', 'preferences', 'config', 'toml', 'memory', 'shortcuts'],
+  },
+  {
+    id: 'app.help',
+    category: 'Help',
+    title: 'Open Craft Help Center & Attribution',
+    description: 'View the 5-step Google Flow pipeline guide, Reference Sheet Flywheel, and credits.',
+    chordSpec: { chord: 'F1' },
+    keywords: ['help', 'documentation', 'guide', 'about', 'attribution', 'craft-libs'],
+  },
+] as const;
+
+export interface ResolvedCraftCommand extends CraftCommandDefinition {
+  activeChord: string | null;
+  displayChord: string;
+}
+
+export function resolveCraftCommands(options?: {
+  isNativeDesktopHost?: boolean;
+  isMac?: boolean;
+}): ResolvedCraftCommand[] {
+  const isNative = Boolean(options?.isNativeDesktopHost);
+  const isMac = options?.isMac ?? detectMacPlatform();
+
+  return CRAFT_COMMAND_CATALOG.map((cmd) => {
+    let candidate: string | null = null;
+    if (isNative && cmd.chordSpec?.nativeDesktopOnlyChord) {
+      candidate = cmd.chordSpec.nativeDesktopOnlyChord;
+    } else if (cmd.chordSpec?.chord) {
+      candidate = isNative || isWebSafeChord(cmd.chordSpec.chord) ? cmd.chordSpec.chord : null;
+    }
+
+    return {
+      ...cmd,
+      activeChord: candidate,
+      displayChord: formatCraftChordForDisplay(candidate, { isMac }),
+    };
+  });
+}
+
+export function searchCraftCommands(
+  query: string,
+  options?: { isNativeDesktopHost?: boolean; isMac?: boolean },
+): ResolvedCraftCommand[] {
+  const all = resolveCraftCommands(options);
+  const q = query.trim().toLowerCase();
+  if (!q) return all;
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  return all.filter((cmd) => {
+    const haystack = [
+      cmd.id,
+      cmd.category,
+      cmd.title,
+      cmd.description,
+      cmd.displayChord,
+      ...cmd.keywords,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return tokens.every((tok) => haystack.includes(tok));
+  });
+}
+
+/**
+ * Matches a DOM `KeyboardEvent` against the resolved `craft-keymap` catalog.
+ */
+export function matchKeyboardEventToCraftCommand(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'
+  >,
+  options?: {
+    isNativeDesktopHost?: boolean;
+    isEditableTarget?: boolean;
+  },
+): CraftCommandId | null {
+  const modPressed = Boolean(event.metaKey || event.ctrlKey);
+  const altPressed = Boolean(event.altKey);
+  const shiftPressed = Boolean(event.shiftKey);
+  const rawKey = event.key;
+
+  // Global chords allowed even when focused inside inputs (`Mod+K`, `Mod+,`, `Mod+S`, `F1`)
+  if (rawKey === 'F1' && !modPressed && !altPressed && !shiftPressed) {
+    return 'app.help';
+  }
+  if (modPressed && !altPressed && !shiftPressed) {
+    if (rawKey.toLowerCase() === 'k') return 'app.actionsPalette';
+    if (rawKey === ',') return 'app.settings';
+    if (rawKey.toLowerCase() === 's') return 'file.saveSlots';
+    if (options?.isNativeDesktopHost && rawKey.toLowerCase() === 'n') {
+      return 'file.newProject';
+    }
+  }
+
+  // Do not hijack typing inside `<input>`, `<textarea>`, or `<select>`
+  if (options?.isEditableTarget) {
+    return null;
+  }
+
+  if (!modPressed && !altPressed && !shiftPressed) {
+    if (rawKey === '[') return 'scene.prev';
+    if (rawKey === ']') return 'scene.next';
+    if (rawKey === '/') return 'scene.search';
+  }
+
+  if (altPressed && shiftPressed && !modPressed) {
+    if (rawKey.toLowerCase() === 'c') return 'scene.copyCombinedPrompt';
+  }
+
+  if (altPressed && !shiftPressed && !modPressed) {
+    const lower = rawKey.toLowerCase();
+    if (lower === 'b') return 'file.backstage';
+    if (lower === 'n') return 'file.newProject';
+    if (lower === 'u') return 'file.commitScript';
+    if (lower === 'e') return 'file.exportPremiereXml';
+    if (lower === 'a') return 'scene.addShot';
+    if (lower === 'i') return 'ingredients.upload';
+    if (lower === '1') return 'ingredients.charPromptCode';
+    if (lower === '2') return 'ingredients.scenePromptCode';
+    if (lower === 'm') return 'view.toggleOmniVeo';
+  }
+
+  return null;
+}

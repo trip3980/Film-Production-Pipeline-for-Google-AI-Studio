@@ -1,6 +1,6 @@
 {
   "name": "Film Production Pipeline for Google AI Studio",
-  "description": "135-scene shot-decision compiler, locked-camera 2D prompt validator, and 4K 24fps FFmpeg mastering pipeline.",
+  "description": "135-scene Google Flow prompt and @Ingredient workbench with browser PDF sheet slicing and 24fps Premiere Pro XML assembly.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

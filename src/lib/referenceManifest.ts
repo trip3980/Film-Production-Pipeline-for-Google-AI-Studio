@@ -4,6 +4,9 @@ import rawManifest from '../../public/reference_manifest.json';
 export interface RoomManifestEntry {
   filePath: string;
   description: string;
+  handle?: string;
+  sourcePdf?: string | null;
+  pdfPage?: number;
 }
 
 export interface CharacterManifestEntry {
@@ -11,11 +14,16 @@ export interface CharacterManifestEntry {
   characterKey: string;
   visualDescriptor: string;
   sourcePdf: string | null;
+  handle?: string;
+  pdfPage?: number;
 }
 
 export interface PropManifestEntry {
   filePath: string;
   description: string;
+  handle?: string;
+  sourcePdf?: string | null;
+  pdfPage?: number;
 }
 
 export interface KeyframeManifestEntry {

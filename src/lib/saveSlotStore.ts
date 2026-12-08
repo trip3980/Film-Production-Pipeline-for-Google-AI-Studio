@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { FlowGenerationMode } from './googleFlowCompiler';
+import {
+  DEFAULT_GOLD_STANDARD_PROJECT_ID,
+  buildDefaultGoldStandardProjectPack,
+} from './projectOnboarder';
+import { compileProjectFlowSummary } from './googleFlowCompiler';
+import type { ProjectPack } from '../types/projectPack';
+
+export const SAVE_SLOT_DB_NAME = 'google_flow_film_studio_v2_2';
+export const SAVE_SLOT_DB_VERSION = 2;
+export const SAVE_SLOTS_OBJECT_STORE = 'save_slots';
+export const WORKSPACE_AUTOSAVE_OBJECT_STORE = 'workspace_autosave';
+export const INGREDIENT_BLOBS_OBJECT_STORE = 'ingredient_blobs';
+export const STUDIO_SETTINGS_OBJECT_STORE = 'studio_settings';
+
+export const AUTOSAVE_RECORD_KEY = 'active_workspace_autosave';
+
+export interface StudioWorkspaceSnapshot {
+  schemaVersion: '2.2.0';
+  activeProjectId: string;
+  selectedSceneNumber: number;
+  flowMode: FlowGenerationMode;
+  projects: ProjectPack[];
+  savedAtIso: string;
+}
+
+export interface SaveSlotRecord {
+  slotId: string;
+  slotLabel: string;
+  saveName: string;
+  isAutoSave: boolean;
+  projectTitle: string;
+  activeProjectId: string;
+  activeSceneNumber: number;
+  activeSceneSlugline: string;
+  totalScenes: number;
+  totalCustomEditedScenes: number;
+  totalCustomCuts: number;
+  totalCompletedShots: number;
+  savedAtIso: string | null;
+  snapshot: StudioWorkspaceSnapshot | null;
+}
+
+export interface SaveSlotStorageDriver {
+  listSlots(): Promise<SaveSlotRecord[]>;
+  getSlot(slotId: string): Promise<SaveSlotRecord | null>;
+  putSlot(record: SaveSlotRecord): Promise<void>;
+  deleteSlot(slotId: string): Promise<void>;
+  getAutoSave(): Promise<StudioWorkspaceSnapshot | null>;
+  putAutoSave(snapshot: StudioWorkspaceSnapshot): Promise<void>;
+}
+
+const DEFAULT_NAMED_SLOT_IDS: ReadonlyArray<{ slotId: string; slotLabel: string }> = [
+  { slotId: 'slot-1', slotLabel: 'Slot 1' },
+  { slotId: 'slot-2', slotLabel: 'Slot 2' },
+  { slotId: 'slot-3', slotLabel: 'Slot 3' },
+];
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function deepCloneJson<T>(val: T): T {
+  return JSON.parse(JSON.stringify(val)) as T;
+}
+
+export function buildEmptyNamedSlot(slotId: string, slotLabel: string): SaveSlotRecord {
+  return {
+    slotId,
+    slotLabel,
+    saveName: `${slotLabel} — Empty`,
+    isAutoSave: false,
+    projectTitle: 'Empty Save Slot',
+    activeProjectId: DEFAULT_GOLD_STANDARD_PROJECT_ID,
+    activeSceneNumber: 1,
+    activeSceneSlugline: 'No saved session yet',
+    totalScenes: 0,
+    totalCustomEditedScenes: 0,
+    totalCustomCuts: 0,
+    totalCompletedShots: 0,
+    savedAtIso: null,
+    snapshot: null,
+  };
+}
+
+/**
+ * Shared IndexedDB opener upgrading all 4 studio object stores atomically:
+ * - `save_slots`: Video-game named save slots (`Slot 1`, `Slot 2`, `Slot 3`, + custom slots)
+ * - `workspace_autosave`: Continuous `Auto-Save` workspace snapshot
+ * - `ingredient_blobs`: Persistent binary `Blob` reference plates (zero base64 bloat in React state)
+ * - `studio_settings`: Persistent local studio preferences
+ */
+export function openStudioIndexedDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is unavailable in this runtime.'));
+      return;
+    }
+    const req = indexedDB.open(SAVE_SLOT_DB_NAME, SAVE_SLOT_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SAVE_SLOTS_OBJECT_STORE)) {
+        db.createObjectStore(SAVE_SLOTS_OBJECT_STORE, { keyPath: 'slotId' });
+      }
+      if (!db.objectStoreNames.contains(WORKSPACE_AUTOSAVE_OBJECT_STORE)) {
+        db.createObjectStore(WORKSPACE_AUTOSAVE_OBJECT_STORE);
+      }
+      if (!db.objectStoreNames.contains(INGREDIENT_BLOBS_OBJECT_STORE)) {
+        db.createObjectStore(INGREDIENT_BLOBS_OBJECT_STORE, { keyPath: 'assetId' });
+      }
+      if (!db.objectStoreNames.contains(STUDIO_SETTINGS_OBJECT_STORE)) {
+        db.createObjectStore(STUDIO_SETTINGS_OBJECT_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Failed to open Studio IndexedDB.'));
+  });
+}
+
+/**
+ * Pure in-memory `SaveSlotStorageDriver` for fast deterministic unit testing in Node/Vitest
+ * and automatic fallback in restricted sandbox contexts. Never touches `localStorage`.
+ */
+export function createMemorySaveSlotDriver(): SaveSlotStorageDriver {
+  const slotsMap = new Map<string, SaveSlotRecord>();
+  let autoSaveSnap: StudioWorkspaceSnapshot | null = null;
+
+  for (const def of DEFAULT_NAMED_SLOT_IDS) {
+    slotsMap.set(def.slotId, buildEmptyNamedSlot(def.slotId, def.slotLabel));
+  }
+
+  return {
+    async listSlots() {
+      return Array.from(slotsMap.values()).map((r) => deepCloneJson(r));
+    },
+    async getSlot(slotId: string) {
+      const found = slotsMap.get(slotId);
+      return found ? deepCloneJson(found) : null;
+    },
+    async putSlot(record: SaveSlotRecord) {
+      slotsMap.set(record.slotId, deepCloneJson(record));
+    },
+    async deleteSlot(slotId: string) {
+      const preset = DEFAULT_NAMED_SLOT_IDS.find((d) => d.slotId === slotId);
+      if (preset) {
+        slotsMap.set(slotId, buildEmptyNamedSlot(preset.slotId, preset.slotLabel));
+      } else {
+        slotsMap.delete(slotId);
+      }
+    },
+    async getAutoSave() {
+      return autoSaveSnap ? deepCloneJson(autoSaveSnap) : null;
+    },
+    async putAutoSave(snapshot: StudioWorkspaceSnapshot) {
+      autoSaveSnap = deepCloneJson(snapshot);
+    },
+  };
+}
+
+function createIndexedDbSaveSlotDriver(): SaveSlotStorageDriver {
+  const ensureSeeded = async (db: IDBDatabase): Promise<void> => {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SAVE_SLOTS_OBJECT_STORE, 'readwrite');
+      const store = tx.objectStore(SAVE_SLOTS_OBJECT_STORE);
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        if (countReq.result === 0) {
+          for (const def of DEFAULT_NAMED_SLOT_IDS) {
+            store.put(buildEmptyNamedSlot(def.slotId, def.slotLabel));
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Failed seeding save slots.'));
+    });
+  };
+
+  return {
+    async listSlots() {
+      const db = await openStudioIndexedDb();
+      try {
+        await ensureSeeded(db);
+        return await new Promise<SaveSlotRecord[]>((resolve, reject) => {
+          const tx = db.transaction(SAVE_SLOTS_OBJECT_STORE, 'readonly');
+          const req = tx.objectStore(SAVE_SLOTS_OBJECT_STORE).getAll();
+          req.onsuccess = () => resolve((req.result as SaveSlotRecord[]) ?? []);
+          req.onerror = () => reject(req.error ?? new Error('Failed reading save slots.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    async getSlot(slotId: string) {
+      const db = await openStudioIndexedDb();
+      try {
+        await ensureSeeded(db);
+        return await new Promise<SaveSlotRecord | null>((resolve, reject) => {
+          const tx = db.transaction(SAVE_SLOTS_OBJECT_STORE, 'readonly');
+          const req = tx.objectStore(SAVE_SLOTS_OBJECT_STORE).get(slotId);
+          req.onsuccess = () => resolve((req.result as SaveSlotRecord | undefined) ?? null);
+          req.onerror = () => reject(req.error ?? new Error('Failed loading save slot.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    async putSlot(record: SaveSlotRecord) {
+      const db = await openStudioIndexedDb();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(SAVE_SLOTS_OBJECT_STORE, 'readwrite');
+          tx.objectStore(SAVE_SLOTS_OBJECT_STORE).put(deepCloneJson(record));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('Failed writing save slot.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    async deleteSlot(slotId: string) {
+      const db = await openStudioIndexedDb();
+      try {
+        const preset = DEFAULT_NAMED_SLOT_IDS.find((d) => d.slotId === slotId);
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(SAVE_SLOTS_OBJECT_STORE, 'readwrite');
+          const store = tx.objectStore(SAVE_SLOTS_OBJECT_STORE);
+          if (preset) {
+            store.put(buildEmptyNamedSlot(preset.slotId, preset.slotLabel));
+          } else {
+            store.delete(slotId);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('Failed deleting save slot.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    async getAutoSave() {
+      const db = await openStudioIndexedDb();
+      try {
+        return await new Promise<StudioWorkspaceSnapshot | null>((resolve, reject) => {
+          const tx = db.transaction(WORKSPACE_AUTOSAVE_OBJECT_STORE, 'readonly');
+          const req = tx.objectStore(WORKSPACE_AUTOSAVE_OBJECT_STORE).get(AUTOSAVE_RECORD_KEY);
+          req.onsuccess = () =>
+            resolve((req.result as StudioWorkspaceSnapshot | undefined) ?? null);
+          req.onerror = () => reject(req.error ?? new Error('Failed reading autosave.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    async putAutoSave(snapshot: StudioWorkspaceSnapshot) {
+      const db = await openStudioIndexedDb();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(WORKSPACE_AUTOSAVE_OBJECT_STORE, 'readwrite');
+          tx.objectStore(WORKSPACE_AUTOSAVE_OBJECT_STORE).put(
+            deepCloneJson(snapshot),
+            AUTOSAVE_RECORD_KEY,
+          );
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error ?? new Error('Failed writing autosave.'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+
+let defaultDriverInstance: SaveSlotStorageDriver | null = null;
+
+export function getDefaultSaveSlotDriver(): SaveSlotStorageDriver {
+  if (!defaultDriverInstance) {
+    defaultDriverInstance =
+      typeof indexedDB !== 'undefined'
+        ? createIndexedDbSaveSlotDriver()
+        : createMemorySaveSlotDriver();
+  }
+  return defaultDriverInstance;
+}
+
+/**
+ * Rehydrates the built-in Gold-Standard *The Me Inside of Me* 135-scene bible on load
+ * so save files stay compact and canonical scenes never drift, while keeping 100% of
+ * user custom shots, `.fountain` imports, and completion checkmarks intact.
+ */
+export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[] {
+  const result: ProjectPack[] = [];
+  let sawGoldStandard = false;
+
+  for (const rawProj of projects) {
+    if (!rawProj || typeof rawProj !== 'object') continue;
+    const isGold =
+      rawProj.isBuiltInGoldStandard || rawProj.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
+    if (isGold) {
+      sawGoldStandard = true;
+      const baseGold = buildDefaultGoldStandardProjectPack({
+        sceneShotOverrides: deepCloneJson(rawProj.sceneShotOverrides ?? {}),
+        customFountainBeatsByScene: deepCloneJson(rawProj.customFountainBeatsByScene ?? {}),
+        fountainNoticeByScene: deepCloneJson(rawProj.fountainNoticeByScene ?? {}),
+        completedShotIds: deepCloneJson(rawProj.completedShotIds ?? {}),
+        visualStylePreset: rawProj.visualStylePreset,
+        cameraLockPreset: rawProj.cameraLockPreset,
+      });
+      // Preserve any hot-swapped or user-added manifest entries on Gold-Standard too
+      if (
+        Array.isArray(rawProj.characterManifest) &&
+        rawProj.characterManifest.length > baseGold.characterManifest.length
+      ) {
+        baseGold.characterManifest = deepCloneJson(rawProj.characterManifest);
+      }
+      if (
+        Array.isArray(rawProj.sceneSheetManifest) &&
+        rawProj.sceneSheetManifest.length > baseGold.sceneSheetManifest.length
+      ) {
+        baseGold.sceneSheetManifest = deepCloneJson(rawProj.sceneSheetManifest);
+      }
+      result.push(baseGold);
+    } else if (
+      typeof rawProj.projectId === 'string' &&
+      rawProj.projectId.trim() &&
+      Array.isArray(rawProj.scenes) &&
+      rawProj.scenes.length > 0
+    ) {
+      result.push(deepCloneJson(rawProj));
+    }
+  }
+
+  if (!sawGoldStandard) {
+    result.unshift(buildDefaultGoldStandardProjectPack());
+  }
+
+  return result;
+}
+
+export function buildSlotRecordFromSnapshot(params: {
+  slotId: string;
+  slotLabel: string;
+  saveName: string;
+  isAutoSave?: boolean;
+  snapshot: StudioWorkspaceSnapshot;
+}): SaveSlotRecord {
+  const clonedSnap = deepCloneJson(params.snapshot);
+  clonedSnap.projects = normalizeSnapshotProjects(clonedSnap.projects);
+
+  const activeProj =
+    clonedSnap.projects.find((p) => p.projectId === clonedSnap.activeProjectId) ??
+    clonedSnap.projects[0];
+  const activeScene =
+    activeProj.scenes.find((s) => s.sceneNumber === clonedSnap.selectedSceneNumber) ??
+    activeProj.scenes[0];
+
+  const overrideScenesCount = Object.keys(activeProj.sceneShotOverrides ?? {}).length;
+  const fountainScenesCount = Object.keys(activeProj.customFountainBeatsByScene ?? {}).length;
+  const summary = compileProjectFlowSummary(activeProj);
+  const completedCount = Object.values(activeProj.completedShotIds ?? {}).filter(Boolean).length;
+
+  return {
+    slotId: params.slotId,
+    slotLabel: params.slotLabel,
+    saveName: params.saveName.trim() || `${activeProj.projectTitle} — SC ${String(activeScene?.sceneNumber ?? 1).padStart(3, '0')}`,
+    isAutoSave: Boolean(params.isAutoSave),
+    projectTitle: activeProj.projectTitle,
+    activeProjectId: activeProj.projectId,
+    activeSceneNumber: activeScene?.sceneNumber ?? 1,
+    activeSceneSlugline: activeScene?.slugline ?? 'INT. STUDIO - DAY',
+    totalScenes: activeProj.scenes.length,
+    totalCustomEditedScenes: overrideScenesCount + fountainScenesCount,
+    totalCustomCuts: summary.totalFilmCuts,
+    totalCompletedShots: completedCount,
+    savedAtIso: clonedSnap.savedAtIso,
+    snapshot: clonedSnap,
+  };
+}
+
+export async function listAllSaveSlots(
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<{ autoSaveRecord: SaveSlotRecord | null; namedSlots: SaveSlotRecord[] }> {
+  const [autoSnap, slots] = await Promise.all([driver.getAutoSave(), driver.listSlots()]);
+  const sorted = [...slots].sort((a, b) => a.slotId.localeCompare(b.slotId));
+
+  const autoSaveRecord = autoSnap
+    ? buildSlotRecordFromSnapshot({
+        slotId: 'autosave',
+        slotLabel: 'Auto-Save',
+        saveName: 'Continuous Studio Auto-Save',
+        isAutoSave: true,
+        snapshot: autoSnap,
+      })
+    : null;
+
+  return { autoSaveRecord, namedSlots: sorted };
+}
+
+export async function saveWorkspaceToSlot(
+  params: {
+    slotId: string;
+    saveName?: string;
+    snapshot: StudioWorkspaceSnapshot;
+  },
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<SaveSlotRecord> {
+  const existing = await driver.getSlot(params.slotId);
+  const slotLabel =
+    existing?.slotLabel ??
+    DEFAULT_NAMED_SLOT_IDS.find((d) => d.slotId === params.slotId)?.slotLabel ??
+    'Custom Slot';
+
+  const stampedSnapshot: StudioWorkspaceSnapshot = {
+    ...deepCloneJson(params.snapshot),
+    schemaVersion: '2.2.0',
+    savedAtIso: new Date().toISOString(),
+  };
+
+  const defaultName =
+    params.saveName?.trim() ||
+    (existing && existing.snapshot ? existing.saveName : '') ||
+    `${slotLabel} — SC ${String(stampedSnapshot.selectedSceneNumber).padStart(3, '0')}`;
+
+  const record = buildSlotRecordFromSnapshot({
+    slotId: params.slotId,
+    slotLabel,
+    saveName: defaultName,
+    snapshot: stampedSnapshot,
+  });
+
+  await driver.putSlot(record);
+  return deepCloneJson(record);
+}
+
+export async function createNewNamedSaveSlot(
+  params: {
+    saveName: string;
+    snapshot: StudioWorkspaceSnapshot;
+  },
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<SaveSlotRecord> {
+  const existing = await driver.listSlots();
+  const nextIndex = existing.length + 1;
+  const slotId = `slot-${nextIndex}-${Date.now().toString(36).slice(-4)}`;
+  const slotLabel = `Slot ${nextIndex}`;
+
+  const stamped: StudioWorkspaceSnapshot = {
+    ...deepCloneJson(params.snapshot),
+    schemaVersion: '2.2.0',
+    savedAtIso: new Date().toISOString(),
+  };
+
+  const record = buildSlotRecordFromSnapshot({
+    slotId,
+    slotLabel,
+    saveName: params.saveName.trim() || `${slotLabel} — Director Cut`,
+    snapshot: stamped,
+  });
+  await driver.putSlot(record);
+  return deepCloneJson(record);
+}
+
+export async function loadWorkspaceFromSlot(
+  slotId: string,
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<StudioWorkspaceSnapshot | null> {
+  if (slotId === 'autosave') {
+    const snap = await driver.getAutoSave();
+    if (!snap) return null;
+    const cloned = deepCloneJson(snap);
+    cloned.projects = normalizeSnapshotProjects(cloned.projects);
+    return cloned;
+  }
+  const rec = await driver.getSlot(slotId);
+  if (!rec || !rec.snapshot) return null;
+  const cloned = deepCloneJson(rec.snapshot);
+  cloned.projects = normalizeSnapshotProjects(cloned.projects);
+  return cloned;
+}
+
+export async function renameSaveSlot(
+  slotId: string,
+  newSaveName: string,
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<SaveSlotRecord | null> {
+  const rec = await driver.getSlot(slotId);
+  if (!rec) return null;
+  const updated: SaveSlotRecord = {
+    ...rec,
+    saveName: newSaveName.trim() || rec.saveName,
+  };
+  await driver.putSlot(updated);
+  return deepCloneJson(updated);
+}
+
+export async function duplicateSaveSlot(
+  sourceSlotId: string,
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<SaveSlotRecord | null> {
+  const srcSnap = await loadWorkspaceFromSlot(sourceSlotId, driver);
+  if (!srcSnap) return null;
+  const srcRec = sourceSlotId === 'autosave' ? null : await driver.getSlot(sourceSlotId);
+  const copyName = `${srcRec?.saveName ?? 'Auto-Save'} (Copy)`;
+  return createNewNamedSaveSlot({ saveName: copyName, snapshot: srcSnap }, driver);
+}
+
+export async function deleteOrClearSaveSlot(
+  slotId: string,
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<void> {
+  await driver.deleteSlot(slotId);
+}
+
+export async function saveAutoSaveSnapshot(
+  snapshot: StudioWorkspaceSnapshot,
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<StudioWorkspaceSnapshot> {
+  const stamped: StudioWorkspaceSnapshot = {
+    ...deepCloneJson(snapshot),
+    schemaVersion: '2.2.0',
+    savedAtIso: new Date().toISOString(),
+  };
+  await driver.putAutoSave(stamped);
+  return stamped;
+}
+
+export async function loadAutoSaveSnapshot(
+  driver: SaveSlotStorageDriver = getDefaultSaveSlotDriver(),
+): Promise<StudioWorkspaceSnapshot | null> {
+  const snap = await driver.getAutoSave();
+  if (!snap) return null;
+  const cloned = deepCloneJson(snap);
+  cloned.projects = normalizeSnapshotProjects(cloned.projects);
+  return cloned;
+}
+
+/**
+ * Exports a Save Slot to a portable, secret-free `.json` backup file.
+ * Strips the immutable 135-scene canonical array from the built-in Gold-Standard project
+ * so exported save files stay crisp and fast while preserving 100% of custom edits & user projects.
+ */
+export function exportSaveSlotToJson(record: SaveSlotRecord): string {
+  if (!record.snapshot) {
+    throw new Error(`Save slot '${record.slotLabel}' is empty and cannot be exported.`);
+  }
+  const compactProjects = record.snapshot.projects.map((p) => {
+    const isGold = p.isBuiltInGoldStandard || p.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
+    if (!isGold) return p;
+    return {
+      ...p,
+      // Canonical 135 scenes rehydrate automatically via normalizeSnapshotProjects
+      scenes: [],
+    };
+  });
+
+  const payload = {
+    format: 'GOOGLE_FLOW_STUDIO_SAVE_SLOT_V2_2',
+    exportedAtIso: new Date().toISOString(),
+    slotLabel: record.slotLabel,
+    saveName: record.saveName,
+    snapshot: {
+      ...record.snapshot,
+      projects: compactProjects,
+    },
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseImportedSaveSlotJson(rawJson: string): {
+  saveName: string;
+  snapshot: StudioWorkspaceSnapshot;
+} {
+  const parsed: unknown = JSON.parse(rawJson);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid Save File JSON object.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  for (const k of Object.keys(obj)) {
+    if (FORBIDDEN_KEYS.has(k)) {
+      throw new Error('Rejected unsafe object keys in Save File.');
+    }
+  }
+
+  const rawSnap = (obj.snapshot ?? obj) as Record<string, unknown>;
+  if (!rawSnap || typeof rawSnap !== 'object' || !Array.isArray(rawSnap.projects)) {
+    throw new Error('Save File does not contain a valid StudioWorkspaceSnapshot.');
+  }
+
+  const projects = normalizeSnapshotProjects(rawSnap.projects as ProjectPack[]);
+  const activeProjectId =
+    typeof rawSnap.activeProjectId === 'string' &&
+    projects.some((p) => p.projectId === rawSnap.activeProjectId)
+      ? rawSnap.activeProjectId
+      : projects[0].projectId;
+  const activeProj = projects.find((p) => p.projectId === activeProjectId) ?? projects[0];
+  const rawSceneNum =
+    typeof rawSnap.selectedSceneNumber === 'number' && Number.isInteger(rawSnap.selectedSceneNumber)
+      ? rawSnap.selectedSceneNumber
+      : 1;
+  const clampedScene = Math.max(1, Math.min(activeProj.scenes.length, rawSceneNum));
+  const flowMode: FlowGenerationMode =
+    rawSnap.flowMode === 'VEO_31_8S_EXTEND' ? 'VEO_31_8S_EXTEND' : 'OMNI_FLASH_15S_720P';
+
+  const saveName =
+    typeof obj.saveName === 'string' && obj.saveName.trim()
+      ? obj.saveName.trim()
+      : `${activeProj.projectTitle} (Imported Save)`;
+
+  return {
+    saveName,
+    snapshot: {
+      schemaVersion: '2.2.0',
+      activeProjectId,
+      selectedSceneNumber: clampedScene,
+      flowMode,
+      projects,
+      savedAtIso:
+        typeof rawSnap.savedAtIso === 'string' ? rawSnap.savedAtIso : new Date().toISOString(),
+    },
+  };
+}

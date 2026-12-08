@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+// Prevents an extra console window on Windows release builds
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::Manager;
+
+// Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host capabilities
+// (`craft-atomic`, `craft-settings`, `craft-flags`, `craft-dialogs`, `craft-quit`, `craft-update`, `craft-web-host`).
+#[allow(unused_imports)]
+use {
+    craft_atomic as _,
+    craft_dialogs as _,
+    craft_flags as _,
+    craft_quit as _,
+    craft_settings as _,
+    craft_update as _,
+    craft_web_host as _,
+};
+
+const PORTABLE_DATA_FOLDER_NAME: &str = "flow-studio-data";
+const SETTINGS_JSON_FILENAME: &str = "craft_settings_v2.json";
+const SETTINGS_BAK_FILENAME: &str = "craft_settings_v2.json.bak";
+const SETTINGS_TOML_FILENAME: &str = "config.toml";
+
+#[derive(Debug, Clone)]
+struct PortableVaultPaths {
+    portable_mode: bool,
+    vault_dir: PathBuf,
+    webview_data_dir: PathBuf,
+    settings_json_path: PathBuf,
+    settings_bak_path: PathBuf,
+    config_toml_path: PathBuf,
+}
+
+struct HostRuntimeState {
+    paths: PortableVaultPaths,
+    io_lock: Mutex<()>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct MirrorTomlDocument {
+    schema_version: u32,
+    general_ui: serde_json::Value,
+    flow_editorial: serde_json::Value,
+    ai_flags: serde_json::Value,
+    pdf_memory: serde_json::Value,
+}
+
+/// Resolves a writable persistent vault directory:
+/// 1. Portable mode (`./flow-studio-data/` adjacent to executable) whenever `portable.flag` or
+///    `./flow-studio-data/` exists next to the binary or when running as a standalone Windows `.exe`
+///    in a user-writable directory.
+/// 2. OS user app-data directory fallback when installed inside read-only `/Applications` or `/usr/bin`.
+fn resolve_portable_vault_paths() -> PortableVaultPaths {
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    let portable_marker = exe_dir.join("portable.flag");
+    let sibling_vault = exe_dir.join(PORTABLE_DATA_FOLDER_NAME);
+    let prefer_portable =
+        portable_marker.exists() || sibling_vault.exists() || cfg!(target_os = "windows");
+
+    if prefer_portable && fs::create_dir_all(sibling_vault.join("webview-profile")).is_ok() {
+        return PortableVaultPaths {
+            portable_mode: true,
+            webview_data_dir: sibling_vault.join("webview-profile"),
+            settings_json_path: sibling_vault.join(SETTINGS_JSON_FILENAME),
+            settings_bak_path: sibling_vault.join(SETTINGS_BAK_FILENAME),
+            config_toml_path: sibling_vault.join(SETTINGS_TOML_FILENAME),
+            vault_dir: sibling_vault,
+        };
+    }
+
+    let os_base = env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME").map(|h| {
+                if cfg!(target_os = "macos") {
+                    PathBuf::from(h).join("Library/Application Support")
+                } else {
+                    PathBuf::from(h).join(".local/share")
+                }
+            })
+        })
+        .unwrap_or_else(|| env::temp_dir());
+
+    let fallback_vault = os_base.join("GoogleFlowFilmStudio");
+    let _ = fs::create_dir_all(fallback_vault.join("webview-profile"));
+
+    PortableVaultPaths {
+        portable_mode: false,
+        webview_data_dir: fallback_vault.join("webview-profile"),
+        settings_json_path: fallback_vault.join(SETTINGS_JSON_FILENAME),
+        settings_bak_path: fallback_vault.join(SETTINGS_BAK_FILENAME),
+        config_toml_path: fallback_vault.join(SETTINGS_TOML_FILENAME),
+        vault_dir: fallback_vault,
+    }
+}
+
+/// Atomic temp-file write + rename (`craft-atomic` semantics) so crashes or power loss never leave
+/// truncated `config.toml` or `craft_settings_v2.json` files on disk.
+fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = target_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp_path = target_path.with_extension("tmp_atomic");
+    {
+        let mut file = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
+        file.write_all(contents.as_bytes()).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+    }
+    fs::rename(&tmp_path, target_path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn craft_read_settings_json(state: tauri::State<'_, HostRuntimeState>) -> Option<String> {
+    let _guard = state.io_lock.lock().ok()?;
+    fs::read_to_string(&state.paths.settings_json_path).ok()
+}
+
+#[tauri::command]
+fn craft_read_settings_bak_json(state: tauri::State<'_, HostRuntimeState>) -> Option<String> {
+    let _guard = state.io_lock.lock().ok()?;
+    fs::read_to_string(&state.paths.settings_bak_path).ok()
+}
+
+#[tauri::command]
+fn craft_write_settings_bak_json(
+    state: tauri::State<'_, HostRuntimeState>,
+    raw_json: String,
+) -> Result<(), String> {
+    let _guard = state
+        .io_lock
+        .lock()
+        .map_err(|_| "Settings lock poisoned".to_string())?;
+    atomic_write_string(&state.paths.settings_bak_path, &raw_json)
+}
+
+#[tauri::command]
+fn craft_write_settings_json(
+    state: tauri::State<'_, HostRuntimeState>,
+    raw_json: String,
+) -> Result<(), String> {
+    let _guard = state
+        .io_lock
+        .lock()
+        .map_err(|_| "Settings lock poisoned".to_string())?;
+    atomic_write_string(&state.paths.settings_json_path, &raw_json)?;
+
+    // Mirror human-readable `config.toml` alongside atomic JSON store
+    if let Ok(doc) = serde_json::from_str::<MirrorTomlDocument>(&raw_json) {
+        if let Ok(toml_str) = toml::to_string_pretty(&doc) {
+            let _ = atomic_write_string(&state.paths.config_toml_path, &toml_str);
+        }
+    }
+    Ok(())
+}
+
+fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
+    let config_hint = paths.config_toml_path.to_string_lossy().replace('\\', "/");
+    let portable_bool = if paths.portable_mode { "true" } else { "false" };
+    let local_env_key = env::var("GEMINI_API_KEY").unwrap_or_default();
+    let escaped_key = serde_json::to_string(&local_env_key).unwrap_or_else(|_| "\"\"".to_string());
+    let escaped_hint = serde_json::to_string(&config_hint).unwrap_or_else(|_| "\"config.toml\"".to_string());
+
+    format!(
+        r#"
+        window.__FLOW_STUDIO_DESKTOP_ENV__ = Object.freeze({{
+          PORTABLE_MODE: {portable_bool},
+          GEMINI_API_KEY: {escaped_key}
+        }});
+        window.__CRAFT_WEB_HOST__ = {{
+          portableMode: {portable_bool},
+          configPath: {escaped_hint},
+          readSettingsJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_settings_json'),
+          writeSettingsJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_json', {{ rawJson }}),
+          readSettingsBakJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_settings_bak_json'),
+          writeSettingsBakJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_bak_json', {{ rawJson }})
+        }};
+        "#
+    )
+}
+
+fn main() {
+    let paths = resolve_portable_vault_paths();
+    let init_script = build_craft_web_host_init_script(&paths);
+    let webview_dir = paths.webview_data_dir.clone();
+
+    tauri::Builder::default()
+        .manage(HostRuntimeState {
+            paths,
+            io_lock: Mutex::new(()),
+        })
+        .invoke_handler(tauri::generate_handler![
+            craft_read_settings_json,
+            craft_write_settings_json,
+            craft_read_settings_bak_json,
+            craft_write_settings_bak_json,
+        ])
+        .setup(move |app| {
+            if let Some(main_window) = app.get_webview_window("main") {
+                let _ = main_window.eval(&init_script);
+            }
+            // Ensure persistent WebView IndexedDB profile directory exists on first portable boot
+            let _ = fs::create_dir_all(&webview_dir);
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Google Flow Feature-Film Studio desktop host");
+}

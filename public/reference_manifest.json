@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
+  "version": "2.0.0",
   "engineeringProtocol": {
     "strict4k15s24fpsOnly": true,
     "currentSceneNumber": 3,
@@ -145,14 +145,74 @@
     "look-freddie-17-barrio-tee-01": {
       "filePath": "public/references/characters/look-freddie-17-barrio-tee-01.png",
       "characterKey": "freddie_barrio",
-      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
-      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_July_01",
+      "pdfPage": 1
     },
     "freddie_barrio": {
       "filePath": "public/references/characters/look-freddie-17-barrio-tee-01.png",
       "characterKey": "freddie_barrio",
-      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
-      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_July_01",
+      "pdfPage": 1
+    },
+    "look-freddie-01-july-tee": {
+      "filePath": "public/references/characters/look-freddie-01-july-tee.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_July_01",
+      "pdfPage": 1
+    },
+    "look-freddie-02-june-plaid": {
+      "filePath": "public/references/characters/look-freddie-02-june-plaid.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, neat dark ducktail hair, rolled-sleeve summer cotton plaid overshirt unbuttoned over a white T-shirt, faded jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_June_Plaid_02",
+      "pdfPage": 2
+    },
+    "look-freddie-04-night-pajamas": {
+      "filePath": "public/references/characters/look-freddie-04-night-pajamas.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes and tousled dark hair wearing pale-blue cotton sleep pajama shirt and drawstring pajama trousers, bare feet, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_Night_Pajamas_04",
+      "pdfPage": 4
+    },
+    "look-freddie-08-sept-watch": {
+      "filePath": "public/references/characters/look-freddie-08-sept-watch.png",
+      "characterKey": "freddie_barrio",
+      "visualDescriptor": "17-year-old lean slightly thinner five-foot-ten Mexican-American teenage boy with observant dark eyes, neat dark ducktail hair, plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch on his left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf",
+      "handle": "@Freddie_Sept_Watch_08",
+      "pdfPage": 8
+    },
+    "look-flores-cat-01": {
+      "filePath": "public/references/characters/look-flores-cat-01.png",
+      "characterKey": "flores_cat",
+      "visualDescriptor": "domestic short-haired calico-tabby housecat with warm ginger, charcoal, and cream patches, bright amber-green eyes, and upright tail in warm daytime house light",
+      "sourcePdf": "FloresFamilyCatReferenceSheets.pdf",
+      "handle": "@Flores_Cat_01",
+      "pdfPage": 1
+    },
+    "look-flores-cat-01-poses": {
+      "filePath": "public/references/characters/look-flores-cat-01-poses.png",
+      "characterKey": "flores_cat",
+      "visualDescriptor": "domestic short-haired calico-tabby housecat walking, stretching, and sitting attentively across warm polished oak floorboards",
+      "sourcePdf": "FloresFamilyCatReferenceSheets.pdf",
+      "handle": "@Flores_Cat_Poses_01",
+      "pdfPage": 2
+    },
+    "look-flores-cat-01b": {
+      "filePath": "public/references/characters/look-flores-cat-01b.png",
+      "characterKey": "flores_cat_night",
+      "visualDescriptor": "domestic short-haired calico-tabby housecat in cool nocturnal hallway and television shadow light with quiet reflective amber-green eyes",
+      "sourcePdf": "FloresFamilyCatReferenceSheets.pdf",
+      "handle": "@Flores_Cat_Night_01b",
+      "pdfPage": 3
     },
     "look-freddie-17-mourning-suit-01": {
       "filePath": "public/references/characters/look-freddie-17-mourning-suit-01.png",
@@ -261,6 +321,14 @@
       "characterKey": "lorene",
       "visualDescriptor": "12-year-old Mexican-American girl with dark braided hair wearing a collared travel dress and white ankle socks",
       "sourcePdf": "public/assets/LoreneFloresCharacterReferenceSheets.pdf"
+    },
+    "look-lorene-12-cabin-01b": {
+      "filePath": "public/references/characters/look-lorene-12-travel-01.png",
+      "characterKey": "lorene",
+      "visualDescriptor": "12-year-old Mexican-American girl with dark braided hair wearing a collared travel dress and white ankle socks illuminated in dim nocturnal Flight 245 cabin amber-and-cobalt light",
+      "sourcePdf": "LoreneFloresCharacterReferenceSheets.pdf",
+      "handle": "@Lorene_Cabin_01b",
+      "pdfPage": 4
     },
     "look-jose-mechanic-shirt-01": {
       "filePath": "public/references/characters/look-jose-mechanic-shirt-01.png",
@@ -529,14 +597,14 @@
     "look-alfredo-freddie-flores-01": {
       "filePath": "public/references/characters/look-alfredo-freddie-flores-01.png",
       "characterKey": "freddie_barrio",
-      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
-      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf"
     },
     "fh-freddie-full-arms-01": {
       "filePath": "public/references/characters/fh-freddie-full-arms-01.png",
       "characterKey": "freddie_barrio",
-      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a small scratched stainless-steel wristwatch",
-      "sourcePdf": "public/assets/AlfredoFreddieFloresCharacterReferenceSheets.pdf"
+      "visualDescriptor": "17-year-old lean five-foot-ten Mexican-American teenage boy with observant dark eyes, thick dark hair combed into a neat ducktail, a plain white cotton T-shirt, faded blue jeans, scuffed canvas sneakers, and a bare watchless left wrist",
+      "sourcePdf": "AlfredoFreddieFloresCharacterReferenceSheets.pdf"
     },
     "look-irene-flores-01": {
       "filePath": "public/references/characters/look-irene-flores-01.png",
@@ -825,6 +893,26 @@
     "prop-natalie-cream-letter-01": {
       "filePath": "public/references/props/prop-natalie-cream-letter-01.png",
       "description": "New York City — Art Students League, Bleecker Stoop & Greenwich Village Walk-Up canonical prop (prop-natalie-cream-letter-01)"
+    },
+    "look-aviator-snoopy-cabin-02": {
+      "filePath": "public/references/props/fh-aviator-snoopy-01.png",
+      "description": "Flight 245 Nocturnal Cabin — Single Goggled White Plush Pilot Beagle on Dark Cabin Carpet (Aviator Snoopy 02)"
+    },
+    "prop-portrait-wilfredo-matilda-01": {
+      "filePath": "public/references/props/prop-portrait-wilfredo-matilda-01.png",
+      "description": "Framed Sepia Photograph of Abuelo Wilfredo & Tia Matilda in Formal Mexico City Attire"
+    },
+    "prop-portrait-flores-family-01": {
+      "filePath": "public/references/props/prop-portrait-flores-family-01.png",
+      "description": "Wood-Framed Flores Family Studio Photograph (Jose, Irene, Freddie, Esperanza & Lorene)"
+    },
+    "prop-portrait-castillo-01": {
+      "filePath": "public/references/props/prop-portrait-castillo-01.png",
+      "description": "Gilt-Framed Official State Portrait of Generalissimo Castillo"
+    },
+    "prop-portrait-simpson-study-01": {
+      "filePath": "public/references/props/prop-portrait-simpson-study-01.png",
+      "description": "Framed Heirloom Family Portrait Array in Arthur Simpson's Mahogany View Park Study"
     }
   },
   "keyframes": {

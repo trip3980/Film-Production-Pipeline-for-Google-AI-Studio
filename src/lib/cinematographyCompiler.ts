@@ -57,6 +57,8 @@ import {
   type ScenePacingMode,
   type ScenePlanBuildOptions,
   ShotDecisionRecord,
+  type TheatricalCutDescriptor,
+  type TheatricalCutRole,
   buildCanonicalSceneEdl,
   buildEdlFfmpegMasteringPreview,
   buildIntercutTimelineEdl,
@@ -64,6 +66,8 @@ import {
   buildSceneCoveragePlan,
   buildSceneCoverageReelsAndEdl,
   countSpokenWords,
+  decomposeAll135ScenesToTheatricalCuts,
+  decomposeSceneToTheatricalCuts,
   formatTimecodeMMSS,
   getAll135ScenePlans,
   getDistinctBeatSpeakers,
@@ -95,6 +99,8 @@ export {
   buildSceneCoveragePlan,
   buildSceneCoverageReelsAndEdl,
   countSpokenWords,
+  decomposeAll135ScenesToTheatricalCuts,
+  decomposeSceneToTheatricalCuts,
   formatTimecodeMMSS,
   getAll135ScenePlans,
   getDistinctBeatSpeakers,
@@ -127,6 +133,8 @@ export type {
   ScenePlanBuildOptions,
   ScriptBeatSpec,
   ShotDecisionRecord,
+  TheatricalCutDescriptor,
+  TheatricalCutRole,
 };
 
 export interface CutOverrideSpec {

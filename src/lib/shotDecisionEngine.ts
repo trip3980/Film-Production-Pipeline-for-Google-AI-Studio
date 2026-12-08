@@ -35,15 +35,30 @@ import {
   resolveScenePacingMode,
   synthesizeFallbackScriptBeats,
 } from './coverageReelsPlanner';
+import {
+  ALL_12_FILM_LANGUAGE_TRIGGER_IDS,
+  FILM_LANGUAGE_TRIGGER_LABELS,
+  type FilmLanguageTriggerId,
+  type PhysicalSceneState,
+  buildAll135PhysicalSceneStates,
+  decomposeSceneWith12Triggers,
+  getPhysicalSceneState,
+  splitDialogueBy12SecondRule,
+} from './filmLanguageTriggers';
 
 export {
+  ALL_12_FILM_LANGUAGE_TRIGGER_IDS,
+  FILM_LANGUAGE_TRIGGER_LABELS,
+  buildAll135PhysicalSceneStates,
   buildEdlFfmpegMasteringPreview,
   buildSceneCoverageReelsAndEdl,
   getDistinctBeatSpeakers,
   getPacingDurationBoundsSec,
+  getPhysicalSceneState,
   resolveDefaultPlanMode,
   resolveSceneEditorialLens,
   resolveScenePacingMode,
+  splitDialogueBy12SecondRule,
   synthesizeFallbackScriptBeats,
 };
 export type {
@@ -52,6 +67,8 @@ export type {
   CutawayTier,
   EdlEventSpec,
   EditorialLens,
+  FilmLanguageTriggerId,
+  PhysicalSceneState,
   PlanMode,
   SceneCoverageReelsPlan,
   SceneEdlDocument,
@@ -3057,3 +3074,91 @@ export function buildCanonicalSceneEdl(
   );
   return buildIntercutTimelineEdl(plan, resolvedScene);
 }
+
+// ============================================================================
+// v2.0.0 UNCAPPED 135-SCENE THEATRICAL BEAT DECOMPOSER (1,800–2,200 TOTAL CUTS)
+// ============================================================================
+
+export type TheatricalCutRole =
+  | 'ESTABLISHING_MASTER'
+  | 'SPATIAL_AXIS_RESET'
+  | 'CHARACTER_ACTION'
+  | 'SPOKEN_SINGLE'
+  | 'LISTENER_REACTION'
+  | 'TACTILE_PROP_INSERT'
+  | 'POV_SIGHTLINE'
+  | 'MOTIF_CUTAWAY'
+  | 'CRISIS_FRAGMENT'
+  | 'MA_CODA_HOLD';
+
+export interface TheatricalCutDescriptor {
+  sceneNumber: number;
+  shotNumber: number; // 1..NN within scene
+  cutId: string; // e.g. SC001_SHOT01
+  legacyCutCode: string; // e.g. 00, 10C, B04
+  title: string;
+  role: TheatricalCutRole;
+  trackRole: 'V1_PRIMARY' | 'V2_CUTAWAY';
+  shotSize: ShotScale;
+  lensMm: string;
+  composition: CompositionType;
+  editorialLens: EditorialLens;
+  scenePacingMode: ScenePacingMode;
+  editorialDurationSec: number; // target Premiere select duration (snapped to 1/24s)
+  primarySpeakerId: string | null; // character shown or speaking (max 1 on screen for Flow single-sheet purity)
+  includeCharacterInFrame: boolean;
+  isChairFreePov: boolean;
+  isDrawingOrHandInsert: boolean;
+  roomRefOverride: string | null;
+  propRefHint: string | null;
+  settleBeat0to2s: string;
+  coreActionBeat2to13s: string;
+  landingHold13to15s: string;
+  spokenLine: string | null;
+  speechMode: SpeechMode;
+  screenplayBeatRef: string;
+  triggerId: FilmLanguageTriggerId;
+  shotPurpose: string;
+  closedMouthOnVoiceover: boolean;
+  voiceoverEditorialLine: string | null;
+  voiceoverSpeakerId: string | null;
+  painterlyNonGibberishPrintLock: boolean;
+  eyelineLock: 'looking screen-left' | 'looking screen-right' | null;
+  characterHandleOverride: `@${string}` | null;
+  transitionLockNote: string | null;
+  isDirectorOverride?: boolean;
+  customFlowPromptText?: string | null;
+}
+
+/**
+ * Decomposes any screenplay scene (`1..135` or custom `ProjectPack` `1..N`) or imported `.fountain` beat draft
+ * through the 12-Trigger Theatrical Film-Language State Machine (`1,800–2,200` total cuts across all 135 scenes).
+ */
+export function decomposeSceneToTheatricalCuts(
+  sceneInput: number | ScreenplaySceneSpec,
+  customFountainBeats?: ScriptBeatSpec[],
+  triggerOptions?: import('./filmLanguageTriggers').DecomposeSceneTriggerOptions,
+): TheatricalCutDescriptor[] {
+  const scene =
+    typeof sceneInput === 'number'
+      ? MOVIE_SCENES_135.find((s) => s.sceneNumber === sceneInput)
+      : sceneInput;
+  if (!scene) {
+    throw new Error(`Scene '${String(sceneInput)}' not found in movie_bible_135.json (1..135).`);
+  }
+  return decomposeSceneWith12Triggers(scene, customFountainBeats, triggerOptions);
+}
+
+export function decomposeAll135ScenesToTheatricalCuts(
+  customBeatsByScene: Record<number, ScriptBeatSpec[]> = {},
+): Record<number, TheatricalCutDescriptor[]> {
+  const out: Record<number, TheatricalCutDescriptor[]> = {};
+  for (const scene of MOVIE_SCENES_135) {
+    out[scene.sceneNumber] = decomposeSceneToTheatricalCuts(
+      scene,
+      customBeatsByScene[scene.sceneNumber],
+    );
+  }
+  return out;
+}
+

@@ -6,7 +6,7 @@
   "tag": "v2.2.0",
   "publishedAt": "2026-12-08T00:00:00Z",
   "channel": "stable",
-  "notes": "Photoshop-style Auto-Save & Undo/Redo History, Unexpected-Quit Crash Recovery (craft-quit + craft-atomic), Visual Scene Breakdown & @Ingredients Hub, Git-Diff LCS Screenplay Commits, and Portable Desktop Packaging for macOS, Windows, and Linux.",
+  "notes": "Cross-Suite 24fps Editorial Interchange (Adobe Premiere XMEML/EDL/ALE + Apple Final Cut Pro FCPXML v1.10 + ArtCraft/FilmCraft OTIO via craft-timeline & craft-aaf), Photoshop-style Auto-Save & Undo/Redo History, Unexpected-Quit Crash Recovery (craft-quit + craft-atomic), Visual Scene Breakdown & @Ingredients Hub, Git-Diff LCS Screenplay Commits, and Portable Desktop Packaging for macOS, Windows, and Linux.",
   "platforms": {
     "macos": {
       "osLabel": "macOS (Apple Silicon & Intel)",

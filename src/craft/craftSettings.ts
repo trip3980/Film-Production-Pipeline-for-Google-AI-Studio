@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { EditorialNleSuiteId } from '../lib/editorialInterchange';
 import type { FlowGenerationMode } from '../lib/googleFlowCompiler';
 import {
   STUDIO_SETTINGS_OBJECT_STORE,
@@ -36,6 +37,7 @@ export interface CraftGeneralUiSection {
 
 export interface CraftFlowEditorialSection {
   defaultFlowMode: FlowGenerationMode;
+  defaultNleSuite: EditorialNleSuiteId;
   defaultAspectRatio: '16:9';
   premiereTimebaseFps: 24;
 }
@@ -106,6 +108,7 @@ export function buildDefaultCraftSettings(): CraftSettingsDocument {
     },
     flow_editorial: {
       defaultFlowMode: 'OMNI_FLASH_15S_720P',
+      defaultNleSuite: 'adobe_premiere',
       defaultAspectRatio: '16:9',
       premiereTimebaseFps: 24,
     },
@@ -172,15 +175,26 @@ export function validateAndRepairCraftSettings(rawCandidate: unknown): {
   // 2. flow_editorial
   let flowEditorial = defaults.flow_editorial;
   const rawFlow = rawCandidate.flow_editorial;
+  const isNleValidOrOmitted =
+    isPlainObject(rawFlow) &&
+    (rawFlow.defaultNleSuite === undefined ||
+      rawFlow.defaultNleSuite === 'adobe_premiere' ||
+      rawFlow.defaultNleSuite === 'apple_fcpxml' ||
+      rawFlow.defaultNleSuite === 'craft_otio');
   if (
     isPlainObject(rawFlow) &&
     (rawFlow.defaultFlowMode === 'OMNI_FLASH_15S_720P' ||
       rawFlow.defaultFlowMode === 'VEO_31_8S_EXTEND') &&
+    isNleValidOrOmitted &&
     rawFlow.defaultAspectRatio === '16:9' &&
     rawFlow.premiereTimebaseFps === 24
   ) {
     flowEditorial = {
       defaultFlowMode: rawFlow.defaultFlowMode,
+      defaultNleSuite:
+        rawFlow.defaultNleSuite === 'apple_fcpxml' || rawFlow.defaultNleSuite === 'craft_otio'
+          ? rawFlow.defaultNleSuite
+          : 'adobe_premiere',
       defaultAspectRatio: '16:9',
       premiereTimebaseFps: 24,
     };
@@ -563,6 +577,7 @@ export function serializeCraftSettingsToTomlPreview(doc: CraftSettingsDocument):
     '',
     '[flow_editorial]',
     `default_flow_mode = "${doc.flow_editorial.defaultFlowMode}"`,
+    `default_nle_suite = "${doc.flow_editorial.defaultNleSuite}"`,
     `default_aspect_ratio = "${doc.flow_editorial.defaultAspectRatio}"`,
     `premiere_timebase_fps = ${doc.flow_editorial.premiereTimebaseFps}`,
     '',

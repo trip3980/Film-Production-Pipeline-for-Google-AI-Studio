@@ -11,6 +11,7 @@ export type CraftCommandCategory =
   | 'Edit'
   | 'Scene'
   | 'Ingredients'
+  | 'Export'
   | 'View'
   | 'Help';
 
@@ -23,6 +24,15 @@ export type CraftCommandId =
   | 'file.exportBackup'
   | 'file.exportPremiereXml'
   | 'file.exportMasterAssemblyXml'
+  | 'export.adobeXml'
+  | 'export.adobeMasterXml'
+  | 'export.appleFcpxml'
+  | 'export.appleMasterFcpxml'
+  | 'export.craftOtio'
+  | 'export.craftMasterOtio'
+  | 'export.edl'
+  | 'export.ale'
+  | 'export.allBundle'
   | 'edit.undo'
   | 'edit.redo'
   | 'edit.history'
@@ -292,6 +302,69 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     description: 'Build a dynamic location/360° 4-wall brief paired with byte-identical static PDF builder code.',
     chordSpec: { chord: 'Alt+2' },
     keywords: ['scene', 'location', '360', 'sheet', 'pdf', 'static', 'code'],
+  },
+  {
+    id: 'export.adobeXml',
+    category: 'Export',
+    title: 'Adobe Premiere / CC — Scene 24fps XML (.xml)',
+    description: 'Export XMEML v4 24.000fps offline sequence for Adobe Premiere Pro, After Effects, and Audition.',
+    keywords: ['adobe', 'premiere', 'xml', 'xmeml', 'after effects', 'audition', '24fps'],
+  },
+  {
+    id: 'export.adobeMasterXml',
+    category: 'Export',
+    title: 'Adobe Premiere / CC — Full Film Master XML (.xml)',
+    description: 'Export the full multi-scene 3840x2160 24fps Adobe Premiere Pro master assembly XML.',
+    keywords: ['adobe', 'premiere', 'master', 'assembly', 'xml', '4k'],
+  },
+  {
+    id: 'export.appleFcpxml',
+    category: 'Export',
+    title: 'Apple Final Cut Pro — Scene FCPXML v1.10 (.fcpxml)',
+    description: 'Export Apple FCPXML v1.10 with rational frame timing and dialogue/VO/roomtone/music Roles for Final Cut Pro, Motion, and Logic Pro.',
+    keywords: ['apple', 'final cut', 'fcpxml', 'logic', 'motion', 'roles'],
+  },
+  {
+    id: 'export.appleMasterFcpxml',
+    category: 'Export',
+    title: 'Apple Final Cut Pro — Full Film Master (.fcpxml)',
+    description: 'Export the complete multi-scene Apple Final Cut Pro v1.10 master project.',
+    keywords: ['apple', 'final cut', 'fcpxml', 'master', 'assembly'],
+  },
+  {
+    id: 'export.craftOtio',
+    category: 'Export',
+    title: 'ArtCraft / FilmCraft — Scene OpenTimelineIO (.otio)',
+    description: 'Export craft-timeline OpenTimelineIO Timeline.1 with embedded @Ingredients and 5-slot Google Flow metadata.',
+    keywords: ['artcraft', 'filmcraft', 'effectcraft', 'otio', 'opentimelineio', 'craft-timeline'],
+  },
+  {
+    id: 'export.craftMasterOtio',
+    category: 'Export',
+    title: 'ArtCraft / FilmCraft — Full Film Master (.otio)',
+    description: 'Export the complete multi-scene OpenTimelineIO (.otio) assembly timeline.',
+    keywords: ['artcraft', 'filmcraft', 'otio', 'master', 'timeline'],
+  },
+  {
+    id: 'export.edl',
+    category: 'Export',
+    title: 'CMX 3600 EDL — Active Scene 24fps (.edl)',
+    description: 'Export standard CMX 3600 Non-Drop Frame 24fps edit decision list with @Ingredient & VO notes.',
+    keywords: ['edl', 'cmx 3600', 'resolve', 'avid', 'premiere'],
+  },
+  {
+    id: 'export.ale',
+    category: 'Export',
+    title: 'Avid ALE Bin Log — Active Scene (.ale)',
+    description: 'Export tab-delimited Avid Log Exchange bin metadata with @Ingredients and trigger tags.',
+    keywords: ['ale', 'avid', 'bin', 'metadata', 'log'],
+  },
+  {
+    id: 'export.allBundle',
+    category: 'Export',
+    title: 'Export All Editorial Formats (.zip Bundle)',
+    description: 'Download Adobe XML, Apple FCPXML v1.10, ArtCraft OTIO, CMX 3600 EDL, and Avid ALE together in one ZIP.',
+    keywords: ['zip', 'bundle', 'all', 'editorial', 'adobe', 'apple', 'otio', 'edl', 'ale'],
   },
   {
     id: 'view.toggleOmniVeo',

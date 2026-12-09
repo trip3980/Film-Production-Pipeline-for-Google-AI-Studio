@@ -17,13 +17,19 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # Upstream ArtCraft `storytold/craft-libs` Cargo workspace crates (MIT OR Apache-2.0)
-craft-atomic = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-flags = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-quit = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-settings = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-update = { git = "https://github.com/storytold/craft-libs", branch = "main" }
-craft-web-host = { git = "https://github.com/storytold/craft-libs", branch = "main" }
+# Pinned to verified shared workspace commit so builds never drift across crates.
+craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-flags = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419", default-features = false, features = ["xml", "otio"] }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

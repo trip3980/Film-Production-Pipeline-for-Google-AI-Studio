@@ -10,7 +10,7 @@ Operational & Architectural Playbook for Filmmakers, Editors, and AI Coding Agen
 - **Client-Side Local Vault, Undo/Redo History & Crash Recovery (`IndexedDB`)**: All multi-project `ProjectPack` workspaces, Save Slots (`Slot 1..N` + continuous `Auto-Save`), rolling 40-step Photoshop-style **Auto-Save & Undo/Redo History** (`src/craft/craftHistoryStore.ts` + `CraftHistoryDrawer.tsx` with atomic `.bak` rotation), `craft-quit` unexpected-shutdown session recovery, `craft-settings` primary/`.bak` snapshots, and sliced binary PDF/PNG `@Ingredient` `Blob`s live in `IndexedDB` (`google_flow_film_studio_v2_2`) so large scripts and multi-PDF reference packs never hit `localStorage`’s 5 MB `QuotaExceededError`.
 - **Dual Host Execution & `craft-update` OS Downloads (`storytold/craft-libs`)**:
   - **Web / Google AI Studio (`npm run dev`, `npm test`, `npm run build`)**: 100% pure Vite + React 19 + TypeScript (`src/craft/` + `src/lib/` + `src/components/`). Zero backend servers, zero `cargo` invocation in AI Studio, zero API keys required at boot.
-  - **Portable Native Desktop & Updates (`desktop/` + `src/craft/craftUpdateService.ts` + `.github/workflows/build-desktop-releases.yml`)**: Rust/Tauri host linking `storytold/craft-libs` (`craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, `craft-web-host`) to build Windows Portable (`.exe`), macOS (`.dmg` / `.app.zip`), and Linux (`.AppImage`) binaries + SHA-256 `latest.json` release manifests on GitHub Actions tag releases (`v*`), with an in-app **Downloads & Updates** center (`File → Downloads & Updates` / `Alt+D`).
+  - **Portable Native Desktop & Updates (`desktop/` + `src/craft/craftUpdateService.ts` + `.github/workflows/build-desktop-releases.yml`)**: Rust/Tauri host linking `storytold/craft-libs` (pinned `rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419"` across `craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, `craft-web-host`, `craft-web-api`, `craft-keymap`, `craft-menu`, `craft-timeline`, `craft-aaf`) to build Windows Portable (`.exe`), macOS (`.dmg` / `.app.zip`), and Linux (`.AppImage`) binaries + SHA-256 `latest.json` release manifests on GitHub Actions tag releases (`v*`), with an in-app **Downloads & Updates** center (`File → Downloads & Updates` / `Alt+D`).
 
 ---
 
@@ -81,25 +81,24 @@ Operational & Architectural Playbook for Filmmakers, Editors, and AI Coding Agen
 
 ---
 
-## Skill 4 — Offline Premiere Pro `xmeml` v4 Edit -> 4K Apple ProRes 422 LT Online Conform
+## Skill 4 — Cross-Suite Offline `24.000 fps` Edit (Adobe, Apple & ArtCraft) -> 4K Apple ProRes 422 LT Online Conform
 
 ### Primary Modules
-- `src/lib/premiereDailiesXml.ts` (`buildScenePremiereDailiesXml`, `buildMasterAssemblyPremiereXml`, `formatSceneStartTimecode24`)
+- `src/lib/editorialInterchange.ts` (`buildSceneCompositionModel`, `buildMasterCompositionModel`, `exportCompositionToAdobePremiereXml`, `exportCompositionToAppleFcpxml`, `exportCompositionToCraftOtio`, `exportCompositionToCmx3600Edl`, `exportCompositionToAvidAle`, `buildAllEditorialFormatsFileEntries`)
+- `src/lib/premiereDailiesXml.ts` (`buildScenePremiereDailiesXml`, `buildMasterAssemblyPremiereXml`, `formatSceneStartTimecode24` — backward-compatible wrapper around `editorialInterchange.ts`)
 
 ### End-to-End Editorial Pipeline
 1. **Name & Stream 15s 720p Flow Dailies**:
    - Save each rendered 15.0s (`360`-frame @ `24.000 fps`) 720p MP4 from Google Flow using the exact button-copied daily filename (`SC001_SHOT01.mp4`, `SC001_SHOT02.mp4`, ...) into a shared local or Google Drive for Desktop streamed dailies folder.
-2. **Import 24.000 fps Non-Drop `xmeml` v4 into Premiere Pro**:
-   - Export **`SC### Premiere 24fps XML`** (single scene) or **`Master Assembly XML`** (all scenes across the feature film).
-   - Every `<clipitem>` references a `360`-frame (`15.0s`) master roll with strict `0 <= in < out <= 360` editorial select handles (typically trimming head/tail settle frames so only the rock-solid interior `1.0x` motion window lands on the timeline):
-     - **`V1`**: Primary narrative coverage (`ESTABLISHING_MASTER`, `SPOKEN_SINGLE`, `LISTENER_REACTION`, `MA_CODA_HOLD`).
-     - **`V2`**: Cutaways, `"Say Dog, See Dog"` tactile prop inserts, and POV sightlines.
-     - **`A1`**: On-screen lip-sync dialogue audio.
-     - **`A2`**: Off-screen `(V.O.)` editorial voiceover markers & Scratch/ADR timing guides.
-     - **`A3`**: Diegetic room tone & foley bed.
+2. **Export Exact `24.000 fps` NDF Timelines for Your Editing Suite (`Export` Menu / Section 02)**:
+   - From one single rational `24/1` fps `EditorialCompositionModel` (zero floating-point drift, `3840x2160` master canvas, relative `./SC###_SHOT##.mp4` media URLs, `0 <= in < out <= 360` handles):
+     - **Adobe Premiere Pro & Creative Cloud (`xmeml` v4 `.xml` + CMX 3600 `.edl` + Avid `.ale`)**: `V1` narrative + `V2` cutaways/inserts, separated audio lanes (`A1` lip-sync, `A2` `(V.O.)` ADR cues, `A3` room tone, `A4` music bed) + clip/sequence VO markers.
+     - **Apple Final Cut Pro / Motion / Logic Pro (`FCPXML` v1.10 `.fcpxml`)**: `frameDuration="100/2400s"`, `<asset>` + `<media-rep kind="original-media" src="./..."/>`, `<gap>` + connected `<asset-clip lane="1">` for V2 cutaways, native Apple Roles (`dialogue`, `dialogue.vo`, `effects.roomtone`, `music`), and `<marker>` cues.
+     - **ArtCraft / FilmCraft / EffectCraft & Universal (`OpenTimelineIO` `Timeline.1` `.otio`)**: Exact `RationalTime.1` (`rate: 24`) across all 6 tracks (`V1`, `V2`, `A1..A4`) with equal gap-padded frame spans plus embedded `metadata.craft` and `metadata.googleFlow` (`@Ingredients`, lens/scale, `shotPurpose`, `triggerId`, 5-slot Flow prompt).
+     - **All-Suite Editorial ZIP Bundle (`Export All Editorial Formats (.zip)`)**: Packages all 5 formats for the active scene cleanly in one archive.
 3. **Online 4K Apple ProRes 422 LT Master**:
-   - Sequence dimensions are pre-authored at **`3840x2160` (`24.000 fps` NDF)** even while cutting lightweight 720p Flow dailies offline.
-   - Once picture is locked, send the sequence to **Adobe Media Encoder** and export in **4K UHD (`3840×2160`) Apple ProRes 422 LT (`48 kHz` uncompressed PCM)** with **Maximum Render Quality** enabled.
+   - Sequences are pre-authored at **`3840x2160` (`24.000 fps` NDF)** even while cutting lightweight 720p Flow dailies offline.
+   - Once picture is locked, export at **4K UHD (`3840×2160`) Apple ProRes 422 LT (`48 kHz` uncompressed PCM)** in Premiere / Adobe Media Encoder, Apple Compressor / Final Cut Pro, or FilmCraft.
 
 ---
 
@@ -110,9 +109,9 @@ Whenever modifying or extending this repository, enforce every rule below:
 1. **Preserve *The Me Inside of Me* Gold-Standard Benchmark (`135` Scenes / `1,914` Cuts)**:
    - Never alter or cap `public/movie_bible_135.json`, `public/reference_manifest.json`, or `src/lib/filmLanguageTriggers.ts` in ways that regress *The Me Inside of Me*’s `135` scenes, `1,914` total cuts, chronological wardrobe/wristwatch locks (`SC001–SC027` bare left wrist; `SC028+` 10th-birthday wristwatch), `<= 3` `@Ingredients` cap, or `closedMouthOnVoiceover` invariants.
 2. **Respect `storytold/craft-libs` Dual-Runtime Boundaries (`src/craft/` vs. `desktop/`)**:
-   - **Never run `cargo` or `npm install craft-lib` inside Google AI Studio’s Node container.** Keep `package.json` 100% pure Vite/TypeScript while maintaining native Rust crate definitions in `desktop/Cargo.toml` & `desktop/src/main.rs`.
-   - **Web-Safe Keymap (`src/craft/craftKeymap.ts`)**: Every new command must have a dotted ID (`<group>.<action>`), appear in `CraftActionsPalette` (`⌘K / Ctrl+K`), and pass `isWebSafeChord` (never bind `Mod+W`, `Mod+N`, `Mod+T`, `Mod+Q`, or `Mod+R` in web mode).
-   - **Section-Isolated Atomic Settings (`src/craft/craftSettings.ts`)**: Keep `CRAFT_SETTINGS_SCHEMA_VERSION` backward-compatible, validate each settings section independently so one malformed field never wipes sibling sections, and preserve primary -> `.bak` rotation in `saveCraftSettingsAtomically`.
+   - **Never run `cargo` or `npm install craft-lib` inside Google AI Studio’s Node container.** Keep `package.json` 100% pure Vite/TypeScript while maintaining native Rust crate definitions pinned to an exact Git commit `rev` in `desktop/Cargo.toml` & `desktop/src/main.rs`.
+   - **Web-Safe Keymap (`src/craft/craftKeymap.ts`)**: All 38+ commands must have a dotted ID (`<group>.<action>`), appear in `CraftActionsPalette` (`⌘K / Ctrl+K`) and `CraftMenuBar` (`File · Edit · Scene · Ingredients · Export · View · Help`), and pass `isWebSafeChord` (never bind `Mod+W`, `Mod+N`, `Mod+T`, `Mod+Q`, or `Mod+R` in web mode).
+   - **Section-Isolated Atomic Settings (`src/craft/craftSettings.ts`)**: Keep `CRAFT_SETTINGS_SCHEMA_VERSION` backward-compatible (including `flow_editorial.defaultNleSuite`), validate each settings section independently so one malformed field never wipes sibling sections, and preserve primary -> `.bak` rotation in `saveCraftSettingsAtomically`.
    - **Host Bridge (`src/craft/craftWebBridge.ts`)**: Keep `window.flowcraft` (`{ request, execute, commands, docInspect, uiInspect }`) and URL flags (`?host=parent`, `?chrome=none|notitlebar|nofiletab`, `?portable=1`) intact.
 3. **Browser Bundle Purity & Low-Memory PDF Discipline**:
    - **Never import Node-only modules** (`src/lib/referenceSheetEngine.ts` or `src/lib/pngLetterboxCrop.ts`, which use `node:zlib` and `Buffer`) into browser-mounted React components or `src/lib/referenceSheetPromptBuilder.ts`.

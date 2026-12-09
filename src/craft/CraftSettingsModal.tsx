@@ -7,6 +7,7 @@ import {
   type CraftSettingsLoadReport,
   serializeCraftSettingsToTomlPreview,
 } from './craftSettings';
+import { EDITORIAL_NLE_SUITES } from '../lib/editorialInterchange';
 import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import {
   type StudioStorageHealth,
@@ -542,10 +543,50 @@ export const CraftSettingsModal: React.FC<CraftSettingsModalProps> = ({
                     </div>
                   </div>
                   <div className="rounded-lg border border-[#202d46] bg-[#090d16] p-3">
-                    <div className="text-[11px] text-slate-400">Premiere XML Timebase</div>
+                    <div className="text-[11px] text-slate-400">Editorial Interchange Timebase</div>
                     <div className="mt-1 font-mono text-xs font-semibold text-slate-100 tabular-nums">
                       24.000 fps Non-Drop (360-Frame 15s Daily Rolls)
                     </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-[#1d283d]">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-200">
+                      Default Cross-Suite Editorial NLE Target
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Chooses the primary one-click export format in the Scene Toolbar while keeping
+                      all five interchange formats (XML, FCPXML, OTIO, EDL, ALE) available in the
+                      Export menu.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {EDITORIAL_NLE_SUITES.map((suite) => {
+                      const active = craftSettings.flow_editorial.defaultNleSuite === suite.id;
+                      return (
+                        <button
+                          key={suite.id}
+                          type="button"
+                          onClick={() =>
+                            void patchSettings((cur) => ({
+                              ...cur,
+                              flow_editorial: {
+                                ...cur.flow_editorial,
+                                defaultNleSuite: suite.id,
+                              },
+                            }))
+                          }
+                          className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 font-semibold'
+                              : 'border border-[#26344f] bg-[#090d16] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {suite.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

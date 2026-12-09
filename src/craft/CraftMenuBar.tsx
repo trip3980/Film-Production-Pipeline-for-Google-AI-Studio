@@ -28,6 +28,7 @@ const DROPDOWN_CATEGORIES: readonly Exclude<CraftCommandCategory, 'File'>[] = [
   'Edit',
   'Scene',
   'Ingredients',
+  'Export',
   'View',
   'Help',
 ];
@@ -61,6 +62,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
       Edit: [],
       Scene: [],
       Ingredients: [],
+      Export: [],
       View: [],
       Help: [],
     };
@@ -121,7 +123,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
           <div
             role="menubar"
             aria-label="Craft application menu bar"
-            className="flex flex-wrap items-center gap-1"
+            className="flex flex-wrap items-center gap-1 max-w-full min-w-0"
           >
             {!hostFlags.hideFileTab && (
               <button
@@ -171,7 +173,11 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
                     <div
                       role="menu"
                       aria-label={`${category} menu`}
-                      className="absolute left-0 top-full z-50 mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-[#24324c] bg-[#0b101b] p-1.5 shadow-2xl"
+                      className={`absolute top-full z-50 mt-1.5 w-[min(320px,calc(100vw-2rem))] sm:w-max sm:min-w-[360px] max-w-[calc(100vw-2rem)] rounded-lg border border-[#24324c] bg-[#0b101b] p-1.5 shadow-2xl ${
+                        category === 'Export' || category === 'View' || category === 'Help'
+                          ? 'right-0 sm:right-auto sm:left-0'
+                          : 'left-0'
+                      }`}
                     >
                       {items.map((item) => {
                         const isItemDisabled =
@@ -187,9 +193,9 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
                               setOpenMenu(null);
                               onExecuteCommand(item.id);
                             }}
-                            className="flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-xs text-slate-200 hover:bg-[#162136] hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                            className="flex w-full items-center justify-between gap-4 rounded-md px-3 py-2 text-left text-xs text-slate-200 hover:bg-[#162136] hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
                           >
-                            <span className="truncate">{item.title}</span>
+                            <span className="sm:whitespace-nowrap leading-snug">{item.title}</span>
                             {item.displayChord && (
                               <span className="font-mono text-[11px] text-slate-400 tabular-nums whitespace-nowrap shrink-0">
                                 {item.displayChord}
@@ -207,7 +213,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         </div>
 
         {/* Center Zone: Quiet Contextual Breadcrumb (Project · Active Scene · Auto-Save) */}
-        <div className="hidden xl:flex items-center gap-2 text-xs text-slate-400 min-w-0">
+        <div className="hidden 2xl:flex items-center gap-2 text-xs text-slate-400 min-w-0">
           <span className="truncate max-w-[240px] text-slate-300 font-medium">
             {activeProjectTitle}
           </span>
@@ -220,11 +226,11 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         </div>
 
         {/* Right Zone: Undo / Redo / History + Actions Palette (`Mod+K`), Help (`F1`), and Settings (`Mod+,`) */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0">
           <div
             role="group"
             aria-label="Undo, Redo, and Auto-Save History"
-            className="inline-flex items-center rounded-lg border border-[#24324c] bg-[#101726] p-0.5"
+            className="inline-flex max-w-full flex-wrap items-center rounded-lg border border-[#24324c] bg-[#101726] p-0.5"
           >
             <button
               type="button"

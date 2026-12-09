@@ -54,10 +54,10 @@ import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
 describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
-  it('registers all 29 dotted commands, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(29);
+  it('registers all 38 dotted commands including cross-suite Export, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(38);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(29);
+    expect(uniqueIds.size).toBe(38);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
@@ -172,6 +172,12 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     // Search filters by dotted ID and keyword
     const xmlMatches = searchCraftCommands('premiere 24fps');
     expect(xmlMatches.some((c) => c.id === 'file.exportPremiereXml')).toBe(true);
+    const fcpxmlMatches = searchCraftCommands('apple final cut fcpxml');
+    expect(fcpxmlMatches.some((c) => c.id === 'export.appleFcpxml')).toBe(true);
+    const otioMatches = searchCraftCommands('artcraft filmcraft otio');
+    expect(otioMatches.some((c) => c.id === 'export.craftOtio')).toBe(true);
+    const bundleMatches = searchCraftCommands('all editorial formats zip');
+    expect(bundleMatches.some((c) => c.id === 'export.allBundle')).toBe(true);
     const historyMatches = searchCraftCommands('photoshop undo');
     expect(historyMatches.some((c) => c.id === 'edit.history')).toBe(true);
   });
@@ -231,7 +237,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       },
     });
 
-    expect(api.commands().length).toBe(29);
+    expect(api.commands().length).toBe(38);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
@@ -538,6 +544,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
 
     const first = buildDefaultCraftSettings();
     first.flow_editorial.defaultFlowMode = 'VEO_31_8S_EXTEND';
+    first.flow_editorial.defaultNleSuite = 'apple_fcpxml';
     first.pdf_memory.pdfRenderScale = 2.0;
     await saveCraftSettingsAtomically(first, driver);
 
@@ -553,6 +560,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     const bakRaw = await driver.readBak();
     expect(bakRaw).not.toBeNull();
     expect(JSON.parse(bakRaw!).flow_editorial.defaultFlowMode).toBe('VEO_31_8S_EXTEND');
+    expect(JSON.parse(bakRaw!).flow_editorial.defaultNleSuite).toBe('apple_fcpxml');
 
     await driver.writePrimary('{corrupted-truncated-json:::');
 
@@ -562,12 +570,29 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(recovered.report.portableMode).toBe(true);
     expect(recovered.report.message).toContain('.bak');
     expect(recovered.settings.flow_editorial.defaultFlowMode).toBe('VEO_31_8S_EXTEND');
+    expect(recovered.settings.flow_editorial.defaultNleSuite).toBe('apple_fcpxml');
     expect(recovered.settings.pdf_memory.pdfRenderScale).toBe(2.0);
 
     const toml = serializeCraftSettingsToTomlPreview(recovered.settings);
     expect(toml).toContain('schema_version = 2');
     expect(toml).toContain('default_flow_mode = "VEO_31_8S_EXTEND"');
+    expect(toml).toContain('default_nle_suite = "apple_fcpxml"');
     expect(toml).toContain('pdf_render_scale = 2.0');
+
+    // Backward-compatibility check when older v2 config omits defaultNleSuite
+    const legacyValid = validateAndRepairCraftSettings({
+      schema_version: 2,
+      general_ui: first.general_ui,
+      flow_editorial: {
+        defaultFlowMode: 'VEO_31_8S_EXTEND',
+        defaultAspectRatio: '16:9',
+        premiereTimebaseFps: 24,
+      },
+      ai_flags: first.ai_flags,
+      pdf_memory: first.pdf_memory,
+    });
+    expect(legacyValid.repairedSections).toEqual([]);
+    expect(legacyValid.settings.flow_editorial.defaultNleSuite).toBe('adobe_premiere');
   });
 
   it('enforces craft-flags AI-MODELS = false inside ingestSingleOrBatchIngredients while deterministically wiring PNG blobs', async () => {

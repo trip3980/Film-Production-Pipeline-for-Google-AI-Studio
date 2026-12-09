@@ -72,6 +72,18 @@ import {
   resetSceneDirectorOverrides,
   splitDirectorShotBeat,
 } from './lib/directorOverrides';
+import {
+  EDITORIAL_NLE_SUITES,
+  type EditorialNleSuiteId,
+  buildAllEditorialFormatsFileEntries,
+  buildMasterCompositionModel,
+  buildSceneCompositionModel,
+  exportCompositionToAdobePremiereXml,
+  exportCompositionToAppleFcpxml,
+  exportCompositionToAvidAle,
+  exportCompositionToCmx3600Edl,
+  exportCompositionToCraftOtio,
+} from './lib/editorialInterchange';
 import { getPhysicalSceneState } from './lib/filmLanguageTriggers';
 import {
   type FlowGenerationMode,
@@ -82,6 +94,7 @@ import {
   exportSceneFlowMarkdown,
 } from './lib/googleFlowCompiler';
 import type { ScriptBeatSpec } from './lib/movieBibleData';
+import { buildFlowIngredientsZip } from './lib/pdfIngredientSlicer';
 import {
   buildMasterAssemblyPremiereXml,
   buildScenePremiereDailiesXml,
@@ -210,6 +223,7 @@ export function App(): React.ReactElement {
   }));
   const [hasHydratedIndexedDb, setHasHydratedIndexedDb] = useState<boolean>(false);
   const [blobCacheVersion, setBlobCacheVersion] = useState<number>(0);
+  const [activeNleSuite, setActiveNleSuite] = useState<EditorialNleSuiteId>('adobe_premiere');
 
   // Filters & transient feedback banners
   const [shotRoleFilter, setShotRoleFilter] = useState<ShotRoleFilter>('ALL');
@@ -276,6 +290,7 @@ export function App(): React.ReactElement {
 
         setCraftSettings(loadedCraft.settings);
         setCraftLoadReport(loadedCraft.report);
+        setActiveNleSuite(loadedCraft.settings.flow_editorial.defaultNleSuite);
         if (loadedCraft.settings.general_ui.uiDensity === 'compact') {
           setCompactRenderedShots(true);
         }
@@ -1054,18 +1069,77 @@ export function App(): React.ReactElement {
     });
   };
 
-  const handleDownloadMasterAssemblyXml = () => {
+  const handleDownloadMasterAssemblySuite = (suiteOverride?: EditorialNleSuiteId) => {
+    const suite = suiteOverride ?? activeNleSuite;
     const allPackages = activeProject.scenes.map((s) =>
       compileProjectSceneFlowPackage(activeProject, s.sceneNumber, {
         flowMode,
       }),
     );
-    const masterXml = buildMasterAssemblyPremiereXml(allPackages, activeProject.projectTitle);
     const slug = activeProject.projectTitle.replace(/[^A-Za-z0-9_-]+/g, '_');
+    const masterModel = buildMasterCompositionModel(allPackages, activeProject.projectTitle);
+
+    if (suite === 'apple_fcpxml') {
+      triggerBrowserDownload(
+        `${slug}_ALL_${activeProject.scenes.length}_SCENES_Apple_FinalCutPro_24fps.fcpxml`,
+        exportCompositionToAppleFcpxml(masterModel),
+        'application/xml;charset=utf-8',
+      );
+      return;
+    }
+    if (suite === 'craft_otio') {
+      triggerBrowserDownload(
+        `${slug}_ALL_${activeProject.scenes.length}_SCENES_Craft_Interchange_24fps.otio`,
+        exportCompositionToCraftOtio(masterModel),
+        'application/json;charset=utf-8',
+      );
+      return;
+    }
+    const masterXml = buildMasterAssemblyPremiereXml(allPackages, activeProject.projectTitle);
     triggerBrowserDownload(
       `${slug}_ALL_${activeProject.scenes.length}_SCENES_Master_Assembly_24fps.xml`,
       masterXml,
       'application/xml;charset=utf-8',
+    );
+  };
+
+  const handleDownloadActiveSceneSuite = (suiteOverride?: EditorialNleSuiteId) => {
+    const suite = suiteOverride ?? activeNleSuite;
+    const sceneModel = buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle);
+    if (suite === 'apple_fcpxml') {
+      triggerBrowserDownload(
+        `${activeScenePackage.sceneCode}_Apple_FinalCutPro_24fps.fcpxml`,
+        exportCompositionToAppleFcpxml(sceneModel),
+        'application/xml;charset=utf-8',
+      );
+      return;
+    }
+    if (suite === 'craft_otio') {
+      triggerBrowserDownload(
+        `${activeScenePackage.sceneCode}_Craft_Interchange_24fps.otio`,
+        exportCompositionToCraftOtio(sceneModel),
+        'application/json;charset=utf-8',
+      );
+      return;
+    }
+    triggerBrowserDownload(
+      `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
+      exportCompositionToAdobePremiereXml(sceneModel),
+      'application/xml;charset=utf-8',
+    );
+  };
+
+  const handleDownloadAllEditorialBundle = () => {
+    const sceneModel = buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle);
+    const files = buildAllEditorialFormatsFileEntries(sceneModel, activeScenePackage.sceneCode);
+    const zipBytes = buildFlowIngredientsZip(files);
+    triggerBrowserDownload(
+      `${activeScenePackage.sceneCode}_All_Editorial_Formats_24fps.zip`,
+      zipBytes,
+      'application/zip',
+    );
+    setStudioStatusBanner(
+      `Exported ${activeScenePackage.sceneCode} Cross-Suite Editorial Bundle (.xml, .fcpxml, .otio, .edl, .ale).`,
     );
   };
 
@@ -1084,9 +1158,11 @@ export function App(): React.ReactElement {
   const handleUpdateCraftSettings = async (next: CraftSettingsDocument) => {
     const { settings: optimisticValidated } = validateAndRepairCraftSettings(next);
     setCraftSettings(optimisticValidated);
+    setActiveNleSuite(optimisticValidated.flow_editorial.defaultNleSuite);
     setCompactRenderedShots(optimisticValidated.general_ui.uiDensity === 'compact');
     const persisted = await saveCraftSettingsAtomically(optimisticValidated);
     setCraftSettings(persisted);
+    setActiveNleSuite(persisted.flow_editorial.defaultNleSuite);
     setCompactRenderedShots(persisted.general_ui.uiDensity === 'compact');
   };
 
@@ -1161,6 +1237,7 @@ export function App(): React.ReactElement {
         void handleExportFullBackup();
         break;
       case 'file.exportPremiereXml':
+      case 'export.adobeXml':
         triggerBrowserDownload(
           `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
           buildScenePremiereDailiesXml(activeScenePackage),
@@ -1168,7 +1245,41 @@ export function App(): React.ReactElement {
         );
         break;
       case 'file.exportMasterAssemblyXml':
-        handleDownloadMasterAssemblyXml();
+      case 'export.adobeMasterXml':
+        handleDownloadMasterAssemblySuite('adobe_premiere');
+        break;
+      case 'export.appleFcpxml':
+        handleDownloadActiveSceneSuite('apple_fcpxml');
+        break;
+      case 'export.appleMasterFcpxml':
+        handleDownloadMasterAssemblySuite('apple_fcpxml');
+        break;
+      case 'export.craftOtio':
+        handleDownloadActiveSceneSuite('craft_otio');
+        break;
+      case 'export.craftMasterOtio':
+        handleDownloadMasterAssemblySuite('craft_otio');
+        break;
+      case 'export.edl':
+        triggerBrowserDownload(
+          `${activeScenePackage.sceneCode}_Timeline_24fps.edl`,
+          exportCompositionToCmx3600Edl(
+            buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle),
+          ),
+          'text/plain;charset=utf-8',
+        );
+        break;
+      case 'export.ale':
+        triggerBrowserDownload(
+          `${activeScenePackage.sceneCode}_BinMetadata.ale`,
+          exportCompositionToAvidAle(
+            buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle),
+          ),
+          'text/plain;charset=utf-8',
+        );
+        break;
+      case 'export.allBundle':
+        handleDownloadAllEditorialBundle();
         break;
       case 'edit.undo':
         handleUndo();
@@ -1410,7 +1521,7 @@ export function App(): React.ReactElement {
   return (
     <div
       data-hydrated={hasHydratedIndexedDb ? 'true' : 'false'}
-      className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col"
+      className="min-h-screen overflow-x-clip bg-[#090d16] text-slate-100 flex flex-col"
     >
       {/* Platform-Neutral storytold/craft-libs Application Menu Bar */}
       <CraftMenuBar
@@ -1960,28 +2071,98 @@ export function App(): React.ReactElement {
 
                   <button
                     type="button"
-                    onClick={() =>
-                      triggerBrowserDownload(
-                        `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
-                        buildScenePremiereDailiesXml(activeScenePackage),
-                        'application/xml;charset=utf-8',
-                      )
-                    }
-                    title="Import this scene's pre-trimmed 24fps timeline directly into Premiere Pro"
+                    onClick={() => handleDownloadActiveSceneSuite()}
+                    title="Import this scene's pre-trimmed 24fps timeline into your selected editorial suite"
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
-                    <span>{activeScenePackage.sceneCode} Premiere 24fps XML</span>
+                    <span>
+                      {activeScenePackage.sceneCode}{' '}
+                      {activeNleSuite === 'apple_fcpxml'
+                        ? 'Apple FCPXML v1.10'
+                        : activeNleSuite === 'craft_otio'
+                          ? 'ArtCraft OTIO'
+                          : 'Premiere 24fps XML'}
+                    </span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={handleDownloadMasterAssemblyXml}
-                    title="Import the entire feature film's 24fps master sequence into Premiere Pro"
+                    onClick={() => handleDownloadMasterAssemblySuite()}
+                    title="Import the entire feature film's 24fps master sequence in your selected editorial format"
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
-                    <span>Master Assembly XML</span>
+                    <span>
+                      {activeNleSuite === 'apple_fcpxml'
+                        ? 'Master FCPXML'
+                        : activeNleSuite === 'craft_otio'
+                          ? 'Master OTIO'
+                          : 'Master Assembly XML'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Cross-Suite NLE Selector (Adobe + Apple + ArtCraft/FilmCraft) */}
+                <div
+                  role="group"
+                  aria-label="Editorial interchange suite selector"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/90 p-1 max-w-full"
+                >
+                  {EDITORIAL_NLE_SUITES.map((suite) => {
+                    const active = activeNleSuite === suite.id;
+                    return (
+                      <button
+                        key={suite.id}
+                        type="button"
+                        onClick={() => setActiveNleSuite(suite.id)}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'bg-amber-500 text-slate-950 font-semibold'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70'
+                        }`}
+                      >
+                        {suite.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
+                  <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
+                    Universal NLE interchange:
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => executeCraftCommand('export.edl')}
+                    title="CMX 3600 Non-Drop Frame 24fps EDL for Premiere, Resolve, and Avid"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                    <span>EDL (.edl)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => executeCraftCommand('export.ale')}
+                    title="Tab-delimited Avid Log Exchange bin metadata with @Ingredients & triggers"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                    <span>Avid ALE (.ale)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadAllEditorialBundle}
+                    title="Download Adobe XML, Apple FCPXML v1.10, ArtCraft OTIO, CMX 3600 EDL, and Avid ALE in one ZIP"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 bg-indigo-500/15 border border-indigo-500/35 hover:bg-indigo-500/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3 h-3 text-indigo-300" />
+                    <span>Export All Editorial Formats (.zip)</span>
                   </button>
                 </div>
 
@@ -2042,8 +2223,11 @@ export function App(): React.ReactElement {
 
               <p className="pt-2 border-t border-slate-800/75 text-[11px] leading-relaxed text-slate-400">
                 <span className="font-semibold text-slate-300">What you actually need:</span> Use{' '}
-                <span className="text-slate-200">Copy</span> to paste prompts into Google Flow and{' '}
-                <span className="text-slate-200">Premiere 24fps XML</span> to edit your MP4 dailies.{' '}
+                <span className="text-slate-200">Copy</span> to paste prompts into Google Flow and
+                pick your NLE format above (
+                <span className="text-slate-200">Adobe Premiere .xml</span>,{' '}
+                <span className="text-slate-200">Apple Final Cut Pro .fcpxml</span>, or{' '}
+                <span className="text-slate-200">ArtCraft / FilmCraft .otio</span>).{' '}
                 <span className="font-semibold text-slate-300">Optional offline files:</span>{' '}
                 <span className="font-mono text-slate-300">.txt</span> saves plain prompt text,{' '}
                 <span className="font-mono text-slate-300">.md</span> saves a readable shot-list
@@ -2244,17 +2428,23 @@ export function App(): React.ReactElement {
               </div>
               <div className="p-4 sm:p-6 space-y-1.5">
                 <p className="font-semibold text-slate-100">
-                  Step 2 · Cut Offline in Premiere Pro (24fps)
+                  Step 2 · Cut Offline in Adobe, Apple FCP, or ArtCraft
                 </p>
                 <p>
                   Import{' '}
                   <span className="font-mono text-amber-300">
                     {activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml
+                  </span>
+                  ,{' '}
+                  <span className="font-mono text-amber-300">
+                    {activeScenePackage.sceneCode}_Apple_FinalCutPro_24fps.fcpxml
+                  </span>
+                  , or{' '}
+                  <span className="font-mono text-amber-300">
+                    {activeScenePackage.sceneCode}_Craft_Interchange_24fps.otio
                   </span>{' '}
-                  into Premiere Pro alongside your folder of 15s dailies. Every shot opens
-                  pre-trimmed to its 24fps select window across V1 primary picture, V2 motif
-                  cutaways, A1 onscreen dialogue, A2 voiceover markers (mouth closed in Flow), and
-                  A3 room-tone lanes.
+                  alongside your folder of 15s dailies. Every shot opens pre-trimmed to its 24fps
+                  select window across V1/V2 picture and A1/A2/A3 audio roles.
                 </p>
               </div>
               <div className="p-4 sm:p-6 space-y-1.5">
@@ -2374,7 +2564,8 @@ export function App(): React.ReactElement {
             'application/xml;charset=utf-8',
           )
         }
-        onExportMasterAssemblyXml={handleDownloadMasterAssemblyXml}
+        onExportMasterAssemblyXml={() => handleDownloadMasterAssemblySuite('adobe_premiere')}
+        onExecuteCommand={executeCraftCommand}
         onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
       />
 

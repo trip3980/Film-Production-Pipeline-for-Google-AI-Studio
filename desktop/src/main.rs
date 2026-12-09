@@ -10,16 +10,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
 
-// Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host capabilities
-// (`craft-atomic`, `craft-settings`, `craft-flags`, `craft-dialogs`, `craft-quit`, `craft-update`, `craft-web-host`).
+// Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host & interchange capabilities
+// (`craft-aaf`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-keymap`, `craft-menu`, `craft-quit`,
+// `craft-settings`, `craft-timeline`, `craft-update`, `craft-web-api`, `craft-web-host`).
 #[allow(unused_imports)]
 use {
+    craft_aaf as _,
     craft_atomic as _,
     craft_dialogs as _,
     craft_flags as _,
+    craft_keymap as _,
+    craft_menu as _,
     craft_quit as _,
     craft_settings as _,
+    craft_timeline as _,
     craft_update as _,
+    craft_web_api as _,
     craft_web_host as _,
 };
 

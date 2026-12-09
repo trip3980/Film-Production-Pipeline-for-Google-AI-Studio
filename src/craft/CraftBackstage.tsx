@@ -24,6 +24,7 @@ import {
   type CraftUpdateCheckResult,
   type DesktopOsPlatform,
 } from './craftUpdateService';
+import type { CraftCommandId } from './craftKeymap';
 import type { ProjectPack } from '../types/projectPack';
 
 export type CraftBackstageSection =
@@ -49,6 +50,7 @@ export interface CraftBackstageProps {
   onImportBackupOrPackJson: (rawJson: string, filename: string) => Promise<void> | void;
   onExportActivePremiereXml: () => void;
   onExportMasterAssemblyXml: () => void;
+  onExecuteCommand: (commandId: CraftCommandId) => void;
   onDownloadTextFile: (filename: string, content: string, mimeType: string) => void;
 }
 
@@ -67,6 +69,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
   onImportBackupOrPackJson,
   onExportActivePremiereXml,
   onExportMasterAssemblyXml,
+  onExecuteCommand,
   onDownloadTextFile,
 }) => {
   const [section, setSection] = useState<CraftBackstageSection>(initialSection);
@@ -234,7 +237,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
               }`}
             >
               <Download className="h-4 w-4 shrink-0" />
-              <span>Export &amp; Premiere XML</span>
+              <span>Export &amp; Cross-Suite NLEs</span>
             </button>
 
             <button
@@ -435,11 +438,13 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
             <div className="space-y-6">
               <div className="border-b border-[#1c2638] pb-5">
                 <h2 className="text-xl font-bold text-white">
-                  Portable Studio Backup &amp; Premiere Pro 24fps XML Exports
+                  Portable Studio Backup &amp; Cross-Suite Editorial Interchange (24fps)
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Export your entire multi-project studio vault or generate non-drop 24.000fps XMEML
-                  v4 offline assembly timelines.
+                  Export your studio vault or generate rational-time 24.000fps timelines for Adobe
+                  Premiere Pro / CC, Apple Final Cut Pro / Logic Pro, and ArtCraft / FilmCraft (
+                  <span className="font-mono">craft-timeline</span> +{' '}
+                  <span className="font-mono">craft-aaf</span>).
                 </p>
               </div>
 
@@ -467,46 +472,161 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                 <div className="flex flex-col justify-between rounded-xl border border-[#1d283d] bg-[#0c1220] p-5">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
-                      Active Scene Premiere XML
+                      Adobe Premiere / CC (XMEML v4)
                     </h3>
                     <p className="mt-1.5 text-xs text-slate-400">
                       Pre-trimmed 24fps V1/V2 picture + A1 dialogue + A2 voiceover markers + A3 room
-                      tone for the active scene.
+                      tone for Premiere Pro, After Effects, and Audition.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onExportActivePremiereXml();
-                      onClose();
-                    }}
-                    className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Scene 24fps XML</span>
-                  </button>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExportActivePremiereXml();
+                        onClose();
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Scene XML</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExportMasterAssemblyXml();
+                        onClose();
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Master XML</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-col justify-between rounded-xl border border-[#1d283d] bg-[#0c1220] p-5">
                   <div>
                     <h3 className="text-sm font-semibold text-white">
-                      Full Film Master Assembly XML
+                      Apple Final Cut Pro (FCPXML v1.10)
                     </h3>
                     <p className="mt-1.5 text-xs text-slate-400">
-                      Complete feature-length 3840×2160 @ 24.000fps sequence ready for 4K Apple
-                      ProRes 422 LT online mastering.
+                      Rational 24fps timing with native Apple Roles (<span className="font-mono">dialogue</span>,{' '}
+                      <span className="font-mono">dialogue.vo</span>,{' '}
+                      <span className="font-mono">effects.roomtone</span>,{' '}
+                      <span className="font-mono">music</span>).
+                    </p>
+                  </div>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.appleFcpxml');
+                        onClose();
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Scene FCPXML</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.appleMasterFcpxml');
+                        onClose();
+                      }}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Master FCPXML</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="flex flex-col justify-between rounded-xl border border-[#1d283d] bg-[#0c1220] p-5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      ArtCraft / FilmCraft &amp; OpenTimelineIO (.otio)
+                    </h3>
+                    <p className="mt-1.5 text-xs text-slate-400">
+                      Exact <span className="font-mono">Timeline.1</span> interchange preserving{' '}
+                      <span className="font-mono">@Ingredients</span>, handles, and 5-slot Google Flow
+                      prompts across tracks V1/V2 &amp; A1–A4.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.craftOtio');
+                        onClose();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Scene .otio</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.craftMasterOtio');
+                        onClose();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Master .otio</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.edl');
+                        onClose();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>CMX 3600 .edl</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExecuteCommand('export.ale');
+                        onClose();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-3 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Avid .ale</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-between rounded-xl border border-indigo-500/35 bg-[#0e1628] p-5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      Export All Editorial Formats (.zip Bundle)
+                    </h3>
+                    <p className="mt-1.5 text-xs text-slate-400">
+                      Downloads Adobe Premiere <span className="font-mono">.xml</span>, Apple Final
+                      Cut Pro <span className="font-mono">.fcpxml</span>, ArtCraft{' '}
+                      <span className="font-mono">.otio</span>, CMX 3600{' '}
+                      <span className="font-mono">.edl</span>, and Avid{' '}
+                      <span className="font-mono">.ale</span> for the active scene in one ZIP archive.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      onExportMasterAssemblyXml();
+                      onExecuteCommand('export.allBundle');
                       onClose();
                     }}
-                    className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#2a3a59] bg-[#131d31] px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                    className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Full Film Master XML</span>
+                    <span>Download All Scene Formats (.zip)</span>
                   </button>
                 </div>
               </div>
@@ -710,7 +830,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                   <span className="font-mono">.AppImage</span>) plus a signed{' '}
                   <span className="font-mono">latest.json</span> SHA-256 release manifest attached
                   automatically to GitHub Releases. To move active work to a desktop build right now,
-                  click <span className="text-slate-200">Export &amp; Premiere XML → Export Full Backup (.json)</span>{' '}
+                  click <span className="text-slate-200">Export &amp; Cross-Suite NLEs → Export Full Backup (.json)</span>{' '}
                   and open that file inside the desktop app.
                 </p>
               </div>

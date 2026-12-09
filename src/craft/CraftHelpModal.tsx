@@ -161,16 +161,16 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                     cmd: 'scene.copyCombinedPrompt' as CraftCommandId,
                   },
                   {
-                    step: '04. Cut Offline in Premiere Pro via 24.000fps XMEML v4',
-                    body: 'Download the active scene XML or Full Film Master Assembly XML. Every shot opens pre-trimmed to its exact 24fps select window across V1 primary picture, V2 motif cutaways, A1 onscreen lip-sync, A2 voiceover reference markers (mouth closed in Flow), and A3 room tone.',
-                    actionLabel: 'Download Scene 24fps XML',
-                    cmd: 'file.exportPremiereXml' as CraftCommandId,
+                    step: '04. Cut Offline in Adobe Premiere, Apple Final Cut Pro, or ArtCraft / FilmCraft',
+                    body: 'Choose your editorial suite in the Scene Export bar or Export menu: Adobe Premiere / CC (24fps XMEML v4 + CMX 3600 EDL + Avid ALE), Apple Final Cut Pro / Logic Pro (FCPXML v1.10 with dialogue/VO/roomtone/music Roles), or ArtCraft / FilmCraft (OpenTimelineIO .otio). Every shot opens pre-trimmed to its exact 24fps select window.',
+                    actionLabel: 'Export All Scene Formats (.zip)',
+                    cmd: 'export.allBundle' as CraftCommandId,
                   },
                   {
                     step: '05. Online Master in 4K UHD Apple ProRes 422 LT',
-                    body: 'Because every generated XMEML v4 sequence canvas is pre-configured to 3840×2160 @ 24.000fps non-drop, send your locked offline edit straight to Adobe Media Encoder and export once in 4K Apple ProRes 422 LT (48 kHz PCM, Maximum Render Quality).',
+                    body: 'Every generated sequence canvas is pre-authored at 3840×2160 @ 24.000fps non-drop even while cutting 720p Flow dailies offline. Send your locked edit to Adobe Media Encoder or Compressor/Final Cut Pro and master once in 4K Apple ProRes 422 LT (48 kHz PCM).',
                     actionLabel: 'Download Full Film Master XML',
-                    cmd: 'file.exportMasterAssemblyXml' as CraftCommandId,
+                    cmd: 'export.adobeMasterXml' as CraftCommandId,
                   },
                 ].map((item) => (
                   <div
@@ -202,12 +202,15 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                 <div className="space-y-1.5 text-slate-400">
                   <p>
                     <span className="font-semibold text-slate-200">
-                      Everyday Flow → Premiere Workflow:
+                      Everyday Flow → Editorial Workflow:
                     </span>{' '}
                     You only need <span className="text-slate-200">Copy Prompt</span> (to paste
-                    straight into Google Flow) and{' '}
-                    <span className="text-slate-200">Premiere 24fps XML</span> (to import your MP4
-                    dailies pre-trimmed into Premiere Pro).
+                    straight into Google Flow) and your NLE timeline export (
+                    <span className="text-slate-200">Premiere XML</span>,{' '}
+                    <span className="text-slate-200">Apple FCPXML</span>,{' '}
+                    <span className="text-slate-200">ArtCraft OTIO</span>,{' '}
+                    <span className="text-slate-200">.edl</span>, or{' '}
+                    <span className="text-slate-200">.ale</span>).
                   </p>
                   <p>
                     <span className="font-semibold text-slate-200">
@@ -448,7 +451,9 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                   <p className="text-slate-400">
                     Source: https://github.com/storytold/craft-libs · Dual-licensed under MIT OR
                     Apache-2.0. Provides the architectural contract and native Rust desktop host
-                    crates (<span className="font-mono">craft-settings</span>,{' '}
+                    crates (<span className="font-mono">craft-timeline</span>,{' '}
+                    <span className="font-mono">craft-aaf</span>,{' '}
+                    <span className="font-mono">craft-settings</span>,{' '}
                     <span className="font-mono">craft-atomic</span>,{' '}
                     <span className="font-mono">craft-menu</span>,{' '}
                     <span className="font-mono">craft-keymap</span>,{' '}

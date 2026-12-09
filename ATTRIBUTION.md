@@ -6,12 +6,12 @@
 
 ## `storytold/craft-libs` (ArtCraft / Craft Apps Ecosystem)
 
-- **Upstream Repository**: <https://github.com/storytold/craft-libs>
+- **Upstream Repository**: <https://github.com/storytold/craft-libs> (pinned to `752b189a13f25f7ea34ba9961a5e628eb18c8419`)
 - **Copyright**: `Copyright (c) 2026 ArtCraft Team and the craft-libs contributors`
 - **License**: Dual-licensed under `MIT OR Apache-2.0`
 - **Integration Summary**:
-  - **Native Desktop Host (`desktop/`)**: Compiled on GitHub Actions cloud runners for Windows Portable (`.exe`), macOS (`.app` / `.dmg` / `.zip`), and Linux (`.AppImage`) against the Rust workspace crates `craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, and `craft-web-host`.
-  - **Browser / Google AI Studio Shell (`src/craft/`)**: Implements the exact `craft-web-api` / `craft-web-host` JSON bridge (`window.flowcraft` exposing `{ request, execute, commands, docInspect, uiInspect }`, `?host=parent`, and `?chrome=none|notitlebar|nofiletab`), `craft-keymap` dotted command registry with web-safe chord filtering, `craft-menu` platform-neutral menu bar, Craft Backstage (`File -> Home / New / Open / Save Slots / Export`), and `craft-settings` atomic double-buffered `.bak` recovery with section-isolated validation.
+  - **Native Desktop Host (`desktop/`)**: Compiled on GitHub Actions cloud runners for Windows Portable (`.exe`), macOS (`.app` / `.dmg` / `.zip`), and Linux (`.AppImage`) against the Rust workspace crates `craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, `craft-web-host`, `craft-web-api`, `craft-keymap`, `craft-menu`, `craft-timeline`, and `craft-aaf`.
+  - **Browser / Google AI Studio Shell (`src/craft/` + `src/lib/editorialInterchange.ts`)**: Implements the exact `craft-web-api` / `craft-web-host` JSON bridge (`window.flowcraft` exposing `{ request, execute, commands, docInspect, uiInspect }`, `?host=parent`, and `?chrome=none|notitlebar|nofiletab`), `craft-keymap` 38-command dotted registry with web-safe chord filtering, `craft-menu` platform-neutral menu bar (`File · Edit · Scene · Ingredients · Export · View · Help`), Craft Backstage, `craft-settings` atomic `.bak` recovery, and rational-time `24/1` fps editorial interchange across Adobe (`xmeml`/EDL/ALE), Apple (`FCPXML` v1.10), and ArtCraft/FilmCraft (`.otio`).
 
 ---
 
@@ -19,7 +19,7 @@
 
 | Project | Purpose | Upstream URL | License | Bundling / Execution |
 | :--- | :--- | :--- | :--- | :--- |
-| **`storytold/craft-libs`** | Desktop shell contract, atomic settings, keymap, menu, Backstage, Rust WebView host | <https://github.com/storytold/craft-libs> | `MIT OR Apache-2.0` | TypeScript bridge in `src/craft/`; Rust crates linked in `desktop/Cargo.toml` |
+| **`storytold/craft-libs`** | Desktop shell contract, atomic settings, keymap, menu, Backstage, `craft-timeline`/`craft-aaf` interchange, Rust WebView host | <https://github.com/storytold/craft-libs> | `MIT OR Apache-2.0` | TypeScript bridge in `src/craft/` & `src/lib/editorialInterchange.ts`; Rust crates pinned in `desktop/Cargo.toml` |
 | **React & React DOM (`19.x`)** | Client UI rendering & state orchestration | <https://github.com/facebook/react> | `MIT` | Bundled in Vite web build |
 | **Mozilla PDF.js (`pdfjs-dist`)** | Lazy-loaded, sequential low-memory Reference Sheet PDF page rendering & Page-1 index extraction | <https://github.com/mozilla/pdf.js> | `Apache-2.0` | Bundled via lazy dynamic `import('pdfjs-dist')` |
 | **Lucide (`lucide-react`)** | Clean vector UI iconography | <https://github.com/lucide-icons/lucide> | `ISC` | Bundled in Vite web build |

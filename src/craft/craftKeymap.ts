@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Platform-neutral command & chord catalog modeled on `storytold/craft-libs` (`craft-keymap`).
- * - Uses dotted command identifiers (`file.backstage`, `scene.copyCombinedPrompt`, `app.settings`, ...).
+ * - Uses dotted command identifiers (`file.backstage`, `edit.undo`, `edit.redo`, `edit.history`, `scene.copyCombinedPrompt`, ...).
  * - Filters out browser-reserved chords (`Ctrl/Cmd+W`, `Ctrl/Cmd+N`, `Ctrl/Cmd+T`, `Ctrl/Cmd+Q`, `Ctrl/Cmd+R`)
  *   when running inside a web browser so shortcuts never clash with tab/window controls.
  */
@@ -23,6 +23,9 @@ export type CraftCommandId =
   | 'file.exportBackup'
   | 'file.exportPremiereXml'
   | 'file.exportMasterAssemblyXml'
+  | 'edit.undo'
+  | 'edit.redo'
+  | 'edit.history'
   | 'edit.resetSceneOverrides'
   | 'scene.prev'
   | 'scene.next'
@@ -39,10 +42,11 @@ export type CraftCommandId =
   | 'view.toggleCompactRendered'
   | 'app.actionsPalette'
   | 'app.settings'
+  | 'app.downloadsUpdates'
   | 'app.help';
 
 export interface CraftChordSpec {
-  /** Normalized chord key: e.g. `Mod+K`, `Mod+,`, `F1`, `[`, `]`, `/`, `Alt+Shift+C` */
+  /** Normalized chord key: e.g. `Mod+K`, `Mod+,`, `Mod+Z`, `Mod+Shift+Z`, `F1`, `[`, `]`, `/`, `Alt+Shift+C` */
   chord: string;
   /** Optional desktop-only chord (active only inside native `craft-web-host` WebView) */
   nativeDesktopOnlyChord?: string;
@@ -82,7 +86,7 @@ export function detectMacPlatform(userAgentOverride?: string): boolean {
 }
 
 /**
- * Formats a normalized `craft-keymap` chord (`Mod+K`, `Mod+,`, `Alt+Shift+C`) for display.
+ * Formats a normalized `craft-keymap` chord (`Mod+K`, `Mod+,`, `Mod+Shift+Z`, `Alt+Shift+C`) for display.
  */
 export function formatCraftChordForDisplay(
   chord: string | null | undefined,
@@ -121,7 +125,7 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     id: 'file.backstage',
     category: 'File',
     title: 'Open File Backstage (Home / Recent / Open)',
-    description: 'Open Craft Backstage to switch projects, import packs, or export full backups.',
+    description: 'Open Craft Backstage to switch projects, import packs, download OS builds, or export backups.',
     chordSpec: { chord: 'Alt+B' },
     keywords: ['backstage', 'home', 'recent', 'open', 'projects', 'file'],
   },
@@ -179,6 +183,30 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     keywords: ['master', 'assembly', 'premiere', 'xml', '4k', 'prores'],
   },
   {
+    id: 'edit.undo',
+    category: 'Edit',
+    title: 'Undo Last Studio Edit',
+    description: 'Step backward to the previous edit or auto-save history checkpoint.',
+    chordSpec: { chord: 'Mod+Z' },
+    keywords: ['undo', 'revert', 'back', 'history', 'step'],
+  },
+  {
+    id: 'edit.redo',
+    category: 'Edit',
+    title: 'Redo Studio Edit',
+    description: 'Step forward to the next edit in the history timeline.',
+    chordSpec: { chord: 'Mod+Shift+Z' },
+    keywords: ['redo', 'forward', 'history', 'step'],
+  },
+  {
+    id: 'edit.history',
+    category: 'Edit',
+    title: 'Auto-Save & Undo History Panel',
+    description: 'Open the Photoshop-style Auto-Save & Undo/Redo timeline to jump to any prior state.',
+    chordSpec: { chord: 'Alt+H' },
+    keywords: ['history', 'autosave', 'timeline', 'undo', 'redo', 'recovery', 'photoshop'],
+  },
+  {
     id: 'edit.resetSceneOverrides',
     category: 'Edit',
     title: 'Reset Active Scene Custom Edits',
@@ -228,16 +256,18 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
   {
     id: 'scene.exportMarkdown',
     category: 'Scene',
-    title: 'Export Active Scene Flow Deck (.md)',
-    description: 'Download a Markdown shot list and 5-slot prompt deck for the active scene.',
-    keywords: ['markdown', 'md', 'deck', 'export'],
+    title: 'Optional: Export Shot-List Binder (.md)',
+    description:
+      'Optional readable Markdown binder of this scene’s shots, @Ingredients, and prompts for printing, Docs, or Notion.',
+    keywords: ['markdown', 'md', 'binder', 'deck', 'export', 'print', 'docs'],
   },
   {
     id: 'scene.exportJson',
     category: 'Scene',
-    title: 'Export Active Scene Flow Package (.json)',
-    description: 'Download structured JSON metadata and 5-slot prompts for the active scene.',
-    keywords: ['json', 'package', 'export', 'scene'],
+    title: 'Optional: Export Scene Data (.json)',
+    description:
+      'Optional structured JSON data for this scene (for spreadsheets/scripts; use File → Export Full Studio Backup to back up all projects).',
+    keywords: ['json', 'data', 'package', 'export', 'scene', 'spreadsheet'],
   },
   {
     id: 'ingredients.upload',
@@ -300,6 +330,14 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     description: 'Configure startup, Flow defaults, AI-MODELS flags, PDF memory scale, and backups.',
     chordSpec: { chord: 'Mod+,' },
     keywords: ['settings', 'preferences', 'config', 'toml', 'memory', 'shortcuts'],
+  },
+  {
+    id: 'app.downloadsUpdates',
+    category: 'Help',
+    title: 'Desktop Downloads & Check for Updates (macOS · Windows · Linux)',
+    description: 'Download portable macOS, Windows, and Linux builds or check GitHub Releases for updates.',
+    chordSpec: { chord: 'Alt+D' },
+    keywords: ['download', 'update', 'macos', 'windows', 'linux', 'dmg', 'exe', 'appimage', 'github'],
   },
   {
     id: 'app.help',
@@ -394,9 +432,17 @@ export function matchKeyboardEventToCraftCommand(
     }
   }
 
-  // Do not hijack typing inside `<input>`, `<textarea>`, or `<select>`
+  // Do not hijack typing or native text undo/redo inside `<input>`, `<textarea>`, or `<select>`
   if (options?.isEditableTarget) {
     return null;
+  }
+
+  // Workspace Undo (`Mod+Z`) & Redo (`Mod+Shift+Z` or `Ctrl+Y`) when outside text fields
+  if (modPressed && !altPressed) {
+    const lower = rawKey.toLowerCase();
+    if (lower === 'z' && shiftPressed) return 'edit.redo';
+    if (lower === 'z' && !shiftPressed) return 'edit.undo';
+    if (lower === 'y' && !shiftPressed && event.ctrlKey && !event.metaKey) return 'edit.redo';
   }
 
   if (!modPressed && !altPressed && !shiftPressed) {
@@ -415,6 +461,8 @@ export function matchKeyboardEventToCraftCommand(
     if (lower === 'n') return 'file.newProject';
     if (lower === 'u') return 'file.commitScript';
     if (lower === 'e') return 'file.exportPremiereXml';
+    if (lower === 'h') return 'edit.history';
+    if (lower === 'd') return 'app.downloadsUpdates';
     if (lower === 'a') return 'scene.addShot';
     if (lower === 'i') return 'ingredients.upload';
     if (lower === '1') return 'ingredients.charPromptCode';

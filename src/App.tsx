@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -10,17 +10,38 @@ import {
   FileText,
   FolderArchive,
   GitCommitHorizontal,
+  History,
   Plus,
   RotateCcw,
   Search,
 } from 'lucide-react';
 import { CraftActionsPalette } from './craft/CraftActionsPalette';
-import { CraftBackstage } from './craft/CraftBackstage';
+import { CraftBackstage, type CraftBackstageSection } from './craft/CraftBackstage';
 import { CraftHelpModal } from './craft/CraftHelpModal';
+import { CraftHistoryDrawer } from './craft/CraftHistoryDrawer';
 import { CraftMenuBar } from './craft/CraftMenuBar';
 import { CraftSettingsModal } from './craft/CraftSettingsModal';
 import {
+  canRedoHistory,
+  canUndoHistory,
+  clearHistoryKeepCurrent,
+  createHistoryJournalFromSnapshot,
+  createSessionId,
+  evaluateStartupSessionRecovery,
+  jumpToHistoryEntry,
+  markSessionActiveHeartbeat,
+  markSessionCleanShutdown,
+  pushHistorySnapshot,
+  savePersistedHistoryJournal,
+  stampSyncCleanExitBeacon,
+  stepHistoryRedo,
+  stepHistoryUndo,
+  type CraftHistoryEntryKind,
+  type CraftHistoryJournalState,
+} from './craft/craftHistoryStore';
+import {
   type CraftCommandId,
+  formatCraftChordForDisplay,
   matchKeyboardEventToCraftCommand,
 } from './craft/craftKeymap';
 import {
@@ -197,10 +218,32 @@ export function App(): React.ReactElement {
   const [compactRenderedShots, setCompactRenderedShots] = useState<boolean>(false);
   const [copiedCombinedScene, setCopiedCombinedScene] = useState<boolean>(false);
   const [studioStatusBanner, setStudioStatusBanner] = useState<string | null>(null);
+  const [crashRecoveryBanner, setCrashRecoveryBanner] = useState<string | null>(null);
   const [lastAutoSaveTimeLabel, setLastAutoSaveTimeLabel] = useState<string>('Auto-Save Ready');
+
+  // Session guard & Photoshop-style Auto-Save / Undo History Journal
+  const sessionIdRef = useRef<string>(createSessionId());
+  const sessionStartedIsoRef = useRef<string>(new Date().toISOString());
+  const lastActionLabelRef = useRef<string>('Session Opened');
+  const [historyJournal, setHistoryJournal] = useState<CraftHistoryJournalState>(() =>
+    createHistoryJournalFromSnapshot(
+      {
+        schemaVersion: '2.2.0',
+        activeProjectId: DEFAULT_GOLD_STANDARD_PROJECT_ID,
+        selectedSceneNumber: 1,
+        flowMode: 'OMNI_FLASH_15S_720P',
+        projects,
+        savedAtIso: new Date().toISOString(),
+      },
+      'Session Opened',
+    ),
+  );
 
   // Craft Shell & Studio Modals
   const [isBackstageOpen, setIsBackstageOpen] = useState<boolean>(false);
+  const [backstageInitialSection, setBackstageInitialSection] =
+    useState<CraftBackstageSection>('HOME');
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState<boolean>(false);
   const [isActionsPaletteOpen, setIsActionsPaletteOpen] = useState<boolean>(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
   const [isFountainModalOpen, setIsFountainModalOpen] = useState<boolean>(false);
@@ -217,7 +260,7 @@ export function App(): React.ReactElement {
   const [isSaveSlotsModalOpen, setIsSaveSlotsModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
 
-  // Hydrate Auto-Save workspace & craft-settings (with atomic .bak recovery) from IndexedDB on boot
+  // Hydrate Auto-Save workspace, History Journal, Crash Recovery & craft-settings from IndexedDB on boot
   useEffect(() => {
     let cancelled = false;
     const hydrate = async () => {
@@ -226,27 +269,89 @@ export function App(): React.ReactElement {
           loadAutoSaveSnapshot(),
           loadCraftSettingsWithReport(),
         ]);
+        const recovery = await evaluateStartupSessionRecovery({
+          primaryAutoSave: autoSnap,
+        });
         if (cancelled) return;
+
         setCraftSettings(loadedCraft.settings);
         setCraftLoadReport(loadedCraft.report);
         if (loadedCraft.settings.general_ui.uiDensity === 'compact') {
           setCompactRenderedShots(true);
         }
+
+        const recoveredSnap = recovery.restoredSnapshot;
+        let bootProjects = projects;
+        let bootProjectId = DEFAULT_GOLD_STANDARD_PROJECT_ID;
+        let bootSceneNumber = 1;
+        let bootFlowMode = loadedCraft.settings.flow_editorial.defaultFlowMode;
+
+        // Unexpected exit ALWAYS restores the last known project & scene (`craft-quit` guarantee)
         if (
-          autoSnap &&
-          autoSnap.projects.length > 0 &&
-          loadedCraft.settings.general_ui.startupBehavior === 'restore_autosave'
+          recoveredSnap &&
+          recoveredSnap.projects.length > 0 &&
+          (recovery.wasUnexpectedExit ||
+            loadedCraft.settings.general_ui.startupBehavior === 'restore_autosave')
         ) {
-          setProjects(autoSnap.projects);
-          setActiveProjectId(autoSnap.activeProjectId);
-          setSelectedSceneNumber(autoSnap.selectedSceneNumber);
-          setFlowMode(autoSnap.flowMode);
-        } else {
-          setFlowMode(loadedCraft.settings.flow_editorial.defaultFlowMode);
-          if (autoSnap && autoSnap.projects.length > 0) {
-            setProjects(autoSnap.projects);
-          }
+          bootProjects = recoveredSnap.projects;
+          bootProjectId = recoveredSnap.activeProjectId;
+          bootSceneNumber = recoveredSnap.selectedSceneNumber;
+          bootFlowMode = recoveredSnap.flowMode;
+        } else if (recoveredSnap && recoveredSnap.projects.length > 0) {
+          bootProjects = recoveredSnap.projects;
         }
+
+        setProjects(bootProjects);
+        setActiveProjectId(bootProjectId);
+        setSelectedSceneNumber(bootSceneNumber);
+        setFlowMode(bootFlowMode);
+
+        const bootSnapshot: StudioWorkspaceSnapshot = {
+          schemaVersion: '2.2.0',
+          activeProjectId: bootProjectId,
+          selectedSceneNumber: bootSceneNumber,
+          flowMode: bootFlowMode,
+          projects: bootProjects,
+          savedAtIso: new Date().toISOString(),
+        };
+
+        if (recovery.wasUnexpectedExit) {
+          const fallbackNote =
+            recovery.recoveredSource === 'history_journal_fallback'
+              ? ' (restored from atomic Auto-Save History journal)'
+              : '';
+          setCrashRecoveryBanner(
+            `Recovered last session after unexpected exit — reopened ${recovery.recoveredProjectTitle ?? 'last project'} (${recovery.recoveredSceneCode ?? 'SC001'}, last step: ${recovery.lastActionLabel ?? 'Auto-Save'})${fallbackNote}.`,
+          );
+          lastActionLabelRef.current = 'Recovered After Unexpected Exit';
+        }
+
+        let hydratedJournal: CraftHistoryJournalState;
+        if (recovery.journal && recovery.journal.entries.length > 0) {
+          hydratedJournal = recovery.wasUnexpectedExit
+            ? pushHistorySnapshot(recovery.journal, bootSnapshot, {
+                actionLabel: `Recovered Session (${recovery.recoveredSceneCode ?? 'SC001'})`,
+                kind: 'recovery',
+              })
+            : pushHistorySnapshot(recovery.journal, bootSnapshot, {
+                actionLabel: 'Session Reopened',
+                kind: 'baseline',
+              });
+        } else {
+          hydratedJournal = createHistoryJournalFromSnapshot(
+            bootSnapshot,
+            recovery.wasUnexpectedExit ? 'Recovered After Unexpected Exit' : 'Session Opened',
+          );
+        }
+
+        setHistoryJournal(hydratedJournal);
+        void savePersistedHistoryJournal(hydratedJournal);
+        void markSessionActiveHeartbeat({
+          sessionId: sessionIdRef.current,
+          startedAtIso: sessionStartedIsoRef.current,
+          snapshot: bootSnapshot,
+          lastActionLabel: lastActionLabelRef.current,
+        });
       } catch {
         // Keep in-memory Gold-Standard pack ready if IndexedDB is unavailable
       } finally {
@@ -284,8 +389,27 @@ export function App(): React.ReactElement {
     [activeProject.projectId, clampedSelectedSceneNumber, flowMode, projects],
   );
 
-  const flushWorkspaceAutoSaveNow = (snapshotOverride: StudioWorkspaceSnapshot) => {
-    void saveAutoSaveSnapshot(snapshotOverride)
+  const latestWorkspaceRef = useRef<StudioWorkspaceSnapshot>(currentWorkspaceSnapshot);
+  latestWorkspaceRef.current = currentWorkspaceSnapshot;
+  const latestJournalRef = useRef<CraftHistoryJournalState>(historyJournal);
+  latestJournalRef.current = historyJournal;
+
+  const flushWorkspaceAutoSaveNow = (
+    snapshotOverride: StudioWorkspaceSnapshot,
+    actionLabel?: string,
+  ) => {
+    if (actionLabel) {
+      lastActionLabelRef.current = actionLabel;
+    }
+    void Promise.all([
+      saveAutoSaveSnapshot(snapshotOverride),
+      markSessionActiveHeartbeat({
+        sessionId: sessionIdRef.current,
+        startedAtIso: sessionStartedIsoRef.current,
+        snapshot: snapshotOverride,
+        lastActionLabel: lastActionLabelRef.current,
+      }),
+    ])
       .then(() => {
         setLastAutoSaveTimeLabel('Auto-saved');
       })
@@ -307,18 +431,178 @@ export function App(): React.ReactElement {
     craftSettings.general_ui.autoSaveDebounceMs,
   ]);
 
-  const updateActiveProject = (updater: (current: ProjectPack) => ProjectPack) => {
-    setProjects((prev) =>
-      prev.map((p) =>
-        p.projectId === activeProject.projectId
-          ? { ...updater(p), updatedAtIso: new Date().toISOString() }
-          : p,
+  // `craft-quit` Session Lifecycle Guard: eager flush when tab hides, clean-exit stamp on normal unload
+  useEffect(() => {
+    if (!hasHydratedIndexedDb || typeof window === 'undefined') return;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void saveAutoSaveSnapshot(latestWorkspaceRef.current);
+        void savePersistedHistoryJournal(latestJournalRef.current);
+        void markSessionActiveHeartbeat({
+          sessionId: sessionIdRef.current,
+          startedAtIso: sessionStartedIsoRef.current,
+          snapshot: latestWorkspaceRef.current,
+          lastActionLabel: lastActionLabelRef.current,
+        });
+      }
+    };
+
+    const onCleanUnload = () => {
+      stampSyncCleanExitBeacon(sessionIdRef.current);
+      void saveAutoSaveSnapshot(latestWorkspaceRef.current);
+      void savePersistedHistoryJournal(latestJournalRef.current);
+      void markSessionCleanShutdown({
+        sessionId: sessionIdRef.current,
+        startedAtIso: sessionStartedIsoRef.current,
+        snapshot: latestWorkspaceRef.current,
+        lastActionLabel: lastActionLabelRef.current,
+      });
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onCleanUnload);
+    window.addEventListener('beforeunload', onCleanUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onCleanUnload);
+      window.removeEventListener('beforeunload', onCleanUnload);
+    };
+  }, [hasHydratedIndexedDb]);
+
+  /**
+   * Commits any workspace edit into React state, records a named Photoshop-style History checkpoint,
+   * and triggers immediate IndexedDB Auto-Save + session heartbeat persistence.
+   */
+  const commitWorkspaceMutation = (params: {
+    nextProjects: ProjectPack[];
+    actionLabel: string;
+    nextActiveProjectId?: string;
+    nextSceneNumber?: number;
+    nextFlowMode?: FlowGenerationMode;
+    kind?: CraftHistoryEntryKind;
+  }) => {
+    const resolvedProjectId = params.nextActiveProjectId ?? activeProject.projectId;
+    const resolvedProj =
+      params.nextProjects.find((p) => p.projectId === resolvedProjectId) ?? params.nextProjects[0];
+    const resolvedScene = Math.max(
+      1,
+      Math.min(
+        resolvedProj?.scenes.length ?? 1,
+        params.nextSceneNumber ?? clampedSelectedSceneNumber,
       ),
     );
+    const resolvedFlowMode = params.nextFlowMode ?? flowMode;
+
+    setProjects(params.nextProjects);
+    if (params.nextActiveProjectId !== undefined) {
+      setActiveProjectId(resolvedProjectId);
+    }
+    if (params.nextSceneNumber !== undefined) {
+      setSelectedSceneNumber(resolvedScene);
+    }
+    if (params.nextFlowMode !== undefined) {
+      setFlowMode(resolvedFlowMode);
+    }
+
+    const nextSnapshot: StudioWorkspaceSnapshot = {
+      schemaVersion: '2.2.0',
+      activeProjectId: resolvedProjectId,
+      selectedSceneNumber: resolvedScene,
+      flowMode: resolvedFlowMode,
+      projects: params.nextProjects,
+      savedAtIso: new Date().toISOString(),
+    };
+
+    setHistoryJournal((prev) => {
+      const updated = pushHistorySnapshot(prev, nextSnapshot, {
+        actionLabel: params.actionLabel,
+        kind: params.kind ?? 'edit',
+      });
+      void savePersistedHistoryJournal(updated);
+      return updated;
+    });
+
+    flushWorkspaceAutoSaveNow(nextSnapshot, params.actionLabel);
+  };
+
+  const updateActiveProject = (
+    actionLabel: string,
+    updater: (current: ProjectPack) => ProjectPack,
+    extra?: { nextSceneNumber?: number },
+  ) => {
+    const nowIso = new Date().toISOString();
+    const nextProjects = projects.map((p) =>
+      p.projectId === activeProject.projectId ? { ...updater(p), updatedAtIso: nowIso } : p,
+    );
+    commitWorkspaceMutation({
+      nextProjects,
+      actionLabel,
+      nextSceneNumber: extra?.nextSceneNumber,
+    });
+  };
+
+  const handleUndo = () => {
+    const { journal: nextJournal, restoredSnapshot, undoneEntry } =
+      stepHistoryUndo(historyJournal);
+    if (!restoredSnapshot) return;
+    setHistoryJournal(nextJournal);
+    void savePersistedHistoryJournal(nextJournal);
+    setProjects(restoredSnapshot.projects);
+    setActiveProjectId(restoredSnapshot.activeProjectId);
+    setSelectedSceneNumber(restoredSnapshot.selectedSceneNumber);
+    setFlowMode(restoredSnapshot.flowMode);
+    const label = undoneEntry ? `Undid: ${undoneEntry.actionLabel}` : 'Undid last edit';
+    setLastAutoSaveTimeLabel(label);
+    flushWorkspaceAutoSaveNow(restoredSnapshot, label);
+  };
+
+  const handleRedo = () => {
+    const { journal: nextJournal, restoredSnapshot, targetEntry } =
+      stepHistoryRedo(historyJournal);
+    if (!restoredSnapshot) return;
+    setHistoryJournal(nextJournal);
+    void savePersistedHistoryJournal(nextJournal);
+    setProjects(restoredSnapshot.projects);
+    setActiveProjectId(restoredSnapshot.activeProjectId);
+    setSelectedSceneNumber(restoredSnapshot.selectedSceneNumber);
+    setFlowMode(restoredSnapshot.flowMode);
+    const label = targetEntry ? `Redid: ${targetEntry.actionLabel}` : 'Redid edit';
+    setLastAutoSaveTimeLabel(label);
+    flushWorkspaceAutoSaveNow(restoredSnapshot, label);
+  };
+
+  const handleJumpToHistoryIndex = (targetIndex: number) => {
+    if (targetIndex === historyJournal.cursorIndex) return;
+    const { journal: nextJournal, restoredSnapshot, targetEntry } = jumpToHistoryEntry(
+      historyJournal,
+      targetIndex,
+    );
+    if (!restoredSnapshot) return;
+    setHistoryJournal(nextJournal);
+    void savePersistedHistoryJournal(nextJournal);
+    setProjects(restoredSnapshot.projects);
+    setActiveProjectId(restoredSnapshot.activeProjectId);
+    setSelectedSceneNumber(restoredSnapshot.selectedSceneNumber);
+    setFlowMode(restoredSnapshot.flowMode);
+    const label = targetEntry
+      ? `Restored History #${String(targetIndex + 1).padStart(2, '0')}: ${targetEntry.actionLabel}`
+      : 'Restored History Step';
+    setStudioStatusBanner(label);
+    setLastAutoSaveTimeLabel(`History #${String(targetIndex + 1).padStart(2, '0')}`);
+    flushWorkspaceAutoSaveNow(restoredSnapshot, label);
+  };
+
+  const handleClearHistory = () => {
+    const cleared = clearHistoryKeepCurrent(currentWorkspaceSnapshot);
+    setHistoryJournal(cleared);
+    void savePersistedHistoryJournal(cleared);
+    setStudioStatusBanner('Cleared earlier Undo history steps (current workspace preserved).');
   };
 
   const anyModalOpen =
     isBackstageOpen ||
+    isHistoryDrawerOpen ||
     isActionsPaletteOpen ||
     isHelpModalOpen ||
     isFountainModalOpen ||
@@ -331,6 +615,7 @@ export function App(): React.ReactElement {
   // Close all modals helper (Escape key & modal transitions)
   const closeAllStudioModals = () => {
     setIsBackstageOpen(false);
+    setIsHistoryDrawerOpen(false);
     setIsActionsPaletteOpen(false);
     setIsHelpModalOpen(false);
     setIsFountainModalOpen(false);
@@ -522,169 +807,207 @@ export function App(): React.ReactElement {
   };
 
   const handleToggleShotComplete = (shotId: string) => {
-    updateActiveProject((proj) => {
-      const next = { ...proj.completedShotIds };
-      if (next[shotId]) {
-        delete next[shotId];
-      } else {
-        next[shotId] = true;
-      }
-      return { ...proj, completedShotIds: next };
-    });
+    const willBeCompleted = !completedShotIds[shotId];
+    updateActiveProject(
+      willBeCompleted ? `Marked ${shotId} Rendered` : `Cleared ${shotId} Rendered`,
+      (proj) => {
+        const next = { ...proj.completedShotIds };
+        if (next[shotId]) {
+          delete next[shotId];
+        } else {
+          next[shotId] = true;
+        }
+        return { ...proj, completedShotIds: next };
+      },
+    );
   };
 
   const handleToggleAllActiveSceneRendered = () => {
     const allDone =
       activeScenePackage.shots.length > 0 &&
       activeSceneCompletedCount === activeScenePackage.shots.length;
-    updateActiveProject((proj) => {
-      const next = { ...proj.completedShotIds };
-      for (const s of activeScenePackage.shots) {
-        if (allDone) {
-          delete next[s.shotId];
-        } else {
-          next[s.shotId] = true;
+    updateActiveProject(
+      allDone
+        ? `Cleared All ${activeScenePackage.sceneCode} Rendered`
+        : `Marked All ${activeScenePackage.sceneCode} Cuts Rendered`,
+      (proj) => {
+        const next = { ...proj.completedShotIds };
+        for (const s of activeScenePackage.shots) {
+          if (allDone) {
+            delete next[s.shotId];
+          } else {
+            next[s.shotId] = true;
+          }
         }
-      }
-      return { ...proj, completedShotIds: next };
-    });
+        return { ...proj, completedShotIds: next };
+      },
+    );
   };
 
   // Director Markup & Custom Shot Handlers
   const handleChangeFraming = (shotIndex: number, presetId: DirectorFramingPresetId) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: changeDirectorShotFraming(
-            clampedSelectedSceneNumber,
-            current,
-            shotIndex,
-            presetId,
-          ),
-        },
-      };
-    });
+    const shotNum = String(shotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Changed Framing (${activeScenePackage.sceneCode} Shot ${shotNum} → ${presetId})`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: changeDirectorShotFraming(
+              clampedSelectedSceneNumber,
+              current,
+              shotIndex,
+              presetId,
+            ),
+          },
+        };
+      },
+    );
   };
 
   const handleSplitBeat = (shotIndex: number) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: splitDirectorShotBeat(
-            clampedSelectedSceneNumber,
-            current,
-            shotIndex,
-          ),
-        },
-      };
-    });
+    const shotNum = String(shotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Split Beat (${activeScenePackage.sceneCode} Shot ${shotNum})`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: splitDirectorShotBeat(
+              clampedSelectedSceneNumber,
+              current,
+              shotIndex,
+            ),
+          },
+        };
+      },
+    );
   };
 
   const handleEditShot = (shotIndex: number, patch: EditDirectorShotPatch) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: editDirectorShotActionAndAudio(
-            clampedSelectedSceneNumber,
-            current,
-            shotIndex,
-            patch,
-          ),
-        },
-      };
-    });
+    const shotNum = String(shotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Edited Shot ${shotNum} (${activeScenePackage.sceneCode})`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: editDirectorShotActionAndAudio(
+              clampedSelectedSceneNumber,
+              current,
+              shotIndex,
+              patch,
+            ),
+          },
+        };
+      },
+    );
   };
 
   const handleInsertShotBelow = (
     afterShotIndex: number,
     params: InsertDirectorShotParams,
   ) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: insertDirectorShotBelow(
-            clampedSelectedSceneNumber,
-            current,
-            afterShotIndex,
-            {
-              ...params,
-              editorialLens: activeScenePackage.editorialLens,
-              pacingMode: activeScenePackage.scenePacingMode,
-            },
-          ),
-        },
-      };
-    });
+    const shotNum = String(afterShotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Inserted Shot Below ${activeScenePackage.sceneCode} Shot ${shotNum}`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: insertDirectorShotBelow(
+              clampedSelectedSceneNumber,
+              current,
+              afterShotIndex,
+              {
+                ...params,
+                editorialLens: activeScenePackage.editorialLens,
+                pacingMode: activeScenePackage.scenePacingMode,
+              },
+            ),
+          },
+        };
+      },
+    );
     setShotRoleFilter('ALL');
   };
 
   const handleAppendShotToScene = (params: InsertDirectorShotParams) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      const appended = appendDirectorShotToScene(clampedSelectedSceneNumber, current, params);
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: appended,
-        },
-      };
-    });
+    const nextShotNum = String(activeScenePackage.totalCuts + 1).padStart(2, '0');
+    updateActiveProject(
+      `Appended Shot ${nextShotNum} to ${activeScenePackage.sceneCode}`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        const appended = appendDirectorShotToScene(clampedSelectedSceneNumber, current, params);
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: appended,
+          },
+        };
+      },
+    );
     setShotRoleFilter('ALL');
     setStudioStatusBanner(
-      `Appended Shot ${String(activeScenePackage.totalCuts + 1).padStart(2, '0')} to ${activeScenePackage.sceneCode}. Combined Scene Prompt & Premiere XML updated.`,
+      `Appended Shot ${nextShotNum} to ${activeScenePackage.sceneCode}. Combined Scene Prompt & Premiere XML updated.`,
     );
   };
 
   const handleMoveShot = (shotIndex: number, direction: 'UP' | 'DOWN') => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: moveDirectorShot(
-            clampedSelectedSceneNumber,
-            current,
-            shotIndex,
-            direction,
-          ),
-        },
-      };
-    });
+    const shotNum = String(shotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Moved ${activeScenePackage.sceneCode} Shot ${shotNum} ${direction === 'UP' ? 'Up' : 'Down'}`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: moveDirectorShot(
+              clampedSelectedSceneNumber,
+              current,
+              shotIndex,
+              direction,
+            ),
+          },
+        };
+      },
+    );
   };
 
   const handleDeleteShot = (shotIndex: number) => {
-    updateActiveProject((proj) => {
-      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
-      return {
-        ...proj,
-        sceneShotOverrides: {
-          ...proj.sceneShotOverrides,
-          [clampedSelectedSceneNumber]: deleteDirectorShot(
-            clampedSelectedSceneNumber,
-            current,
-            shotIndex,
-          ),
-        },
-      };
-    });
+    const shotNum = String(shotIndex + 1).padStart(2, '0');
+    updateActiveProject(
+      `Deleted ${activeScenePackage.sceneCode} Shot ${shotNum}`,
+      (proj) => {
+        const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+        return {
+          ...proj,
+          sceneShotOverrides: {
+            ...proj.sceneShotOverrides,
+            [clampedSelectedSceneNumber]: deleteDirectorShot(
+              clampedSelectedSceneNumber,
+              current,
+              shotIndex,
+            ),
+          },
+        };
+      },
+    );
   };
 
   const handleResetDirectorOverridesForScene = (sceneNum: number) => {
-    updateActiveProject((proj) => ({
+    const scCode = `SC${String(sceneNum).padStart(3, '0')}`;
+    updateActiveProject(`Reset ${scCode} to Auto-Breakdown`, (proj) => ({
       ...proj,
       sceneShotOverrides: resetSceneDirectorOverrides(proj.sceneShotOverrides, sceneNum),
     }));
@@ -695,25 +1018,30 @@ export function App(): React.ReactElement {
     beats: ScriptBeatSpec[],
     sourceLabel: string,
   ) => {
-    updateActiveProject((proj) => ({
-      ...proj,
-      customFountainBeatsByScene: {
-        ...proj.customFountainBeatsByScene,
-        [targetSceneNumber]: beats,
-      },
-      sceneShotOverrides: resetSceneDirectorOverrides(proj.sceneShotOverrides, targetSceneNumber),
-      fountainNoticeByScene: {
-        ...proj.fountainNoticeByScene,
-        [targetSceneNumber]: `Imported .fountain screenplay beats (${beats.length} beats from ${sourceLabel}) applied to SC ${String(targetSceneNumber).padStart(3, '0')}.`,
-      },
-    }));
-    setSelectedSceneNumber(targetSceneNumber);
+    const scCode = `SC${String(targetSceneNumber).padStart(3, '0')}`;
+    updateActiveProject(
+      `Applied .fountain Beats (${scCode})`,
+      (proj) => ({
+        ...proj,
+        customFountainBeatsByScene: {
+          ...proj.customFountainBeatsByScene,
+          [targetSceneNumber]: beats,
+        },
+        sceneShotOverrides: resetSceneDirectorOverrides(proj.sceneShotOverrides, targetSceneNumber),
+        fountainNoticeByScene: {
+          ...proj.fountainNoticeByScene,
+          [targetSceneNumber]: `Imported .fountain screenplay beats (${beats.length} beats from ${sourceLabel}) applied to SC ${String(targetSceneNumber).padStart(3, '0')}.`,
+        },
+      }),
+      { nextSceneNumber: targetSceneNumber },
+    );
     setShotRoleFilter('ALL');
     setShotSearchQuery('');
   };
 
   const handleResetFountainForScene = (sceneNum: number) => {
-    updateActiveProject((proj) => {
+    const scCode = `SC${String(sceneNum).padStart(3, '0')}`;
+    updateActiveProject(`Restored Canonical Beats (${scCode})`, (proj) => {
       const nextBeats = { ...proj.customFountainBeatsByScene };
       const nextNotices = { ...proj.fountainNoticeByScene };
       delete nextBeats[sceneNum];
@@ -742,15 +1070,14 @@ export function App(): React.ReactElement {
   };
 
   const handleLoadWorkspaceSnapshot = (snapshot: StudioWorkspaceSnapshot, sourceLabel: string) => {
-    setProjects(snapshot.projects);
-    setActiveProjectId(snapshot.activeProjectId);
-    setSelectedSceneNumber(snapshot.selectedSceneNumber);
-    setFlowMode(snapshot.flowMode);
     setStudioStatusBanner(`Loaded workspace checkpoint from ${sourceLabel}.`);
-    flushWorkspaceAutoSaveNow({
-      ...snapshot,
-      schemaVersion: '2.2.0',
-      savedAtIso: new Date().toISOString(),
+    commitWorkspaceMutation({
+      nextProjects: snapshot.projects,
+      nextActiveProjectId: snapshot.activeProjectId,
+      nextSceneNumber: snapshot.selectedSceneNumber,
+      nextFlowMode: snapshot.flowMode,
+      actionLabel: `Loaded Checkpoint (${sourceLabel})`,
+      kind: 'autosave_checkpoint',
     });
   };
 
@@ -811,6 +1138,7 @@ export function App(): React.ReactElement {
     switch (commandId) {
       case 'file.backstage':
         closeAllStudioModals();
+        setBackstageInitialSection('HOME');
         setIsBackstageOpen(true);
         break;
       case 'file.newProject':
@@ -841,6 +1169,16 @@ export function App(): React.ReactElement {
         break;
       case 'file.exportMasterAssemblyXml':
         handleDownloadMasterAssemblyXml();
+        break;
+      case 'edit.undo':
+        handleUndo();
+        break;
+      case 'edit.redo':
+        handleRedo();
+        break;
+      case 'edit.history':
+        closeAllStudioModals();
+        setIsHistoryDrawerOpen(true);
         break;
       case 'edit.resetSceneOverrides':
         handleResetDirectorOverridesForScene(clampedSelectedSceneNumber);
@@ -920,6 +1258,11 @@ export function App(): React.ReactElement {
         closeAllStudioModals();
         setIsSettingsModalOpen(true);
         break;
+      case 'app.downloadsUpdates':
+        closeAllStudioModals();
+        setBackstageInitialSection('DOWNLOADS_UPDATES');
+        setIsBackstageOpen(true);
+        break;
       case 'app.help':
         closeAllStudioModals();
         setIsHelpModalOpen(true);
@@ -927,7 +1270,7 @@ export function App(): React.ReactElement {
     }
   };
 
-  // Global `craft-keymap` keyboard listener (`Mod+K`, `Mod+,`, `Mod+S`, `F1`, `[`, `]`, `/`, `Alt+*`, `Escape`)
+  // Global `craft-keymap` keyboard listener (`Mod+K`, `Mod+,`, `Mod+S`, `Mod+Z`, `Mod+Shift+Z`, `F1`, `[`, `]`, `/`, `Alt+*`, `Escape`)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && anyModalOpen) {
@@ -948,12 +1291,14 @@ export function App(): React.ReactElement {
       });
       if (!matchedCmd) return;
 
-      // Global palette/settings/help/save chords work anywhere; navigation chords pause when a modal is open
+      // Global palette/settings/help/save chords work anywhere; Undo/Redo also work inside History Drawer
       const isGlobalModalChord =
         matchedCmd === 'app.actionsPalette' ||
         matchedCmd === 'app.settings' ||
         matchedCmd === 'app.help' ||
-        matchedCmd === 'file.saveSlots';
+        matchedCmd === 'file.saveSlots' ||
+        (isHistoryDrawerOpen &&
+          (matchedCmd === 'edit.undo' || matchedCmd === 'edit.redo'));
 
       if (anyModalOpen && !isGlobalModalChord) return;
 
@@ -968,25 +1313,27 @@ export function App(): React.ReactElement {
   useEffect(() => {
     const activeModal: CraftUiInspectSnapshot['activeModal'] = isBackstageOpen
       ? 'backstage'
-      : isActionsPaletteOpen
-        ? 'actions_palette'
-        : isSettingsModalOpen
-          ? 'settings'
-          : isHelpModalOpen
-            ? 'help'
-            : projectModalState.isOpen
-              ? projectModalState.tab === 'COMMIT_DIFF'
-                ? 'commit_script'
-                : 'new_project'
-              : isSaveSlotsModalOpen
-                ? 'save_slots'
-                : isAddShotModalOpen
-                  ? 'add_shot'
-                  : refPromptModalState.isOpen
-                    ? 'ref_sheet_prompt'
-                    : isFountainModalOpen
-                      ? 'fountain_scene'
-                      : 'none';
+      : isHistoryDrawerOpen
+        ? 'history_drawer'
+        : isActionsPaletteOpen
+          ? 'actions_palette'
+          : isSettingsModalOpen
+            ? 'settings'
+            : isHelpModalOpen
+              ? 'help'
+              : projectModalState.isOpen
+                ? projectModalState.tab === 'COMMIT_DIFF'
+                  ? 'commit_script'
+                  : 'new_project'
+                : isSaveSlotsModalOpen
+                  ? 'save_slots'
+                  : isAddShotModalOpen
+                    ? 'add_shot'
+                    : refPromptModalState.isOpen
+                      ? 'ref_sheet_prompt'
+                      : isFountainModalOpen
+                        ? 'fountain_scene'
+                        : 'none';
 
     return mountFlowCraftWebApiOnWindow({
       hostFlags,
@@ -1016,6 +1363,34 @@ export function App(): React.ReactElement {
         activeModal,
         settingsLoadStatus: craftLoadReport.status,
       }),
+      getHistoryInspect: () => ({
+        cursorIndex: historyJournal.cursorIndex,
+        totalEntries: historyJournal.entries.length,
+        canUndo: canUndoHistory(historyJournal),
+        canRedo: canRedoHistory(historyJournal),
+        entries: historyJournal.entries.map((entry, index) => ({
+          index,
+          entryId: entry.entryId,
+          kind: entry.kind,
+          actionLabel: entry.actionLabel,
+          projectTitle: entry.projectTitle,
+          sceneCode: entry.sceneCode,
+          createdAtIso: entry.createdAtIso,
+        })),
+      }),
+      onPrepareQuit: async () => {
+        stampSyncCleanExitBeacon(sessionIdRef.current);
+        await Promise.all([
+          saveAutoSaveSnapshot(latestWorkspaceRef.current),
+          savePersistedHistoryJournal(latestJournalRef.current),
+          markSessionCleanShutdown({
+            sessionId: sessionIdRef.current,
+            startedAtIso: sessionStartedIsoRef.current,
+            snapshot: latestWorkspaceRef.current,
+            lastActionLabel: lastActionLabelRef.current,
+          }),
+        ]);
+      },
     });
   });
 
@@ -1027,6 +1402,10 @@ export function App(): React.ReactElement {
     activeSceneCompletedCount,
     activeScenePackage.totalCuts,
   );
+  const canUndo = canUndoHistory(historyJournal);
+  const canRedo = canRedoHistory(historyJournal);
+  const currentHistoryEntry = historyJournal.entries[historyJournal.cursorIndex] ?? null;
+  const nextRedoEntry = historyJournal.entries[historyJournal.cursorIndex + 1] ?? null;
 
   return (
     <div
@@ -1040,6 +1419,12 @@ export function App(): React.ReactElement {
         activeSceneCode={activeScenePackage.sceneCode}
         autoSaveStatusLabel={lastAutoSaveTimeLabel}
         isBackstageOpen={isBackstageOpen}
+        isHistoryOpen={isHistoryDrawerOpen}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        undoLabel={canUndo ? currentHistoryEntry?.actionLabel ?? null : null}
+        redoLabel={canRedo ? nextRedoEntry?.actionLabel ?? null : null}
+        historyStepsCount={historyJournal.entries.length}
         onExecuteCommand={executeCraftCommand}
       />
 
@@ -1059,17 +1444,14 @@ export function App(): React.ReactElement {
             value={activeProject.projectId}
             onChange={(e) => {
               const nextProjectId = e.target.value;
-              setActiveProjectId(nextProjectId);
-              setSelectedSceneNumber(1);
+              const targetProj = projects.find((p) => p.projectId === nextProjectId);
               setShotRoleFilter('ALL');
               setShotSearchQuery('');
-              flushWorkspaceAutoSaveNow({
-                schemaVersion: '2.2.0',
-                activeProjectId: nextProjectId,
-                selectedSceneNumber: 1,
-                flowMode,
-                projects,
-                savedAtIso: new Date().toISOString(),
+              commitWorkspaceMutation({
+                nextProjects: projects,
+                nextActiveProjectId: nextProjectId,
+                nextSceneNumber: 1,
+                actionLabel: `Switched Project (${targetProj?.projectTitle ?? nextProjectId})`,
               });
             }}
             className="max-w-[230px] sm:max-w-[280px] rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:border-indigo-500 focus:outline-none truncate"
@@ -1191,6 +1573,34 @@ export function App(): React.ReactElement {
         />
 
         <main className="flex-1 min-w-0 max-w-full p-4 sm:p-6 lg:p-8 space-y-6 lg:max-w-6xl">
+          {/* Unexpected-Quit / Crash Recovery Banner (craft-quit + craft-atomic) */}
+          {crashRecoveryBanner && (
+            <div
+              role="status"
+              data-testid="craft-crash-recovery-banner"
+              className="px-4 py-3 bg-[#10182a] border border-indigo-400/45 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-slate-100"
+            >
+              <span className="font-medium">{crashRecoveryBanner}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsHistoryDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-indigo-200 hover:text-white bg-indigo-500/20 border border-indigo-400/35 rounded-md whitespace-nowrap shrink-0"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>View Auto-Save History</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCrashRecoveryBanner(null)}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-md whitespace-nowrap shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Atomic .bak Damaged-Settings Recovery Banner (craft-settings LoadReport) */}
           {craftLoadReport.message && (
             <div
@@ -1290,9 +1700,13 @@ export function App(): React.ReactElement {
               aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
               blobCacheVersion={blobCacheVersion}
               onProjectUpdated={(updatedProj, notice) => {
-                setProjects((prev) =>
-                  prev.map((p) => (p.projectId === updatedProj.projectId ? updatedProj : p)),
+                const nextProjects = projects.map((p) =>
+                  p.projectId === updatedProj.projectId ? updatedProj : p,
                 );
+                commitWorkspaceMutation({
+                  nextProjects,
+                  actionLabel: `Updated @Ingredients (${activeScenePackage.sceneCode})`,
+                });
                 if (notice) setStudioStatusBanner(notice);
               }}
               onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
@@ -1510,107 +1924,134 @@ export function App(): React.ReactElement {
             </div>
 
             {/* 1-Click Combined Whole-Scene Prompt + Add Shot + Premiere XML Toolbar */}
-            <div className="px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-[#0f1624]">
-              <div className="flex flex-wrap items-center gap-2 max-w-full">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyEntireSceneAsOnePrompt()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                >
-                  {copiedCombinedScene ? (
-                    <>
-                      <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>
-                        Copied Entire Scene ({activeScenePackage.totalCuts} Shots) as One Prompt
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy aria-hidden="true" className="w-3.5 h-3.5" />
-                      <span>Copy Entire Scene as One Prompt</span>
-                    </>
-                  )}
-                </button>
+            <div className="px-4 sm:px-6 py-3.5 space-y-2.5 bg-[#0f1624]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyEntireSceneAsOnePrompt()}
+                    title="Copy all shots in this scene to paste directly into Google Flow"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  >
+                    {copiedCombinedScene ? (
+                      <>
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>
+                          Copied Entire Scene ({activeScenePackage.totalCuts} Shots) as One Prompt
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                        <span>Copy Entire Scene as One Prompt</span>
+                      </>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsAddShotModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-                  <span>+ Add Shot / Prompt</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddShotModalOpen(true)}
+                    title="Add an extra custom shot or Flow prompt to this scene"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus aria-hidden="true" className="w-3.5 h-3.5" />
+                    <span>+ Add Shot / Prompt</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBrowserDownload(
-                      `${activeScenePackage.sceneCode}_Combined_Scene_Prompt.txt`,
-                      combinedScenePromptText,
-                      'text/plain;charset=utf-8',
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Export Scene Prompt (.txt)</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBrowserDownload(
+                        `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
+                        buildScenePremiereDailiesXml(activeScenePackage),
+                        'application/xml;charset=utf-8',
+                      )
+                    }
+                    title="Import this scene's pre-trimmed 24fps timeline directly into Premiere Pro"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
+                    <span>{activeScenePackage.sceneCode} Premiere 24fps XML</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBrowserDownload(
-                      `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.md`,
-                      exportSceneFlowMarkdown(activeScenePackage),
-                      'text/markdown;charset=utf-8',
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Export Scene Prompt (.md)</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMasterAssemblyXml}
+                    title="Import the entire feature film's 24fps master sequence into Premiere Pro"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
+                    <span>Master Assembly XML</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
+                  <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
+                    Optional offline copies:
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBrowserDownload(
+                        `${activeScenePackage.sceneCode}_Combined_Scene_Prompt.txt`,
+                        combinedScenePromptText,
+                        'text/plain;charset=utf-8',
+                      )
+                    }
+                    title="Optional: Save this scene's combined Google Flow prompts as a plain-text file"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Prompt Text (.txt)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBrowserDownload(
+                        `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.md`,
+                        exportSceneFlowMarkdown(activeScenePackage),
+                        'text/markdown;charset=utf-8',
+                      )
+                    }
+                    title="Optional: Download a readable shot-list binder for printing, Google Docs, Notion, or GitHub"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Shot-List Binder (.md)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerBrowserDownload(
+                        `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.json`,
+                        exportSceneFlowJson(activeScenePackage),
+                        'application/json;charset=utf-8',
+                      )
+                    }
+                    title="Optional: Download structured machine-readable scene data for spreadsheets or custom scripts"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Scene Data (.json)</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 max-w-full">
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBrowserDownload(
-                      `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
-                      buildScenePremiereDailiesXml(activeScenePackage),
-                      'application/xml;charset=utf-8',
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
-                  <span>{activeScenePackage.sceneCode} Premiere 24fps XML</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownloadMasterAssemblyXml}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
-                  <span>Master Assembly XML</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    triggerBrowserDownload(
-                      `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.json`,
-                      exportSceneFlowJson(activeScenePackage),
-                      'application/json;charset=utf-8',
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>JSON</span>
-                </button>
-              </div>
+              <p className="pt-2 border-t border-slate-800/75 text-[11px] leading-relaxed text-slate-400">
+                <span className="font-semibold text-slate-300">What you actually need:</span> Use{' '}
+                <span className="text-slate-200">Copy</span> to paste prompts into Google Flow and{' '}
+                <span className="text-slate-200">Premiere 24fps XML</span> to edit your MP4 dailies.{' '}
+                <span className="font-semibold text-slate-300">Optional offline files:</span>{' '}
+                <span className="font-mono text-slate-300">.txt</span> saves plain prompt text,{' '}
+                <span className="font-mono text-slate-300">.md</span> saves a readable shot-list
+                binder for printing/Docs/Notion, and{' '}
+                <span className="font-mono text-slate-300">Scene Data (.json)</span> exports
+                spreadsheet/script data (to back up all projects, use{' '}
+                <span className="text-slate-200">File → Export Full Studio Backup</span>).
+              </p>
             </div>
           </section>
 
@@ -1853,19 +2294,14 @@ export function App(): React.ReactElement {
         onClose={() => setProjectModalState((s) => ({ ...s, isOpen: false }))}
         onProjectCreated={(newPack, banner) => {
           const nextProjects = [...projects, newPack];
-          setProjects(nextProjects);
-          setActiveProjectId(newPack.projectId);
-          setSelectedSceneNumber(1);
           setShotRoleFilter('ALL');
           setShotSearchQuery('');
           setStudioStatusBanner(banner);
-          flushWorkspaceAutoSaveNow({
-            schemaVersion: '2.2.0',
-            activeProjectId: newPack.projectId,
-            selectedSceneNumber: 1,
-            flowMode,
-            projects: nextProjects,
-            savedAtIso: new Date().toISOString(),
+          commitWorkspaceMutation({
+            nextProjects,
+            nextActiveProjectId: newPack.projectId,
+            nextSceneNumber: 1,
+            actionLabel: `Created Project (${newPack.projectTitle})`,
           });
         }}
         onProjectCommitted={(updatedPack, commitBanner) => {
@@ -1873,16 +2309,11 @@ export function App(): React.ReactElement {
             p.projectId === updatedPack.projectId ? updatedPack : p,
           );
           const nextSceneNum = Math.min(clampedSelectedSceneNumber, updatedPack.scenes.length);
-          setProjects(nextProjects);
-          setSelectedSceneNumber(nextSceneNum);
           setStudioStatusBanner(commitBanner);
-          flushWorkspaceAutoSaveNow({
-            schemaVersion: '2.2.0',
-            activeProjectId: activeProject.projectId,
-            selectedSceneNumber: nextSceneNum,
-            flowMode,
-            projects: nextProjects,
-            savedAtIso: new Date().toISOString(),
+          commitWorkspaceMutation({
+            nextProjects,
+            nextSceneNumber: nextSceneNum,
+            actionLabel: `Committed Script Update (${updatedPack.projectTitle})`,
           });
         }}
         onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
@@ -1912,29 +2343,28 @@ export function App(): React.ReactElement {
         onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
       />
 
-      {/* storytold/craft-libs Shell Overlays: Backstage, Actions Palette, Settings & Help Center */}
+      {/* storytold/craft-libs Shell Overlays: Backstage, History Drawer, Actions Palette, Settings & Help Center */}
       <CraftBackstage
         isOpen={isBackstageOpen}
+        initialSection={backstageInitialSection}
         projects={projects}
         activeProjectId={activeProject.projectId}
         onClose={() => setIsBackstageOpen(false)}
         onSelectProject={(projectId) => {
-          setActiveProjectId(projectId);
-          setSelectedSceneNumber(1);
+          const targetProj = projects.find((p) => p.projectId === projectId);
           setShotRoleFilter('ALL');
           setShotSearchQuery('');
-          flushWorkspaceAutoSaveNow({
-            schemaVersion: '2.2.0',
-            activeProjectId: projectId,
-            selectedSceneNumber: 1,
-            flowMode,
-            projects,
-            savedAtIso: new Date().toISOString(),
+          commitWorkspaceMutation({
+            nextProjects: projects,
+            nextActiveProjectId: projectId,
+            nextSceneNumber: 1,
+            actionLabel: `Switched Project (${targetProj?.projectTitle ?? projectId})`,
           });
         }}
         onOpenNewProjectModal={() => setProjectModalState({ isOpen: true, tab: 'NEW_PROJECT' })}
         onOpenCommitScriptModal={() => setProjectModalState({ isOpen: true, tab: 'COMMIT_DIFF' })}
         onOpenSaveSlotsModal={() => setIsSaveSlotsModalOpen(true)}
+        onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
         onExportFullBackup={handleExportFullBackup}
         onImportBackupOrPackJson={handleImportBackupOrPackJson}
         onExportActivePremiereXml={() =>
@@ -1945,6 +2375,23 @@ export function App(): React.ReactElement {
           )
         }
         onExportMasterAssemblyXml={handleDownloadMasterAssemblyXml}
+        onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
+      />
+
+      <CraftHistoryDrawer
+        isOpen={isHistoryDrawerOpen}
+        journal={historyJournal}
+        undoChordLabel={formatCraftChordForDisplay('Mod+Z')}
+        redoChordLabel={formatCraftChordForDisplay('Mod+Shift+Z')}
+        onClose={() => setIsHistoryDrawerOpen(false)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onJumpToIndex={handleJumpToHistoryIndex}
+        onPinCurrentToSaveSlot={() => {
+          setIsHistoryDrawerOpen(false);
+          setIsSaveSlotsModalOpen(true);
+        }}
+        onClearHistory={handleClearHistory}
       />
 
       <CraftActionsPalette

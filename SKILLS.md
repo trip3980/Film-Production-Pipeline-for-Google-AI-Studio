@@ -7,10 +7,10 @@ Operational & Architectural Playbook for Filmmakers, Editors, and AI Coding Agen
 ## Architecture Snapshot
 
 - **Permanent Gold-Standard Regression Benchmark**: *The Me Inside of Me* (`id: "the-me-inside-of-me"`, `135` scenes, `1,914` purposeful theatrical cuts averaging `14.2` cuts/scene across Act I–III).
-- **Client-Side Local Vault (`IndexedDB`)**: All multi-project `ProjectPack` workspaces, Save Slots (`Slot 1..N` + continuous `Auto-Save`), `craft-settings` primary/`.bak` snapshots, and sliced binary PDF/PNG `@Ingredient` `Blob`s live in `IndexedDB` (`google_flow_film_studio_v2_2` / `google_flow_studio_v2_1`) so large scripts and multi-PDF reference packs never hit `localStorage`’s 5 MB `QuotaExceededError`.
-- **Dual Host Execution (`storytold/craft-libs`)**:
+- **Client-Side Local Vault, Undo/Redo History & Crash Recovery (`IndexedDB`)**: All multi-project `ProjectPack` workspaces, Save Slots (`Slot 1..N` + continuous `Auto-Save`), rolling 40-step Photoshop-style **Auto-Save & Undo/Redo History** (`src/craft/craftHistoryStore.ts` + `CraftHistoryDrawer.tsx` with atomic `.bak` rotation), `craft-quit` unexpected-shutdown session recovery, `craft-settings` primary/`.bak` snapshots, and sliced binary PDF/PNG `@Ingredient` `Blob`s live in `IndexedDB` (`google_flow_film_studio_v2_2`) so large scripts and multi-PDF reference packs never hit `localStorage`’s 5 MB `QuotaExceededError`.
+- **Dual Host Execution & `craft-update` OS Downloads (`storytold/craft-libs`)**:
   - **Web / Google AI Studio (`npm run dev`, `npm test`, `npm run build`)**: 100% pure Vite + React 19 + TypeScript (`src/craft/` + `src/lib/` + `src/components/`). Zero backend servers, zero `cargo` invocation in AI Studio, zero API keys required at boot.
-  - **Portable Native Desktop (`desktop/` + `.github/workflows/build-desktop-releases.yml`)**: Rust/Tauri host linking `storytold/craft-libs` (`craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, `craft-web-host`) to build Windows Portable (`.exe`), macOS (`.dmg` / `.app.zip`), and Linux (`.AppImage`) binaries on GitHub Actions tag releases (`v*`).
+  - **Portable Native Desktop & Updates (`desktop/` + `src/craft/craftUpdateService.ts` + `.github/workflows/build-desktop-releases.yml`)**: Rust/Tauri host linking `storytold/craft-libs` (`craft-settings`, `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`, `craft-web-host`) to build Windows Portable (`.exe`), macOS (`.dmg` / `.app.zip`), and Linux (`.AppImage`) binaries + SHA-256 `latest.json` release manifests on GitHub Actions tag releases (`v*`), with an in-app **Downloads & Updates** center (`File → Downloads & Updates` / `Alt+D`).
 
 ---
 

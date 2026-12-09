@@ -1,14 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Download,
+  ExternalLink,
   FilePlus2,
   FolderArchive,
   FolderOpen,
   GitCommitHorizontal,
+  History,
   Home,
+  Laptop,
+  RefreshCw,
 } from 'lucide-react';
+import {
+  buildPortableLauncherScriptContent,
+  checkForStudioUpdates,
+  detectHostDesktopOs,
+  FALLBACK_RELEASE_MANIFEST,
+  buildPlatformReleaseDescriptors,
+  normalizeGitHubRepoSlug,
+  STUDIO_CURRENT_VERSION,
+  type CraftUpdateCheckResult,
+  type DesktopOsPlatform,
+} from './craftUpdateService';
 import type { ProjectPack } from '../types/projectPack';
 
 export type CraftBackstageSection =
@@ -16,10 +31,12 @@ export type CraftBackstageSection =
   | 'NEW_PROJECT'
   | 'OPEN_IMPORT'
   | 'SAVE_SLOTS'
-  | 'EXPORT_BACKUP';
+  | 'EXPORT_BACKUP'
+  | 'DOWNLOADS_UPDATES';
 
 export interface CraftBackstageProps {
   isOpen: boolean;
+  initialSection?: CraftBackstageSection;
   projects: ProjectPack[];
   activeProjectId: string;
   onClose: () => void;
@@ -27,14 +44,17 @@ export interface CraftBackstageProps {
   onOpenNewProjectModal: () => void;
   onOpenCommitScriptModal: () => void;
   onOpenSaveSlotsModal: () => void;
+  onOpenHistoryDrawer: () => void;
   onExportFullBackup: () => Promise<void> | void;
   onImportBackupOrPackJson: (rawJson: string, filename: string) => Promise<void> | void;
   onExportActivePremiereXml: () => void;
   onExportMasterAssemblyXml: () => void;
+  onDownloadTextFile: (filename: string, content: string, mimeType: string) => void;
 }
 
 export const CraftBackstage: React.FC<CraftBackstageProps> = ({
   isOpen,
+  initialSection = 'HOME',
   projects,
   activeProjectId,
   onClose,
@@ -42,15 +62,40 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
   onOpenNewProjectModal,
   onOpenCommitScriptModal,
   onOpenSaveSlotsModal,
+  onOpenHistoryDrawer,
   onExportFullBackup,
   onImportBackupOrPackJson,
   onExportActivePremiereXml,
   onExportMasterAssemblyXml,
+  onDownloadTextFile,
 }) => {
-  const [section, setSection] = useState<CraftBackstageSection>('HOME');
+  const [section, setSection] = useState<CraftBackstageSection>(initialSection);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [githubRepoInput, setGithubRepoInput] = useState<string>('');
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
+  const [updateResult, setUpdateResult] = useState<CraftUpdateCheckResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const detectedOs = useMemo(() => detectHostDesktopOs(), []);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSection(initialSection);
+    }
+  }, [isOpen, initialSection]);
+
+  const normalizedRepoSlug = useMemo(
+    () => normalizeGitHubRepoSlug(githubRepoInput),
+    [githubRepoInput],
+  );
+
+  const activePlatforms = useMemo(() => {
+    if (updateResult) {
+      return updateResult.platforms;
+    }
+    return buildPlatformReleaseDescriptors(FALLBACK_RELEASE_MANIFEST, normalizedRepoSlug);
+  }, [updateResult, normalizedRepoSlug]);
 
   if (!isOpen) return null;
 
@@ -69,16 +114,44 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
     }
   };
 
+  const handleRunUpdateCheck = async () => {
+    setIsCheckingUpdates(true);
+    try {
+      const res = await checkForStudioUpdates({
+        currentVersion: STUDIO_CURRENT_VERSION,
+        githubRepoSlug: normalizedRepoSlug,
+      });
+      setUpdateResult(res);
+    } finally {
+      setIsCheckingUpdates(false);
+    }
+  };
+
+  const handleDownloadLauncher = (platform: DesktopOsPlatform) => {
+    const script = buildPortableLauncherScriptContent(
+      platform,
+      updateResult?.latestVersion ?? STUDIO_CURRENT_VERSION,
+    );
+    onDownloadTextFile(script.filename, script.content, script.mimeType);
+  };
+
+  const orderedPlatforms: readonly DesktopOsPlatform[] =
+    detectedOs === 'windows'
+      ? ['windows', 'macos', 'linux']
+      : detectedOs === 'macos'
+        ? ['macos', 'windows', 'linux']
+        : ['linux', 'macos', 'windows'];
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Craft File Backstage"
-      className="fixed inset-0 z-50 flex bg-[#060911]/95 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#060911]/95 backdrop-blur-sm overflow-y-auto md:overflow-hidden"
     >
       {/* Left Backstage Rail */}
-      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-[#1c2638] bg-[#0a0f1c] p-5">
-        <div className="space-y-6">
+      <aside className="flex w-full md:w-64 shrink-0 flex-col justify-between border-b md:border-b-0 md:border-r border-[#1c2638] bg-[#0a0f1c] p-4 sm:p-5">
+        <div className="space-y-5">
           <button
             type="button"
             onClick={onClose}
@@ -141,6 +214,18 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                onClose();
+                onOpenHistoryDrawer();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-slate-300 hover:bg-[#141e33] hover:text-white transition-colors whitespace-nowrap"
+            >
+              <History className="h-4 w-4 shrink-0" />
+              <span>Auto-Save &amp; Undo History</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSection('EXPORT_BACKUP')}
               className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition-colors whitespace-nowrap ${
                 section === 'EXPORT_BACKUP'
@@ -151,17 +236,32 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
               <Download className="h-4 w-4 shrink-0" />
               <span>Export &amp; Premiere XML</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setSection('DOWNLOADS_UPDATES')}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-semibold transition-colors whitespace-nowrap ${
+                section === 'DOWNLOADS_UPDATES'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-300 hover:bg-[#141e33] hover:text-white'
+              }`}
+            >
+              <Laptop className="h-4 w-4 shrink-0" />
+              <span>Downloads &amp; Updates</span>
+            </button>
           </nav>
         </div>
 
-        <div className="border-t border-[#1c2638] pt-4 text-[11px] text-slate-500">
-          <p className="font-medium text-slate-300">Google Flow Film Studio v2.2.0</p>
+        <div className="hidden md:block border-t border-[#1c2638] pt-4 text-[11px] text-slate-500">
+          <p className="font-medium text-slate-300">
+            Google Flow Film Studio v{STUDIO_CURRENT_VERSION}
+          </p>
           <p className="mt-1">Craft Shell · Zero-Cap IndexedDB Vault</p>
         </div>
       </aside>
 
       {/* Main Backstage Canvas */}
-      <div className="flex-1 overflow-y-auto p-8">
+      <div className="flex-1 md:overflow-y-auto p-5 sm:p-8">
         <div className="mx-auto max-w-4xl space-y-8">
           {section === 'HOME' && (
             <>
@@ -173,7 +273,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                     incremental Git-diff draft update.
                   </p>
                 </div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -217,7 +317,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                       }`}
                     >
                       <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 text-xs text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                           <span className="font-semibold text-slate-100 text-sm">
                             {proj.projectTitle}
                           </span>
@@ -409,6 +509,210 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                     <span>Full Film Master XML</span>
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'DOWNLOADS_UPDATES' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1c2638] pb-5">
+                <div>
+                  <h2 className="text-xl font-bold text-white">
+                    Desktop Downloads &amp; Updates (macOS · Windows · Linux)
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Current build: <span className="font-mono text-slate-200">v{STUDIO_CURRENT_VERSION}</span>{' '}
+                    · Powered by <span className="font-mono">storytold/craft-libs</span> (
+                    <span className="font-mono">craft-update</span> &amp;{' '}
+                    <span className="font-mono">craft-web-host</span>)
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isCheckingUpdates}
+                  onClick={() => void handleRunUpdateCheck()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdates ? 'animate-spin' : ''}`} />
+                  <span>{isCheckingUpdates ? 'Checking Releases...' : 'Check for Updates'}</span>
+                </button>
+              </div>
+
+              {/* Optional GitHub Repo Slug Linker for Live Releases */}
+              <div className="rounded-xl border border-[#1d283d] bg-[#0c1220] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="github-release-repo-input"
+                    className="text-xs font-semibold text-slate-200"
+                  >
+                    GitHub Release Repository (optional <span className="font-mono">owner/repo</span> for live GitHub Releases checks &amp; direct binary links)
+                  </label>
+                  {normalizedRepoSlug && (
+                    <a
+                      href={`https://github.com/${normalizedRepoSlug}/releases`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-indigo-300 hover:text-indigo-200 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      <span>Open GitHub Releases</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="github-release-repo-input"
+                    type="text"
+                    value={githubRepoInput}
+                    onChange={(e) => setGithubRepoInput(e.target.value)}
+                    placeholder="e.g. your-org/Film-Production-Pipeline-for-Google-AI-Studio"
+                    className="flex-1 min-w-[240px] rounded-lg border border-[#24324c] bg-[#080c15] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleRunUpdateCheck()}
+                    className="rounded-lg border border-[#2a3a59] bg-[#131d31] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Verify Release Feed
+                  </button>
+                </div>
+
+                {updateResult && (
+                  <div
+                    role="status"
+                    data-testid="craft-update-status"
+                    className="rounded-lg border border-[#25344f] bg-[#090e1a] px-3.5 py-2.5 text-xs text-slate-200 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                      <span className="font-semibold text-white">
+                        {updateResult.status === 'update_available'
+                          ? `Update Available: v${updateResult.latestVersion}`
+                          : updateResult.status === 'up_to_date'
+                            ? `Up to Date (v${updateResult.currentVersion})`
+                            : updateResult.status === 'local_manifest_verified'
+                              ? `Release Manifest Ready (v${updateResult.latestVersion})`
+                              : `Local Build Active (v${updateResult.currentVersion})`}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                      <span className="text-slate-400">{updateResult.sourceLabel}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-400">{updateResult.notes}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* 3 Platform Cards: macOS, Windows, Linux */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {orderedPlatforms.map((platformKey) => {
+                  const desc = activePlatforms[platformKey];
+                  const isRecommended = platformKey === detectedOs;
+
+                  return (
+                    <div
+                      key={platformKey}
+                      className={`flex flex-col justify-between rounded-xl border p-5 space-y-4 ${
+                        isRecommended
+                          ? 'border-indigo-500/60 bg-[#10182b]'
+                          : 'border-[#1d283d] bg-[#0c1220]'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="text-[11px] text-slate-400">
+                          {isRecommended ? (
+                            <span className="font-semibold text-indigo-300">
+                              Detected OS · Recommended
+                            </span>
+                          ) : (
+                            <span>Cross-Platform Build</span>
+                          )}
+                        </div>
+
+                        <h3 className="text-sm font-bold text-white">{desc.osLabel}</h3>
+                        <p className="text-[11px] text-slate-400">{desc.minimumOs}</p>
+
+                        <div className="pt-1 space-y-1 text-[11px] text-slate-300">
+                          <div>
+                            <span className="text-slate-400">Release Binary:</span>{' '}
+                            <span className="font-mono text-slate-200 [overflow-wrap:anywhere]">
+                              {desc.primaryAsset}
+                            </span>
+                          </div>
+                          {desc.secondaryAsset && (
+                            <div>
+                              <span className="text-slate-400">Companion:</span>{' '}
+                              <span className="font-mono text-slate-300 [overflow-wrap:anywhere]">
+                                {desc.secondaryAsset}
+                              </span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="text-slate-400">Local Vault:</span>{' '}
+                            <span className="text-slate-400 [overflow-wrap:anywhere]">
+                              {desc.vaultLocation}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 pt-2 border-t border-[#1c2638]">
+                        {desc.githubPrimaryDownloadUrl ? (
+                          <a
+                            href={desc.githubPrimaryDownloadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 transition-colors whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>
+                              Download{' '}
+                              {platformKey === 'macos'
+                                ? '.dmg'
+                                : platformKey === 'windows'
+                                  ? 'Portable .exe'
+                                  : '.AppImage'}
+                            </span>
+                          </a>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadLauncher(platformKey)}
+                          className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            desc.githubPrimaryDownloadUrl
+                              ? 'border border-[#2a3a59] bg-[#131d31] text-slate-200 hover:text-white'
+                              : 'bg-indigo-600 text-white hover:bg-indigo-500'
+                          }`}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>Download {desc.launcherFilename}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* GitHub Release Workflow Explanation */}
+              <div className="rounded-xl border border-[#1d283d] bg-[#0c1220] p-4 text-xs text-slate-400 leading-relaxed space-y-1.5">
+                <p className="font-semibold text-slate-200">
+                  How Automated macOS, Windows &amp; Linux Desktop Releases Work
+                </p>
+                <p>
+                  Pushing any version tag (<span className="font-mono text-slate-200">git tag v2.2.0 &amp;&amp; git push origin v2.2.0</span>) triggers{' '}
+                  <span className="font-mono text-slate-300">.github/workflows/build-desktop-releases.yml</span>{' '}
+                  to compile native Rust/Tauri binaries linked against{' '}
+                  <span className="font-mono text-slate-300">storytold/craft-libs</span> for macOS (
+                  <span className="font-mono">.dmg</span> &amp; <span className="font-mono">.app.zip</span>), Windows (
+                  <span className="font-mono">Portable .exe</span>), and Linux (
+                  <span className="font-mono">.AppImage</span>) plus a signed{' '}
+                  <span className="font-mono">latest.json</span> SHA-256 release manifest attached
+                  automatically to GitHub Releases. To move active work to a desktop build right now,
+                  click <span className="text-slate-200">Export &amp; Premiere XML → Export Full Backup (.json)</span>{' '}
+                  and open that file inside the desktop app.
+                </p>
               </div>
             </div>
           )}

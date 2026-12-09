@@ -194,6 +194,41 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                   </div>
                 ))}
               </div>
+
+              <div className="rounded-xl border border-[#1d283d] bg-[#0e1524] p-4 space-y-2">
+                <h4 className="text-xs font-bold text-white">
+                  Export Formats at a Glance (What You Need vs. Optional Offline Files)
+                </h4>
+                <div className="space-y-1.5 text-slate-400">
+                  <p>
+                    <span className="font-semibold text-slate-200">
+                      Everyday Flow → Premiere Workflow:
+                    </span>{' '}
+                    You only need <span className="text-slate-200">Copy Prompt</span> (to paste
+                    straight into Google Flow) and{' '}
+                    <span className="text-slate-200">Premiere 24fps XML</span> (to import your MP4
+                    dailies pre-trimmed into Premiere Pro).
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-200">
+                      Optional Offline Scene Copies:
+                    </span>{' '}
+                    <span className="font-mono text-slate-300">Prompt Text (.txt)</span> saves plain
+                    prompt text;{' '}
+                    <span className="font-mono text-slate-300">Shot-List Binder (.md)</span> saves a
+                    human-readable shot list for printing, Google Docs, Notion, or GitHub; and{' '}
+                    <span className="font-mono text-slate-300">Scene Data (.json)</span> exports
+                    structured shot/frame data for spreadsheets or custom automation scripts.
+                  </p>
+                  <p>
+                    <span className="font-semibold text-slate-200">
+                      Full Studio Backup (.json in File / Settings):
+                    </span>{' '}
+                    Saves all of your film projects, custom shots, and Save Slots into a single
+                    backup file you can restore anytime or move to another computer.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
@@ -345,7 +380,7 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
             <div className="space-y-4">
               <div className="rounded-xl border border-[#1d283d] bg-[#0e1524] p-4 space-y-2">
                 <h3 className="text-xs font-bold text-white">
-                  Storage Diagnostics &amp; Atomic .bak Recovery
+                  Auto-Save History, Undo / Redo, Crash Recovery &amp; Atomic .bak Vault
                 </h3>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 font-mono text-[11px] text-slate-300 tabular-nums">
                   <div>Settings Backend: {loadReport.storageBackend}</div>
@@ -357,11 +392,39 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                   </div>
                 </div>
                 <p className="pt-1 text-slate-400">
-                  Every settings save rotates the previous verified configuration into an atomic{' '}
-                  <span className="font-mono">.bak</span> slot. If a power loss or partial write ever
-                  damages primary settings, the Studio automatically recovers from{' '}
-                  <span className="font-mono">.bak</span> and isolates validation per section.
+                  Every shot edit, script commit, and project change records a compact checkpoint in
+                  the rolling <span className="text-slate-200">Auto-Save &amp; Undo History</span>{' '}
+                  journal (<span className="font-mono">Ctrl+Z / ⌘Z</span> to Undo,{' '}
+                  <span className="font-mono">Ctrl+Shift+Z / ⌘⇧Z</span> to Redo, or{' '}
+                  <span className="font-mono">Alt+H</span> to jump to any prior step like Photoshop).
+                  If the app or browser ever unexpectedly quits or loses power, the{' '}
+                  <span className="font-mono">craft-quit</span> session guard automatically reopens
+                  your last known project and scene on startup, while{' '}
+                  <span className="font-mono">craft-atomic</span> rotates verified{' '}
+                  <span className="font-mono">.bak</span> backups for both settings and history.
                 </p>
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onExecuteCommand('edit.history');
+                    }}
+                    className="rounded-lg border border-[#2a3a58] bg-[#141e33] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    Open Auto-Save History
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onExecuteCommand('app.downloadsUpdates');
+                    }}
+                    className="rounded-lg border border-[#2a3a58] bg-[#141e33] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    macOS · Windows · Linux Downloads &amp; Updates
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl border border-[#1d283d] bg-[#0e1524] p-4 space-y-2">

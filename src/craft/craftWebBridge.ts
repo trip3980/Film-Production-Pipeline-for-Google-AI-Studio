@@ -53,6 +53,7 @@ export interface CraftUiInspectSnapshot {
     | 'none'
     | 'backstage'
     | 'actions_palette'
+    | 'history_drawer'
     | 'settings'
     | 'help'
     | 'new_project'
@@ -129,6 +130,8 @@ export interface CraftWebBridgeBindings {
   onExecuteCommand: (commandId: CraftCommandId, args?: Record<string, unknown>) => void | Promise<void>;
   getDocInspect: () => CraftDocInspectSnapshot;
   getUiInspect: () => CraftUiInspectSnapshot;
+  getHistoryInspect?: () => unknown;
+  onPrepareQuit?: () => Promise<void> | void;
 }
 
 /**
@@ -199,8 +202,13 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
         return bindings.getDocInspect();
       case 'ui.inspect':
         return bindings.getUiInspect();
+      case 'history.inspect':
+        return bindings.getHistoryInspect ? bindings.getHistoryInspect() : { entries: [], cursorIndex: 0 };
       case 'quit.prepare':
-        // `craft-quit` clean shutdown hook: confirms IndexedDB auto-save flush readiness
+        // `craft-quit` clean shutdown hook: flushes IndexedDB auto-save, history journal & session guard
+        if (bindings.onPrepareQuit) {
+          await bindings.onPrepareQuit();
+        }
         return { canQuitImmediately: true, unsavedGuardFlushed: true };
       default:
         throw new Error(`Unsupported craft-web-api request method '${method}'.`);

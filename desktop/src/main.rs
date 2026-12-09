@@ -27,6 +27,7 @@ const PORTABLE_DATA_FOLDER_NAME: &str = "flow-studio-data";
 const SETTINGS_JSON_FILENAME: &str = "craft_settings_v2.json";
 const SETTINGS_BAK_FILENAME: &str = "craft_settings_v2.json.bak";
 const SETTINGS_TOML_FILENAME: &str = "config.toml";
+const SESSION_GUARD_FILENAME: &str = "session_guard_v2.json";
 
 #[derive(Debug, Clone)]
 struct PortableVaultPaths {
@@ -36,6 +37,7 @@ struct PortableVaultPaths {
     settings_json_path: PathBuf,
     settings_bak_path: PathBuf,
     config_toml_path: PathBuf,
+    session_guard_path: PathBuf,
 }
 
 struct HostRuntimeState {
@@ -75,6 +77,7 @@ fn resolve_portable_vault_paths() -> PortableVaultPaths {
             settings_json_path: sibling_vault.join(SETTINGS_JSON_FILENAME),
             settings_bak_path: sibling_vault.join(SETTINGS_BAK_FILENAME),
             config_toml_path: sibling_vault.join(SETTINGS_TOML_FILENAME),
+            session_guard_path: sibling_vault.join(SESSION_GUARD_FILENAME),
             vault_dir: sibling_vault,
         };
     }
@@ -101,12 +104,13 @@ fn resolve_portable_vault_paths() -> PortableVaultPaths {
         settings_json_path: fallback_vault.join(SETTINGS_JSON_FILENAME),
         settings_bak_path: fallback_vault.join(SETTINGS_BAK_FILENAME),
         config_toml_path: fallback_vault.join(SETTINGS_TOML_FILENAME),
+        session_guard_path: fallback_vault.join(SESSION_GUARD_FILENAME),
         vault_dir: fallback_vault,
     }
 }
 
 /// Atomic temp-file write + rename (`craft-atomic` semantics) so crashes or power loss never leave
-/// truncated `config.toml` or `craft_settings_v2.json` files on disk.
+/// truncated `config.toml`, `craft_settings_v2.json`, or `session_guard_v2.json` files on disk.
 fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -118,6 +122,27 @@ fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String>
         file.sync_all().map_err(|e| e.to_string())?;
     }
     fs::rename(&tmp_path, target_path).map_err(|e| e.to_string())
+}
+
+/// Marks the on-disk `session_guard_v2.json` as `"clean_exit"` during normal window close (`craft-quit`).
+/// If the process instead crashes, is force-killed, or loses power, `"status": "active"` remains on disk
+/// so the next startup automatically recovers the interrupted project & scene.
+fn stamp_native_clean_exit(state: &HostRuntimeState) {
+    if let Ok(_guard) = state.io_lock.lock() {
+        if let Ok(existing_raw) = fs::read_to_string(&state.paths.session_guard_path) {
+            if let Ok(mut json_val) = serde_json::from_str::<serde_json::Value>(&existing_raw) {
+                if let Some(obj) = json_val.as_object_mut() {
+                    obj.insert(
+                        "status".to_string(),
+                        serde_json::Value::String("clean_exit".to_string()),
+                    );
+                    if let Ok(updated) = serde_json::to_string_pretty(&json_val) {
+                        let _ = atomic_write_string(&state.paths.session_guard_path, &updated);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -164,12 +189,31 @@ fn craft_write_settings_json(
     Ok(())
 }
 
+#[tauri::command]
+fn craft_read_session_guard_json(state: tauri::State<'_, HostRuntimeState>) -> Option<String> {
+    let _guard = state.io_lock.lock().ok()?;
+    fs::read_to_string(&state.paths.session_guard_path).ok()
+}
+
+#[tauri::command]
+fn craft_write_session_guard_json(
+    state: tauri::State<'_, HostRuntimeState>,
+    raw_json: String,
+) -> Result<(), String> {
+    let _guard = state
+        .io_lock
+        .lock()
+        .map_err(|_| "Session guard lock poisoned".to_string())?;
+    atomic_write_string(&state.paths.session_guard_path, &raw_json)
+}
+
 fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
     let config_hint = paths.config_toml_path.to_string_lossy().replace('\\', "/");
     let portable_bool = if paths.portable_mode { "true" } else { "false" };
     let local_env_key = env::var("GEMINI_API_KEY").unwrap_or_default();
     let escaped_key = serde_json::to_string(&local_env_key).unwrap_or_else(|_| "\"\"".to_string());
-    let escaped_hint = serde_json::to_string(&config_hint).unwrap_or_else(|_| "\"config.toml\"".to_string());
+    let escaped_hint =
+        serde_json::to_string(&config_hint).unwrap_or_else(|_| "\"config.toml\"".to_string());
 
     format!(
         r#"
@@ -183,7 +227,9 @@ fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
           readSettingsJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_settings_json'),
           writeSettingsJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_json', {{ rawJson }}),
           readSettingsBakJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_settings_bak_json'),
-          writeSettingsBakJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_bak_json', {{ rawJson }})
+          writeSettingsBakJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_bak_json', {{ rawJson }}),
+          readSessionGuardJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_session_guard_json'),
+          writeSessionGuardJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_session_guard_json', {{ rawJson }})
         }};
         "#
     )
@@ -204,7 +250,18 @@ fn main() {
             craft_write_settings_json,
             craft_read_settings_bak_json,
             craft_write_settings_bak_json,
+            craft_read_session_guard_json,
+            craft_write_session_guard_json,
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let _ = window.app_handle().webview_windows().get("main").map(|wv| {
+                    let _ = wv.eval("window.flowcraft && window.flowcraft.request('quit.prepare');");
+                });
+                let state = window.state::<HostRuntimeState>();
+                stamp_native_clean_exit(&state);
+            }
+        })
         .setup(move |app| {
             if let Some(main_window) = app.get_webview_window("main") {
                 let _ = main_window.eval(&init_script);

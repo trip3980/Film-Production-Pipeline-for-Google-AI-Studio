@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import {
+  canRedoHistory,
+  canUndoHistory,
+  createHistoryJournalFromSnapshot,
+  createMemoryCraftHistoryDriver,
+  evaluateStartupSessionRecovery,
+  jumpToHistoryEntry,
+  loadPersistedHistoryJournal,
+  markSessionActiveHeartbeat,
+  markSessionCleanShutdown,
+  pushHistorySnapshot,
+  savePersistedHistoryJournal,
+  stepHistoryRedo,
+  stepHistoryUndo,
+} from './craftHistoryStore';
+import {
   CRAFT_COMMAND_CATALOG,
   formatCraftChordForDisplay,
   isWebSafeChord,
@@ -18,18 +33,31 @@ import {
   validateAndRepairCraftSettings,
 } from './craftSettings';
 import {
+  buildPortableLauncherScriptContent,
+  checkForStudioUpdates,
+  compareSemver,
+  detectHostDesktopOs,
+  normalizeGitHubRepoSlug,
+} from './craftUpdateService';
+import {
   createFlowCraftWebApi,
   parseCraftHostUrlFlags,
 } from './craftWebBridge';
+import { compileProjectFlowSummary } from '../lib/googleFlowCompiler';
 import { ingestSingleOrBatchIngredients } from '../lib/ingredientAutoPopulator';
-import { buildProjectPackFromScreenplayAndPdfs } from '../lib/projectOnboarder';
+import {
+  DEFAULT_GOLD_STANDARD_PROJECT_ID,
+  buildDefaultGoldStandardProjectPack,
+  buildProjectPackFromScreenplayAndPdfs,
+} from '../lib/projectOnboarder';
+import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
-describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & craftSettings)', () => {
-  it('registers all 25 dotted commands, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(25);
+describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
+  it('registers all 29 dotted commands, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(29);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(25);
+    expect(uniqueIds.size).toBe(29);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
@@ -37,6 +65,8 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     }
     expect(isWebSafeChord('Mod+K')).toBe(true);
     expect(isWebSafeChord('Mod+,')).toBe(true);
+    expect(isWebSafeChord('Mod+Z')).toBe(true);
+    expect(isWebSafeChord('Mod+Shift+Z')).toBe(true);
     expect(isWebSafeChord('Alt+Shift+C')).toBe(true);
 
     const webResolved = resolveCraftCommands({ isNativeDesktopHost: false, isMac: false });
@@ -51,9 +81,11 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
 
     expect(formatCraftChordForDisplay('Mod+K', { isMac: true })).toBe('⌘K');
     expect(formatCraftChordForDisplay('Mod+K', { isMac: false })).toBe('Ctrl+K');
+    expect(formatCraftChordForDisplay('Mod+Shift+Z', { isMac: true })).toBe('⌘⇧Z');
+    expect(formatCraftChordForDisplay('Mod+Shift+Z', { isMac: false })).toBe('Ctrl+Shift+Z');
   });
 
-  it('matches DOM keyboard events while protecting editable form fields from navigation shortcuts', () => {
+  it('matches DOM keyboard events including Undo/Redo while protecting editable form fields from hijacking', () => {
     // Global palette/settings/help chords fire even inside an input
     expect(
       matchKeyboardEventToCraftCommand(
@@ -76,6 +108,52 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
       ),
     ).toBe('app.help');
 
+    // Undo / Redo MUST NOT hijack native text editing inside `<input>` or `<textarea>`
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'z', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: true },
+      ),
+    ).toBeNull();
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'z', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true },
+        { isEditableTarget: true },
+      ),
+    ).toBeNull();
+
+    // Outside inputs, Mod+Z -> edit.undo, Mod+Shift+Z & Ctrl+Y -> edit.redo, Alt+H -> edit.history
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'z', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('edit.undo');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'Z', ctrlKey: false, metaKey: true, altKey: false, shiftKey: true },
+        { isEditableTarget: false },
+      ),
+    ).toBe('edit.redo');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'y', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('edit.redo');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'h', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('edit.history');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'd', ctrlKey: false, metaKey: false, altKey: true, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('app.downloadsUpdates');
+
     // Single-key scene navigation pauses inside inputs and works outside inputs
     expect(
       matchKeyboardEventToCraftCommand(
@@ -94,9 +172,11 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     // Search filters by dotted ID and keyword
     const xmlMatches = searchCraftCommands('premiere 24fps');
     expect(xmlMatches.some((c) => c.id === 'file.exportPremiereXml')).toBe(true);
+    const historyMatches = searchCraftCommands('photoshop undo');
+    expect(historyMatches.some((c) => c.id === 'edit.history')).toBe(true);
   });
 
-  it('parses ?host=parent, ?chrome=none|notitlebar|nofiletab, and executes commands via window.flowcraft API', async () => {
+  it('parses ?host=parent, ?chrome=none|notitlebar|nofiletab, and executes commands + quit.prepare via window.flowcraft API', async () => {
     const standalone = parseCraftHostUrlFlags('', false);
     expect(standalone.hostMode).toBe('standalone');
     expect(standalone.chromeMode).toBe('full');
@@ -116,6 +196,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     expect(headlessChrome.hideTitleBar).toBe(true);
 
     const executedCommands: string[] = [];
+    let quitFlushCount = 0;
     const api = createFlowCraftWebApi({
       hostFlags: standalone,
       onExecuteCommand: (cmdId) => {
@@ -144,9 +225,13 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
         activeModal: 'none',
         settingsLoadStatus: 'clean',
       }),
+      getHistoryInspect: () => ({ cursorIndex: 1, totalEntries: 2 }),
+      onPrepareQuit: async () => {
+        quitFlushCount += 1;
+      },
     });
 
-    expect(api.commands().length).toBe(25);
+    expect(api.commands().length).toBe(29);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
@@ -162,8 +247,255 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     expect(ping.pong).toBe(true);
     expect(ping.version).toBe('2.2.0');
 
+    const hist = (await api.request('history.inspect')) as { cursorIndex: number; totalEntries: number };
+    expect(hist.cursorIndex).toBe(1);
+    expect(hist.totalEntries).toBe(2);
+
     const quitPrep = (await api.request('quit.prepare')) as { canQuitImmediately: boolean };
     expect(quitPrep.canQuitImmediately).toBe(true);
+    expect(quitFlushCount).toBe(1);
+  });
+
+  it('supports Photoshop-style multi-step Undo, Redo, time-travel jumping, redo-branch truncation, and compact 135-scene Gold-Standard rehydration', async () => {
+    const baseGold = buildDefaultGoldStandardProjectPack();
+    const snap0: StudioWorkspaceSnapshot = {
+      schemaVersion: '2.2.0',
+      activeProjectId: DEFAULT_GOLD_STANDARD_PROJECT_ID,
+      selectedSceneNumber: 1,
+      flowMode: 'OMNI_FLASH_15S_720P',
+      projects: [baseGold],
+      savedAtIso: '2026-12-08T10:00:00.000Z',
+    };
+
+    let journal = createHistoryJournalFromSnapshot(snap0, 'Session Opened');
+    expect(journal.entries.length).toBe(1);
+    expect(canUndoHistory(journal)).toBe(false);
+    expect(canRedoHistory(journal)).toBe(false);
+
+    // Compact snapshot strips immutable 135-scene array in storage to prevent bloat
+    expect(journal.entries[0].compactSnapshot.projects[0].scenes.length).toBe(0);
+
+    // Step 1: Mark SC001_SHOT01 rendered
+    const snap1: StudioWorkspaceSnapshot = {
+      ...snap0,
+      projects: [
+        {
+          ...baseGold,
+          completedShotIds: { SC001_SHOT01: true },
+        },
+      ],
+      savedAtIso: '2026-12-08T10:01:00.000Z',
+    };
+    journal = pushHistorySnapshot(journal, snap1, { actionLabel: 'Marked SC001_SHOT01 Rendered' });
+    expect(journal.entries.length).toBe(2);
+    expect(journal.cursorIndex).toBe(1);
+
+    // Duplicate no-op state is ignored cleanly
+    const deduped = pushHistorySnapshot(journal, snap1, { actionLabel: 'Duplicate No-Op' });
+    expect(deduped.entries.length).toBe(2);
+
+    // Step 2: Advance to SC028 + Veo 3.1
+    const snap2: StudioWorkspaceSnapshot = {
+      ...snap1,
+      selectedSceneNumber: 28,
+      flowMode: 'VEO_31_8S_EXTEND',
+      projects: [
+        {
+          ...baseGold,
+          completedShotIds: { SC001_SHOT01: true, SC028_SHOT01: true },
+        },
+      ],
+      savedAtIso: '2026-12-08T10:02:00.000Z',
+    };
+    journal = pushHistorySnapshot(journal, snap2, { actionLabel: 'Marked SC028_SHOT01 Rendered' });
+    expect(journal.entries.length).toBe(3);
+    expect(canUndoHistory(journal)).toBe(true);
+
+    // Undo once -> back to Step 1 (SC001, 1 completed shot, all 135 scenes + 1,914 cuts intact!)
+    const undo1 = stepHistoryUndo(journal);
+    journal = undo1.journal;
+    expect(journal.cursorIndex).toBe(1);
+    expect(canRedoHistory(journal)).toBe(true);
+    expect(undo1.undoneEntry?.actionLabel).toBe('Marked SC028_SHOT01 Rendered');
+    expect(undo1.restoredSnapshot?.selectedSceneNumber).toBe(1);
+    expect(undo1.restoredSnapshot?.projects[0].scenes.length).toBe(135);
+    expect(compileProjectFlowSummary(undo1.restoredSnapshot!.projects[0]).totalFilmCuts).toBe(1914);
+
+    // Redo -> forward to Step 2
+    const redo1 = stepHistoryRedo(journal);
+    journal = redo1.journal;
+    expect(journal.cursorIndex).toBe(2);
+    expect(redo1.restoredSnapshot?.selectedSceneNumber).toBe(28);
+
+    // Jump directly to baseline (#0) like Photoshop History panel without deleting future steps
+    const jumped0 = jumpToHistoryEntry(journal, 0);
+    journal = jumped0.journal;
+    expect(journal.cursorIndex).toBe(0);
+    expect(journal.entries.length).toBe(3);
+    expect(jumped0.restoredSnapshot?.projects[0].completedShotIds).toEqual({});
+
+    // Making a brand-new edit from #0 truncates the undone future branch (#1, #2)
+    const branchedSnap: StudioWorkspaceSnapshot = {
+      ...snap0,
+      selectedSceneNumber: 5,
+      projects: [
+        {
+          ...baseGold,
+          completedShotIds: { SC005_SHOT02: true },
+        },
+      ],
+    };
+    journal = pushHistorySnapshot(journal, branchedSnap, {
+      actionLabel: 'Branched Edit on SC005',
+    });
+    expect(journal.entries.length).toBe(2);
+    expect(journal.cursorIndex).toBe(1);
+    expect(canRedoHistory(journal)).toBe(false);
+
+    // Persist & recover from atomic `.bak` when primary journal JSON is corrupted
+    const driver = createMemoryCraftHistoryDriver();
+    await savePersistedHistoryJournal(journal, driver);
+    const snapExtra: StudioWorkspaceSnapshot = {
+      ...branchedSnap,
+      selectedSceneNumber: 6,
+    };
+    const journalV2 = pushHistorySnapshot(journal, snapExtra, { actionLabel: 'Moved to SC006' });
+    await savePersistedHistoryJournal(journalV2, driver);
+
+    // Corrupt primary journal JSON
+    await driver.writeJournalPrimary('{truncated-power-loss:::');
+    const recoveredJournal = await loadPersistedHistoryJournal(driver);
+    expect(recoveredJournal.recoveredFromBak).toBe(true);
+    expect(recoveredJournal.journal?.entries.length).toBe(2);
+    expect(recoveredJournal.journal?.entries[1].actionLabel).toBe('Branched Edit on SC005');
+  });
+
+  it('recovers last known project & scene after an unexpected quit (craft-quit) and skips crash banner after clean shutdown', async () => {
+    const driver = createMemoryCraftHistoryDriver();
+    const customProj = buildProjectPackFromScreenplayAndPdfs({
+      projectTitle: 'Midnight Train Harbor',
+      visualStylePreset: 'GHIBLI_1980S_2D_CEL_GOUACHE',
+      cameraLockPreset: 'LOCKED_2D_MULTIPLANE',
+      screenplayText: [
+        'INT. HARBOR STATION - NIGHT',
+        '',
+        'MARA checks the brass pocket watch under the rain-streaked lantern.',
+        '',
+        'EXT. PIER SEVEN - NIGHT',
+        '',
+        'MARA steps onto the wet planks.',
+      ].join('\n'),
+    });
+    const baseGold = buildDefaultGoldStandardProjectPack();
+    const activeSnap: StudioWorkspaceSnapshot = {
+      schemaVersion: '2.2.0',
+      activeProjectId: customProj.projectId,
+      selectedSceneNumber: 2,
+      flowMode: 'VEO_31_8S_EXTEND',
+      projects: [baseGold, customProj],
+      savedAtIso: '2026-12-08T14:20:00.000Z',
+    };
+
+    const journal = createHistoryJournalFromSnapshot(activeSnap, 'Edited Pier Seven');
+    await savePersistedHistoryJournal(journal, driver);
+
+    // Session 1 marks active heartbeat, then crashes (no clean shutdown / no clean beacon)
+    await markSessionActiveHeartbeat(
+      {
+        sessionId: 'sess_crash_test_1',
+        startedAtIso: '2026-12-08T14:15:00.000Z',
+        snapshot: activeSnap,
+        lastActionLabel: 'Appended Shot 08 to SC002',
+      },
+      driver,
+    );
+
+    // Even if primaryAutoSave was lost/null during crash, it falls back to History Journal!
+    const crashReport = await evaluateStartupSessionRecovery({
+      primaryAutoSave: null,
+      driver,
+    });
+    expect(crashReport.wasUnexpectedExit).toBe(true);
+    expect(crashReport.recoveredSource).toBe('history_journal_fallback');
+    expect(crashReport.recoveredProjectTitle).toBe('Midnight Train Harbor');
+    expect(crashReport.recoveredSceneCode).toBe('SC002');
+    expect(crashReport.recoveredSceneNumber).toBe(2);
+    expect(crashReport.lastActionLabel).toBe('Appended Shot 08 to SC002');
+    expect(crashReport.restoredSnapshot?.activeProjectId).toBe(customProj.projectId);
+
+    // Session 2 shuts down cleanly (`markSessionCleanShutdown`) -> next boot has `wasUnexpectedExit: false`
+    await markSessionCleanShutdown(
+      {
+        sessionId: 'sess_clean_test_2',
+        startedAtIso: '2026-12-08T14:30:00.000Z',
+        snapshot: activeSnap,
+        lastActionLabel: 'Clean Close',
+      },
+      driver,
+    );
+    const cleanReport = await evaluateStartupSessionRecovery({
+      primaryAutoSave: activeSnap,
+      driver,
+    });
+    expect(cleanReport.wasUnexpectedExit).toBe(false);
+    expect(cleanReport.recoveredSource).toBe('primary_autosave');
+    expect(cleanReport.restoredSnapshot?.selectedSceneNumber).toBe(2);
+  });
+
+  it('verifies craft-update semver comparison, macOS/Windows/Linux release descriptors, and portable launcher scripts', async () => {
+    expect(compareSemver('2.2.0', '2.2.0')).toBe(0);
+    expect(compareSemver('2.2.0', 'v2.3.0')).toBe(-1);
+    expect(compareSemver('2.2.1', '2.2.0')).toBe(1);
+
+    expect(
+      normalizeGitHubRepoSlug(
+        'https://github.com/storytold/Film-Production-Pipeline-for-Google-AI-Studio.git',
+      ),
+    ).toBe('storytold/Film-Production-Pipeline-for-Google-AI-Studio');
+    expect(normalizeGitHubRepoSlug('invalid-single-token')).toBeNull();
+
+    expect(detectHostDesktopOs('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)')).toBe('macos');
+    expect(detectHostDesktopOs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('windows');
+    expect(detectHostDesktopOs('Mozilla/5.0 (X11; Linux x86_64)')).toBe('linux');
+
+    expect(buildPortableLauncherScriptContent('macos', '2.2.0').filename).toBe(
+      'Launch-Mac.command',
+    );
+    expect(buildPortableLauncherScriptContent('windows', '2.2.0').filename).toBe(
+      'Launch-Windows.bat',
+    );
+    expect(buildPortableLauncherScriptContent('linux', '2.2.0').filename).toBe('Launch-Linux.sh');
+
+    const updateAvailable = await checkForStudioUpdates({
+      currentVersion: '2.2.0',
+      githubRepoSlug: 'example-org/flow-film-studio',
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('api.github.com/repos/example-org/flow-film-studio/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v2.3.0',
+              body: 'New desktop release for macOS, Windows, and Linux.',
+              html_url: 'https://github.com/example-org/flow-film-studio/releases/tag/v2.3.0',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('Not Found', { status: 404 });
+      }) as typeof fetch,
+    });
+
+    expect(updateAvailable.status).toBe('update_available');
+    expect(updateAvailable.latestVersion).toBe('2.3.0');
+    expect(updateAvailable.platforms.macos.primaryAsset).toBe(
+      'Google-Flow-Film-Studio-2.3.0-macOS.dmg',
+    );
+    expect(updateAvailable.platforms.windows.primaryAsset).toBe(
+      'Google-Flow-Film-Studio-2.3.0-Windows-Portable.exe',
+    );
+    expect(updateAvailable.platforms.linux.primaryAsset).toBe(
+      'Google-Flow-Film-Studio-2.3.0-Linux-x64.AppImage',
+    );
   });
 
   it('enforces section-isolated validation so a corrupt section resets ONLY that section without losing sibling preferences', () => {
@@ -193,9 +525,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
 
     const { settings, repairedSections } = validateAndRepairCraftSettings(customCandidate);
     expect(repairedSections).toEqual(['flow_editorial']);
-    // Repaired section falls back to safe default
     expect(settings.flow_editorial.defaultFlowMode).toBe('OMNI_FLASH_15S_720P');
-    // Sibling custom sections remain 100% preserved!
     expect(settings.general_ui.startupBehavior).toBe('always_gold_standard');
     expect(settings.general_ui.autoSaveDebounceMs).toBe(1000);
     expect(settings.general_ui.uiDensity).toBe('compact');
@@ -206,13 +536,11 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
   it('rotates atomic .bak backups on save and automatically recovers verified .bak settings when primary storage is corrupted', async () => {
     const driver = createMemoryCraftAtomicDriver({ portableMode: true });
 
-    // Save v1 (custom Veo mode + 2.0x PDF scale)
     const first = buildDefaultCraftSettings();
     first.flow_editorial.defaultFlowMode = 'VEO_31_8S_EXTEND';
     first.pdf_memory.pdfRenderScale = 2.0;
     await saveCraftSettingsAtomically(first, driver);
 
-    // Save v2 (rotates v1 into .bak, writes v2 to primary)
     const second = {
       ...first,
       general_ui: {
@@ -226,7 +554,6 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     expect(bakRaw).not.toBeNull();
     expect(JSON.parse(bakRaw!).flow_editorial.defaultFlowMode).toBe('VEO_31_8S_EXTEND');
 
-    // Simulate power-loss / truncated primary file corruption
     await driver.writePrimary('{corrupted-truncated-json:::');
 
     const recovered = await loadCraftSettingsWithReport(driver);
@@ -237,7 +564,6 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge & cra
     expect(recovered.settings.flow_editorial.defaultFlowMode).toBe('VEO_31_8S_EXTEND');
     expect(recovered.settings.pdf_memory.pdfRenderScale).toBe(2.0);
 
-    // Verify TOML preview serialization
     const toml = serializeCraftSettingsToTomlPreview(recovered.settings);
     expect(toml).toContain('schema_version = 2');
     expect(toml).toContain('default_flow_mode = "VEO_31_8S_EXTEND"');

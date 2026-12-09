@@ -54,8 +54,10 @@ import {
   validateAndRepairCraftSettings,
 } from './craft/craftSettings';
 import {
+  type CraftHostUrlFlags,
   type CraftUiInspectSnapshot,
   mountFlowCraftWebApiOnWindow,
+  notifyParentHostSave,
   parseCraftHostUrlFlags,
 } from './craft/craftWebBridge';
 import {
@@ -133,6 +135,7 @@ import { SceneBreakdownBoard } from './components/SceneBreakdownBoard';
 import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
 import { StressTestAuditModal } from './components/StressTestAuditModal';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
+import { copyTextSafe, downloadBlobSafe, parseJsonSafe } from './utils/exportSafe';
 
 const LEGACY_COMPLETED_SHOTS_KEY = 'open_reel_flow_v2_completed_shots';
 
@@ -160,19 +163,14 @@ function triggerBrowserDownload(
   filename: string,
   payload: string | Uint8Array,
   mimeType: string,
+  hostFlags?: CraftHostUrlFlags,
 ): void {
-  const blob =
-    typeof payload === 'string'
-      ? new Blob([payload], { type: mimeType })
-      : new Blob([Uint8Array.from(payload)], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlobSafe({
+    filename,
+    content: payload,
+    mimeType,
+    onParentHostNotify: hostFlags ? (meta) => notifyParentHostSave(hostFlags, meta) : undefined,
+  });
 }
 
 function readLegacyCompletedShotsOnce(): Record<string, boolean> {
@@ -180,17 +178,11 @@ function readLegacyCompletedShotsOnce(): Record<string, boolean> {
     if (typeof window === 'undefined') return {};
     const raw = window.localStorage.getItem(LEGACY_COMPLETED_SHOTS_KEY);
     if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = parseJsonSafe(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const safeMap: Record<string, boolean> = {};
     for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        key !== '__proto__' &&
-        key !== 'constructor' &&
-        key !== 'prototype' &&
-        /^SC\d{3}_SHOT\d{2,3}$/.test(key) &&
-        val === true
-      ) {
+      if (/^SC\d{3}_SHOT\d{2,3}$/.test(key) && val === true) {
         safeMap[key] = true;
       }
     }
@@ -856,29 +848,25 @@ export function App(): React.ReactElement {
   );
 
   const handleCopyEntireSceneAsOnePrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(combinedScenePromptText);
-      setCopiedCombinedScene(true);
+    const ok = await copyTextSafe(combinedScenePromptText);
+    setCopiedCombinedScene(ok);
+    if (ok) {
       window.setTimeout(() => setCopiedCombinedScene(false), 2000);
-    } catch {
-      setCopiedCombinedScene(false);
     }
   };
 
   const handleCopyAllSceneBlenderPrompts = async () => {
-    try {
-      await navigator.clipboard.writeText(activeScenePackage.combinedBlenderScenePrompt);
-      setCopiedCombinedBlenderScene(true);
+    const ok = await copyTextSafe(activeScenePackage.combinedBlenderScenePrompt);
+    setCopiedCombinedBlenderScene(ok);
+    if (ok) {
       window.setTimeout(() => setCopiedCombinedBlenderScene(false), 2000);
-    } catch {
-      setCopiedCombinedBlenderScene(false);
     }
   };
 
   const handleDownloadBlenderBlockoutPy = () => {
     const pyScript = buildSceneBlenderBlockoutPyScript(activeScenePackage);
     const filename = `${activeScenePackage.sceneCode}_Blender_Blockout.py`;
-    triggerBrowserDownload(filename, pyScript, 'text/x-python;charset=utf-8');
+    triggerBrowserDownload(filename, pyScript, 'text/x-python;charset=utf-8', hostFlags);
     setStudioStatusBanner(
       `Downloaded ${filename} (24.000 fps Greybox Room, Props, Rigs & Cameras). Open in Blender Scripting -> Run Script.`,
     );
@@ -1316,6 +1304,7 @@ export function App(): React.ReactElement {
         `${slug}_ALL_${activeProject.scenes.length}_SCENES_Apple_FinalCutPro_24fps.fcpxml`,
         exportCompositionToAppleFcpxml(masterModel),
         'application/xml;charset=utf-8',
+        hostFlags,
       );
       return;
     }
@@ -1324,6 +1313,7 @@ export function App(): React.ReactElement {
         `${slug}_ALL_${activeProject.scenes.length}_SCENES_Craft_Interchange_24fps.otio`,
         exportCompositionToCraftOtio(masterModel),
         'application/json;charset=utf-8',
+        hostFlags,
       );
       return;
     }
@@ -1332,6 +1322,7 @@ export function App(): React.ReactElement {
       `${slug}_ALL_${activeProject.scenes.length}_SCENES_Master_Assembly_24fps.xml`,
       masterXml,
       'application/xml;charset=utf-8',
+      hostFlags,
     );
   };
 
@@ -1343,6 +1334,7 @@ export function App(): React.ReactElement {
         `${activeScenePackage.sceneCode}_Apple_FinalCutPro_24fps.fcpxml`,
         exportCompositionToAppleFcpxml(sceneModel),
         'application/xml;charset=utf-8',
+        hostFlags,
       );
       return;
     }
@@ -1351,6 +1343,7 @@ export function App(): React.ReactElement {
         `${activeScenePackage.sceneCode}_Craft_Interchange_24fps.otio`,
         exportCompositionToCraftOtio(sceneModel),
         'application/json;charset=utf-8',
+        hostFlags,
       );
       return;
     }
@@ -1358,6 +1351,7 @@ export function App(): React.ReactElement {
       `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
       exportCompositionToAdobePremiereXml(sceneModel),
       'application/xml;charset=utf-8',
+      hostFlags,
     );
   };
 
@@ -1369,6 +1363,7 @@ export function App(): React.ReactElement {
       `${activeScenePackage.sceneCode}_All_Editorial_Formats_24fps.zip`,
       zipBytes,
       'application/zip',
+      hostFlags,
     );
     setStudioStatusBanner(
       `Exported ${activeScenePackage.sceneCode} Cross-Suite Editorial Bundle (.xml, .fcpxml, .otio, .edl, .ale).`,
@@ -1413,6 +1408,7 @@ export function App(): React.ReactElement {
       `Google_Flow_Studio_Full_Backup_${dateStamp}.json`,
       jsonText,
       'application/json;charset=utf-8',
+      hostFlags,
     );
     await handleUpdateCraftSettings({
       ...craftSettings,
@@ -1425,7 +1421,7 @@ export function App(): React.ReactElement {
   };
 
   const handleImportBackupOrPackJson = async (rawJson: string, filename: string) => {
-    const parsed: unknown = JSON.parse(rawJson);
+    const parsed: unknown = parseJsonSafe(rawJson);
     if (
       parsed &&
       typeof parsed === 'object' &&
@@ -1442,7 +1438,7 @@ export function App(): React.ReactElement {
     handleLoadWorkspaceSnapshot(snapshot, `${saveName} (${filename})`);
   };
 
-  const executeCraftCommand = (commandId: CraftCommandId) => {
+  const executeCraftCommand = (commandId: CraftCommandId, args?: Record<string, unknown>) => {
     switch (commandId) {
       case 'file.backstage':
         closeAllStudioModals();
@@ -1499,6 +1495,7 @@ export function App(): React.ReactElement {
             buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle),
           ),
           'text/plain;charset=utf-8',
+          hostFlags,
         );
         break;
       case 'export.ale':
@@ -1508,6 +1505,7 @@ export function App(): React.ReactElement {
             buildSceneCompositionModel(activeScenePackage, activeProject.projectTitle),
           ),
           'text/plain;charset=utf-8',
+          hostFlags,
         );
         break;
       case 'export.allBundle':
@@ -1529,14 +1527,26 @@ export function App(): React.ReactElement {
           `Restored ${activeScenePackage.sceneCode} to deterministic 12-Trigger theatrical breakdown.`,
         );
         break;
-      case 'scene.prev':
-        setSelectedSceneNumber((n) => Math.max(1, n - 1));
+      case 'scene.prev': {
+        const target =
+          typeof args?.sceneNumber === 'number' && Number.isFinite(args.sceneNumber)
+            ? Math.max(1, Math.min(totalScenesInProject, Math.round(args.sceneNumber)))
+            : null;
+        setSelectedSceneNumber((n) => (target !== null ? target : Math.max(1, n - 1)));
         setShotSearchQuery('');
         break;
-      case 'scene.next':
-        setSelectedSceneNumber((n) => Math.min(totalScenesInProject, n + 1));
+      }
+      case 'scene.next': {
+        const target =
+          typeof args?.sceneNumber === 'number' && Number.isFinite(args.sceneNumber)
+            ? Math.max(1, Math.min(totalScenesInProject, Math.round(args.sceneNumber)))
+            : null;
+        setSelectedSceneNumber((n) =>
+          target !== null ? target : Math.min(totalScenesInProject, n + 1),
+        );
         setShotSearchQuery('');
         break;
+      }
       case 'scene.search': {
         setActiveRailTab('SCENES');
         setIsSidebarCollapsed(false);
@@ -1553,6 +1563,12 @@ export function App(): React.ReactElement {
       case 'scene.copyCombinedPrompt':
         void handleCopyEntireSceneAsOnePrompt();
         break;
+      case 'scene.copyAllBlender':
+        void handleCopyAllSceneBlenderPrompts();
+        break;
+      case 'scene.downloadBlenderPy':
+        handleDownloadBlenderBlockoutPy();
+        break;
       case 'scene.addShot':
         closeAllStudioModals();
         setIsAddShotModalOpen(true);
@@ -1562,6 +1578,7 @@ export function App(): React.ReactElement {
           `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.md`,
           exportSceneFlowMarkdown(activeScenePackage),
           'text/markdown;charset=utf-8',
+          hostFlags,
         );
         break;
       case 'scene.exportJson':
@@ -1569,6 +1586,7 @@ export function App(): React.ReactElement {
           `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.json`,
           exportSceneFlowJson(activeScenePackage),
           'application/json;charset=utf-8',
+          hostFlags,
         );
         break;
       case 'ingredients.upload': {
@@ -1709,8 +1727,8 @@ export function App(): React.ReactElement {
 
     return mountFlowCraftWebApiOnWindow({
       hostFlags,
-      onExecuteCommand: (cmdId) => {
-        executeCraftCommand(cmdId);
+      onExecuteCommand: (cmdId, args) => {
+        executeCraftCommand(cmdId, args);
       },
       getDocInspect: () => ({
         appId: 'google-flow-feature-film-studio',
@@ -2665,7 +2683,9 @@ export function App(): React.ReactElement {
         currentSnapshot={currentWorkspaceSnapshot}
         onClose={() => setIsSaveSlotsModalOpen(false)}
         onLoadSnapshot={handleLoadWorkspaceSnapshot}
-        onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
+        onDownloadTextFile={(name, text, mime) =>
+          triggerBrowserDownload(name, text, mime, hostFlags)
+        }
       />
 
       {/* storytold/craft-libs Shell Overlays: Backstage, History Drawer, Actions Palette, Settings & Help Center */}
@@ -2695,7 +2715,9 @@ export function App(): React.ReactElement {
         onExportActivePremiereXml={() => handleDownloadActiveSceneSuite('adobe_premiere')}
         onExportMasterAssemblyXml={() => handleDownloadMasterAssemblySuite('adobe_premiere')}
         onExecuteCommand={executeCraftCommand}
-        onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
+        onDownloadTextFile={(name, text, mime) =>
+          triggerBrowserDownload(name, text, mime, hostFlags)
+        }
       />
 
       <CraftHistoryDrawer

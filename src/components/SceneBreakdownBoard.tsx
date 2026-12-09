@@ -27,6 +27,7 @@ import {
   getDefaultIngredientBlobDriver,
 } from '../lib/studioSettingsStore';
 import type { ProjectPack } from '../types/projectPack';
+import { copyTextSafe } from '../utils/exportSafe';
 
 interface SceneBreakdownBoardProps {
   project: ProjectPack;
@@ -188,13 +189,13 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
   };
 
   const handleCopyHandle = async (handle: string) => {
-    try {
-      await navigator.clipboard.writeText(handle);
+    const ok = await copyTextSafe(handle);
+    if (ok) {
       setCopiedHandle(handle);
       window.setTimeout(() => {
         setCopiedHandle((cur) => (cur === handle ? null : cur));
       }, 1400);
-    } catch {
+    } else {
       setCopiedHandle(null);
     }
   };

@@ -70,7 +70,7 @@ export const CraftHistoryDrawer: React.FC<CraftHistoryDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Auto-Save and Undo History"
-      className="fixed inset-0 z-50 flex items-center justify-end bg-black/70 backdrop-blur-xs"
+      className="fixed inset-0 z-[9000] flex items-center justify-end bg-black/70 backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

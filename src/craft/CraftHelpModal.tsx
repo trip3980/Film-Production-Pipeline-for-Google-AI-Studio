@@ -63,7 +63,7 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Craft Help Center and Attribution"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

@@ -150,7 +150,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Craft File Backstage"
-      className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#060911]/95 backdrop-blur-sm overflow-y-auto md:overflow-hidden"
+      className="fixed inset-0 z-[9000] flex flex-col md:flex-row bg-[#060911]/95 backdrop-blur-sm overflow-y-auto md:overflow-hidden"
     >
       {/* Left Backstage Rail */}
       <aside className="flex w-full md:w-64 shrink-0 flex-col justify-between border-b md:border-b-0 md:border-r border-[#1c2638] bg-[#0a0f1c] p-4 sm:p-5">

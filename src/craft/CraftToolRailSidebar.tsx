@@ -33,6 +33,7 @@ import {
   type NavigatorSceneRow,
   SceneNavigatorSidebar,
 } from '../components/SceneNavigatorSidebar';
+import { copyTextSafe } from '../utils/exportSafe';
 
 export type CraftToolRailTab = 'SCENES' | 'INGREDIENTS' | 'PROJECT_HISTORY' | 'EXPORT';
 
@@ -143,13 +144,13 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   const activeTabMeta = RAIL_ITEMS.find((r) => r.id === activeTab) ?? RAIL_ITEMS[0];
 
   const handleCopyHandle = async (handle: string) => {
-    try {
-      await navigator.clipboard.writeText(handle);
+    const ok = await copyTextSafe(handle);
+    if (ok) {
       setCopiedHandle(handle);
       window.setTimeout(() => {
         setCopiedHandle((cur) => (cur === handle ? null : cur));
       }, 1200);
-    } catch {
+    } else {
       setCopiedHandle(null);
     }
   };

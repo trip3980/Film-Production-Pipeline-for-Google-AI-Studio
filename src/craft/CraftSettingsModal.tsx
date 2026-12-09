@@ -18,6 +18,7 @@ import {
   restoreFullStudioBackupJson,
 } from '../lib/studioSettingsStore';
 import type { ProjectPack } from '../types/projectPack';
+import { downloadBlobSafe } from '../utils/exportSafe';
 
 export type CraftSettingsTab =
   | 'GENERAL_UI'
@@ -115,16 +116,12 @@ export const CraftSettingsModal: React.FC<CraftSettingsModalProps> = ({
           lastFullBackupIso: backupIso,
         },
       });
-      const blob = new Blob([jsonText], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
       const dateStamp = backupIso.slice(0, 10);
-      a.href = url;
-      a.download = `Google_Flow_Studio_Full_Backup_${dateStamp}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlobSafe({
+        filename: `Google_Flow_Studio_Full_Backup_${dateStamp}.json`,
+        content: jsonText,
+        mimeType: 'application/json;charset=utf-8',
+      });
 
       await patchSettings((cur) => ({
         ...cur,
@@ -190,7 +187,7 @@ export const CraftSettingsModal: React.FC<CraftSettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Studio Settings"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

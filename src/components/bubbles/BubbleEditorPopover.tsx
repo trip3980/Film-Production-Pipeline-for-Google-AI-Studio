@@ -203,7 +203,7 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
       aria-label={`Edit prompt bubble ${bubble.label}`}
       data-testid="bubble-editor-popover"
       style={{ top: `${coords.top}px`, left: `${coords.left}px`, width: `${POPOVER_WIDTH}px` }}
-      className="fixed z-[120] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl text-slate-100 font-sans"
+      className="fixed z-[10010] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl text-slate-100 font-sans"
     >
       <form onSubmit={handleSubmit} className="p-3.5 space-y-3">
         {/* Popover Header */}

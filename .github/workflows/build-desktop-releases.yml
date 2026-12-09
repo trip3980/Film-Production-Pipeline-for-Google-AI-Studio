@@ -27,8 +27,8 @@ jobs:
 
       - name: Run full Vitest suite & strict TypeScript check
         run: |
+          npm run typecheck
           npm test
-          npx tsc --noEmit
 
       - name: Verify portable Vite static bundle build (base ./)
         run: npm run build

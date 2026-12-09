@@ -31,6 +31,7 @@ import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
 import type { PromptBubble } from '../types/promptBubbles';
 import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
+import { copyTextSafe } from '../utils/exportSafe';
 
 type ShotPromptViewTab = 'flow' | 'blender' | 'split';
 
@@ -182,13 +183,13 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const [insertDurationSec, setInsertDurationSec] = useState<string>('4.5');
 
   const copyToClipboard = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextSafe(value);
+    if (ok) {
       setCopiedKey(key);
       window.setTimeout(() => {
         setCopiedKey((cur) => (cur === key ? null : cur));
       }, 1500);
-    } catch {
+    } else {
       setCopiedKey(null);
     }
   };

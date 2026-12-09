@@ -43,6 +43,7 @@ import {
   sanitizePascalHandle,
 } from '../lib/referenceSheetPromptBuilder';
 import { resolveActiveGeminiApiKey } from '../lib/studioSettingsStore';
+import { copyTextSafe } from '../utils/exportSafe';
 import type {
   BubbleRoomPlateItem,
   BubbleWallDirection,
@@ -448,12 +449,10 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
   };
 
   const handleCopy = async (part: 'combined' | 'dynamic' | 'blender' | 'static', text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextSafe(text);
+    if (ok) {
       setCopiedPart(part);
       window.setTimeout(() => setCopiedPart(null), 2200);
-    } catch {
-      // Clipboard restricted fallback ignored silently
     }
   };
 
@@ -973,7 +972,7 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
       role="dialog"
       aria-modal="true"
       aria-label="Reference Sheet Prompt and Static PDF Builder Code"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4"
+      className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/80 p-3 sm:p-4"
     >
       <div className="flex max-h-[94vh] w-full max-w-[1400px] flex-col overflow-hidden rounded-xl border border-[#22304a] bg-[#0c121e] text-slate-100">
         {/* Modal Header */}

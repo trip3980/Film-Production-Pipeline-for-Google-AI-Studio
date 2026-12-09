@@ -400,7 +400,7 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
                 Math.min(hoveredTooltip.rect.left, window.innerWidth - 320),
               )}px`,
             }}
-            className="fixed z-[115] w-[308px] max-w-[calc(100vw-24px)] pointer-events-none bg-[#101014] border border-[#2a2c32] rounded-[6px] p-2.5 shadow-xl text-[11px] leading-snug space-y-1.5"
+            className="fixed z-[9900] w-[308px] max-w-[calc(100vw-24px)] pointer-events-none bg-[#101014] border border-[#2a2c32] rounded-[6px] p-2.5 shadow-xl text-[11px] leading-snug space-y-1.5"
           >
             <div className="font-semibold text-slate-100 flex items-center justify-between gap-2">
               <span className="truncate">{hoveredTooltip.bubble.label}</span>
@@ -440,7 +440,7 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
               left: `${menuPos.left}px`,
               width: `${MENU_WIDTH}px`,
             }}
-            className="fixed z-[118] bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl text-slate-100 text-[12.5px] select-none"
+            className="fixed z-[10000] bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl text-slate-100 text-[12.5px] select-none"
           >
             {/* Top Search + Scope Strip */}
             <div className="p-2 border-b border-[#2a2c32] space-y-1.5">
@@ -562,7 +562,7 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
                           role="menu"
                           aria-label={`${cat.shortLabel} Submenu`}
                           style={{ width: `${FLYOUT_WIDTH}px` }}
-                          className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[360px] overflow-y-visible z-[119]`}
+                          className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[360px] overflow-y-visible z-[10001]`}
                         >
                           {cat.id === 'film_discipline' ? (
                             <div className="space-y-0.5">
@@ -599,7 +599,7 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
                                         role="menu"
                                         aria-label={grp.label}
                                         style={{ width: `${FLYOUT_WIDTH}px` }}
-                                        className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[340px] overflow-y-auto z-[120]`}
+                                        className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[340px] overflow-y-auto z-[10002]`}
                                       >
                                         {activeFilmGroupSpec.items.map((filmItem) => (
                                           <button
@@ -721,7 +721,7 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
                       role="menu"
                       aria-label="Saved Artist Presets"
                       style={{ width: `${FLYOUT_WIDTH}px` }}
-                      className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[280px] overflow-y-auto z-[119]`}
+                      className={`absolute top-0 ${flyoutSideClass} bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl p-1 max-h-[280px] overflow-y-auto z-[10001]`}
                     >
                       {customPresets.length === 0 ? (
                         <div className="px-2.5 py-2 text-[11px] text-slate-400 leading-snug">

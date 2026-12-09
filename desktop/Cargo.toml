@@ -8,7 +8,7 @@ name = "google-flow-film-studio-desktop"
 version = "2.2.0"
 description = "Portable Desktop WebView Host for Google Flow Feature-Film Studio (powered by storytold/craft-libs)"
 authors = ["Google Flow Feature-Film Studio Contributors"]
-license = "Apache-2.0"
+license = "MIT OR Apache-2.0"
 edition = "2021"
 rust-version = "1.78"
 
@@ -24,9 +24,11 @@ craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "752b18
 craft-flags = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
+craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419", default-features = false, features = ["xml", "otio"] }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }
 craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "752b189a13f25f7ea34ba9961a5e628eb18c8419" }

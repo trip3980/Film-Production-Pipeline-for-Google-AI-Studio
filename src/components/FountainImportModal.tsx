@@ -91,7 +91,7 @@ export const FountainImportModal: React.FC<FountainImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="fountain-modal-title"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[9000] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
     >
       <div className="bg-[#0f1624] border border-slate-800 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-4">

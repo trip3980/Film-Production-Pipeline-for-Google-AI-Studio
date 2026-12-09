@@ -68,7 +68,7 @@ export const CraftActionsPalette: React.FC<CraftActionsPaletteProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Craft Actions Palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 p-4 pt-20"
+      className="fixed inset-0 z-[9000] flex items-start justify-center bg-black/75 p-4 pt-20"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

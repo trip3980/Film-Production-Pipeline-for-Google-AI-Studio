@@ -55,10 +55,10 @@ import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
 describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
-  it('registers all 45 dotted commands including sidebar/rail, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(45);
+  it('registers all 47 dotted commands including sidebar/rail, Blender 3D previz, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(47);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(45);
+    expect(uniqueIds.size).toBe(47);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
@@ -254,15 +254,24 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       },
     });
 
-    expect(api.commands().length).toBe(45);
+    expect(api.commands().length).toBe(47);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
     const okExec = await api.execute('scene.copyCombinedPrompt');
     expect(okExec.ok).toBe(true);
+    const blenderCopyExec = await api.execute('scene.copyAllBlender');
+    expect(blenderCopyExec.ok).toBe(true);
+    const blenderPyExec = await api.execute('scene.downloadBlenderPy');
+    expect(blenderPyExec.ok).toBe(true);
     const auditExec = await api.execute('app.stressTestAudit');
     expect(auditExec.ok).toBe(true);
-    expect(executedCommands).toEqual(['scene.copyCombinedPrompt', 'app.stressTestAudit']);
+    expect(executedCommands).toEqual([
+      'scene.copyCombinedPrompt',
+      'scene.copyAllBlender',
+      'scene.downloadBlenderPy',
+      'app.stressTestAudit',
+    ]);
 
     const badExec = await api.execute('nonexistent.command');
     expect(badExec.ok).toBe(false);

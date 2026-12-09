@@ -13,10 +13,10 @@ Third-Party Software Notices & Attribution
    Usage:
    - Desktop Rust/Tauri host workspace (`desktop/`) links the `craft-settings`,
      `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`,
-     `craft-web-host`, `craft-web-api`, `craft-keymap`, `craft-menu`,
-     `craft-timeline`, and `craft-aaf` crates.
+     `craft-web-host`, `craft-web-api`, `craft-keymap`, `craft-menu`, `craft-mesh`,
+     `craft-timeline`, `craft-ui`, and `craft-aaf` crates.
    - Web studio shell (`src/craft/` + `src/lib/editorialInterchange.ts`) implements the
-     matching `craft-web-api`, `craft-keymap` (38 commands), `craft-menu`, Backstage (`File`),
+     matching `craft-web-api`, `craft-keymap` (47 commands), `craft-menu`, Backstage (`File`),
      rational-time `craft-timeline` / `craft-aaf` interchange (Adobe XMEML/EDL/ALE, Apple
      FCPXML v1.10, ArtCraft OTIO), Help Center, and atomic `.bak` `craft-settings`.
 

@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 // Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host & interchange capabilities
-// (`craft-aaf`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-keymap`, `craft-menu`, `craft-quit`,
-// `craft-settings`, `craft-timeline`, `craft-update`, `craft-web-api`, `craft-web-host`).
+// (`craft-aaf`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-keymap`, `craft-menu`, `craft-mesh`,
+// `craft-quit`, `craft-settings`, `craft-timeline`, `craft-ui`, `craft-update`, `craft-web-api`, `craft-web-host`).
 #[allow(unused_imports)]
 use {
     craft_aaf as _,
@@ -21,9 +21,11 @@ use {
     craft_flags as _,
     craft_keymap as _,
     craft_menu as _,
+    craft_mesh as _,
     craft_quit as _,
     craft_settings as _,
     craft_timeline as _,
+    craft_ui as _,
     craft_update as _,
     craft_web_api as _,
     craft_web_host as _,
@@ -262,7 +264,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 let _ = window.app_handle().webview_windows().get("main").map(|wv| {
-                    let _ = wv.eval("window.flowcraft && window.flowcraft.request('quit.prepare');");
+                    let _ = wv.eval("(window.flowStudio || window.flowcraft) && (window.flowStudio || window.flowcraft).request('quit.prepare');");
                 });
                 let state = window.state::<HostRuntimeState>();
                 stamp_native_clean_exit(&state);

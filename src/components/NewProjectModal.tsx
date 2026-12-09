@@ -254,7 +254,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Film Project Onboarding and Git-Diff Script Commit"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-[9000] flex items-center justify-center bg-black/75 p-4"
     >
       <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#22304a] bg-[#0c121e] text-slate-100">
         {/* Header */}

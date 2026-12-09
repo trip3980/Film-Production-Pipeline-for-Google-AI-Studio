@@ -12,6 +12,7 @@ coverage/
 Thumbs.db
 *.log
 .env*
+!.env.example
 .aistudio/
 .playwright-cli/
 **/__pycache__/

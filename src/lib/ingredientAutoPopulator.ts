@@ -255,7 +255,11 @@ export function buildSceneBreakdownViewModel(params: {
   const petCharacterSpecs: FlowIngredientSpec[] = [];
   const humanCharacterSpecs: FlowIngredientSpec[] = [];
   for (const c of roadmap.characterIngredients) {
+    const bubbleSubjectType = c.characterKey
+      ? project.bubbleConfigs?.characters?.[c.characterKey]?.subjectType
+      : undefined;
     if (
+      bubbleSubjectType === 'animal' ||
       c.characterKey === 'flores_cat' ||
       /\b(?:cat|dog|pet|hound|horse|bird|calico)\b/i.test(`${c.handle} ${c.label}`)
     ) {

@@ -6,21 +6,21 @@ import {
   ChevronRight,
   Copy,
   Download,
-  FilePlus2,
-  FileText,
-  FolderArchive,
-  GitCommitHorizontal,
-  History,
+  FileCode2,
   Plus,
   RotateCcw,
   Search,
 } from 'lucide-react';
 import { CraftActionsPalette } from './craft/CraftActionsPalette';
 import { CraftBackstage, type CraftBackstageSection } from './craft/CraftBackstage';
-import { CraftHelpModal } from './craft/CraftHelpModal';
+import { CraftHelpModal, type CraftHelpTab } from './craft/CraftHelpModal';
 import { CraftHistoryDrawer } from './craft/CraftHistoryDrawer';
 import { CraftMenuBar } from './craft/CraftMenuBar';
 import { CraftSettingsModal } from './craft/CraftSettingsModal';
+import {
+  CraftToolRailSidebar,
+  type CraftToolRailTab,
+} from './craft/CraftToolRailSidebar';
 import {
   canRedoHistory,
   canUndoHistory,
@@ -93,11 +93,11 @@ import {
   exportSceneFlowJson,
   exportSceneFlowMarkdown,
 } from './lib/googleFlowCompiler';
+import { ingestSingleOrBatchIngredients } from './lib/ingredientAutoPopulator';
 import type { ScriptBeatSpec } from './lib/movieBibleData';
 import { buildFlowIngredientsZip } from './lib/pdfIngredientSlicer';
 import {
   buildMasterAssemblyPremiereXml,
-  buildScenePremiereDailiesXml,
   formatSceneStartTimecode24,
 } from './lib/premiereDailiesXml';
 import {
@@ -116,18 +116,22 @@ import {
   exportFullStudioBackupJson,
   restoreFullStudioBackupJson,
 } from './lib/studioSettingsStore';
+import { buildSceneBlenderBlockoutPyScript } from './services/dualPromptCompiler';
+import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
 import type { ProjectPack } from './types/projectPack';
+import type { PromptBubble } from './types/promptBubbles';
 import { AddShotPromptModal } from './components/AddShotPromptModal';
+import type { BubbleEditScope } from './components/bubbles/BubbleEditorPopover';
+import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
 import { FlowShotCard } from './components/FlowShotCard';
 import { FountainImportModal } from './components/FountainImportModal';
 import { NewProjectModal, type ProjectModalTab } from './components/NewProjectModal';
 import { ReferenceSheetPromptModal } from './components/ReferenceSheetPromptModal';
+import { RenderSafetyStatusPill } from './components/RenderSafetyStatusPill';
 import { SaveSlotsModal } from './components/SaveSlotsModal';
 import { SceneBreakdownBoard } from './components/SceneBreakdownBoard';
-import {
-  type NavigatorSceneRow,
-  SceneNavigatorSidebar,
-} from './components/SceneNavigatorSidebar';
+import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
+import { StressTestAuditModal } from './components/StressTestAuditModal';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 
 const LEGACY_COMPLETED_SHOTS_KEY = 'open_reel_flow_v2_completed_shots';
@@ -226,11 +230,14 @@ export function App(): React.ReactElement {
   const [activeNleSuite, setActiveNleSuite] = useState<EditorialNleSuiteId>('adobe_premiere');
 
   // Filters & transient feedback banners
+  const [activeWorkspaceView, setActiveWorkspaceView] = useState<'SHOTS' | 'INGREDIENTS'>('SHOTS');
+  const [expandAllShotPrompts, setExpandAllShotPrompts] = useState<boolean>(false);
   const [shotRoleFilter, setShotRoleFilter] = useState<ShotRoleFilter>('ALL');
   const [shotSearchQuery, setShotSearchQuery] = useState<string>('');
   const [showRemainingOnly, setShowRemainingOnly] = useState<boolean>(false);
   const [compactRenderedShots, setCompactRenderedShots] = useState<boolean>(false);
   const [copiedCombinedScene, setCopiedCombinedScene] = useState<boolean>(false);
+  const [copiedCombinedBlenderScene, setCopiedCombinedBlenderScene] = useState<boolean>(false);
   const [studioStatusBanner, setStudioStatusBanner] = useState<string | null>(null);
   const [crashRecoveryBanner, setCrashRecoveryBanner] = useState<string | null>(null);
   const [lastAutoSaveTimeLabel, setLastAutoSaveTimeLabel] = useState<string>('Auto-Save Ready');
@@ -239,6 +246,7 @@ export function App(): React.ReactElement {
   const sessionIdRef = useRef<string>(createSessionId());
   const sessionStartedIsoRef = useRef<string>(new Date().toISOString());
   const lastActionLabelRef = useRef<string>('Session Opened');
+  const hasCleanlyUnloadedRef = useRef<boolean>(false);
   const [historyJournal, setHistoryJournal] = useState<CraftHistoryJournalState>(() =>
     createHistoryJournalFromSnapshot(
       {
@@ -253,13 +261,16 @@ export function App(): React.ReactElement {
     ),
   );
 
-  // Craft Shell & Studio Modals
+  // Craft Shell, Left Tool Rail & Studio Modals
+  const [activeRailTab, setActiveRailTab] = useState<CraftToolRailTab>('SCENES');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isBackstageOpen, setIsBackstageOpen] = useState<boolean>(false);
   const [backstageInitialSection, setBackstageInitialSection] =
     useState<CraftBackstageSection>('HOME');
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState<boolean>(false);
   const [isActionsPaletteOpen, setIsActionsPaletteOpen] = useState<boolean>(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
+  const [helpModalTab, setHelpModalTab] = useState<CraftHelpTab>('QUICK_START');
   const [isFountainModalOpen, setIsFountainModalOpen] = useState<boolean>(false);
   const [projectModalState, setProjectModalState] = useState<{
     isOpen: boolean;
@@ -273,6 +284,9 @@ export function App(): React.ReactElement {
   }>({ isOpen: false, mode: 'character' });
   const [isSaveSlotsModalOpen, setIsSaveSlotsModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
+  const [isStressTestModalOpen, setIsStressTestModalOpen] = useState<boolean>(false);
+  const packImportInputRef = useRef<HTMLInputElement | null>(null);
+  const globalIngredientsInputRef = useRef<HTMLInputElement | null>(null);
 
   // Hydrate Auto-Save workspace, History Journal, Crash Recovery & craft-settings from IndexedDB on boot
   useEffect(() => {
@@ -285,6 +299,7 @@ export function App(): React.ReactElement {
         ]);
         const recovery = await evaluateStartupSessionRecovery({
           primaryAutoSave: autoSnap,
+          currentSessionId: sessionIdRef.current,
         });
         if (cancelled) return;
 
@@ -335,10 +350,15 @@ export function App(): React.ReactElement {
             recovery.recoveredSource === 'history_journal_fallback'
               ? ' (restored from atomic Auto-Save History journal)'
               : '';
+          const previousStepLabel =
+            recovery.lastActionLabel &&
+            recovery.lastActionLabel !== 'Recovered After Unexpected Exit'
+              ? `, last step: ${recovery.lastActionLabel}`
+              : '';
           setCrashRecoveryBanner(
-            `Recovered last session after unexpected exit — reopened ${recovery.recoveredProjectTitle ?? 'last project'} (${recovery.recoveredSceneCode ?? 'SC001'}, last step: ${recovery.lastActionLabel ?? 'Auto-Save'})${fallbackNote}.`,
+            `Recovered last session after unexpected exit — reopened ${recovery.recoveredProjectTitle ?? 'last project'} (${recovery.recoveredSceneCode ?? 'SC001'}${previousStepLabel})${fallbackNote}.`,
           );
-          lastActionLabelRef.current = 'Recovered After Unexpected Exit';
+          lastActionLabelRef.current = 'Session Restored';
         }
 
         let hydratedJournal: CraftHistoryJournalState;
@@ -360,13 +380,15 @@ export function App(): React.ReactElement {
         }
 
         setHistoryJournal(hydratedJournal);
-        void savePersistedHistoryJournal(hydratedJournal);
-        void markSessionActiveHeartbeat({
-          sessionId: sessionIdRef.current,
-          startedAtIso: sessionStartedIsoRef.current,
-          snapshot: bootSnapshot,
-          lastActionLabel: lastActionLabelRef.current,
-        });
+        await Promise.all([
+          savePersistedHistoryJournal(hydratedJournal),
+          markSessionActiveHeartbeat({
+            sessionId: sessionIdRef.current,
+            startedAtIso: sessionStartedIsoRef.current,
+            snapshot: bootSnapshot,
+            lastActionLabel: lastActionLabelRef.current,
+          }),
+        ]);
       } catch {
         // Keep in-memory Gold-Standard pack ready if IndexedDB is unavailable
       } finally {
@@ -416,6 +438,9 @@ export function App(): React.ReactElement {
     if (actionLabel) {
       lastActionLabelRef.current = actionLabel;
     }
+    if (hasCleanlyUnloadedRef.current) {
+      return;
+    }
     void Promise.all([
       saveAutoSaveSnapshot(snapshotOverride),
       markSessionActiveHeartbeat({
@@ -451,19 +476,14 @@ export function App(): React.ReactElement {
     if (!hasHydratedIndexedDb || typeof window === 'undefined') return;
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
+      if (document.visibilityState === 'hidden' && !hasCleanlyUnloadedRef.current) {
         void saveAutoSaveSnapshot(latestWorkspaceRef.current);
         void savePersistedHistoryJournal(latestJournalRef.current);
-        void markSessionActiveHeartbeat({
-          sessionId: sessionIdRef.current,
-          startedAtIso: sessionStartedIsoRef.current,
-          snapshot: latestWorkspaceRef.current,
-          lastActionLabel: lastActionLabelRef.current,
-        });
       }
     };
 
     const onCleanUnload = () => {
+      hasCleanlyUnloadedRef.current = true;
       stampSyncCleanExitBeacon(sessionIdRef.current);
       void saveAutoSaveSnapshot(latestWorkspaceRef.current);
       void savePersistedHistoryJournal(latestJournalRef.current);
@@ -475,13 +495,27 @@ export function App(): React.ReactElement {
       });
     };
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && hasCleanlyUnloadedRef.current) {
+        hasCleanlyUnloadedRef.current = false;
+        void markSessionActiveHeartbeat({
+          sessionId: sessionIdRef.current,
+          startedAtIso: sessionStartedIsoRef.current,
+          snapshot: latestWorkspaceRef.current,
+          lastActionLabel: lastActionLabelRef.current,
+        });
+      }
+    };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', onCleanUnload);
     window.addEventListener('beforeunload', onCleanUnload);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onCleanUnload);
       window.removeEventListener('beforeunload', onCleanUnload);
+      window.removeEventListener('pageshow', onPageShow);
     };
   }, [hasHydratedIndexedDb]);
 
@@ -625,7 +659,8 @@ export function App(): React.ReactElement {
     isAddShotModalOpen ||
     refPromptModalState.isOpen ||
     isSaveSlotsModalOpen ||
-    isSettingsModalOpen;
+    isSettingsModalOpen ||
+    isStressTestModalOpen;
 
   // Close all modals helper (Escape key & modal transitions)
   const closeAllStudioModals = () => {
@@ -639,6 +674,7 @@ export function App(): React.ReactElement {
     setRefPromptModalState((prev) => ({ ...prev, isOpen: false }));
     setIsSaveSlotsModalOpen(false);
     setIsSettingsModalOpen(false);
+    setIsStressTestModalOpen(false);
   };
 
   const allRoadmaps = useMemo(() => {
@@ -674,6 +710,14 @@ export function App(): React.ReactElement {
         flowMode,
       }),
     [activeProject, clampedSelectedSceneNumber, flowMode],
+  );
+
+  const activeSceneSafetyAudit = useMemo(
+    () =>
+      auditCompiledSceneRenderSafety(activeScenePackage, {
+        isGoldStandard: activeProject.isBuiltInGoldStandard,
+      }),
+    [activeScenePackage, activeProject.isBuiltInGoldStandard],
   );
 
   const activeRawCuts = activeScenePackage.rawCuts;
@@ -819,6 +863,194 @@ export function App(): React.ReactElement {
     } catch {
       setCopiedCombinedScene(false);
     }
+  };
+
+  const handleCopyAllSceneBlenderPrompts = async () => {
+    try {
+      await navigator.clipboard.writeText(activeScenePackage.combinedBlenderScenePrompt);
+      setCopiedCombinedBlenderScene(true);
+      window.setTimeout(() => setCopiedCombinedBlenderScene(false), 2000);
+    } catch {
+      setCopiedCombinedBlenderScene(false);
+    }
+  };
+
+  const handleDownloadBlenderBlockoutPy = () => {
+    const pyScript = buildSceneBlenderBlockoutPyScript(activeScenePackage);
+    const filename = `${activeScenePackage.sceneCode}_Blender_Blockout.py`;
+    triggerBrowserDownload(filename, pyScript, 'text/x-python;charset=utf-8');
+    setStudioStatusBanner(
+      `Downloaded ${filename} (24.000 fps Greybox Room, Props, Rigs & Cameras). Open in Blender Scripting -> Run Script.`,
+    );
+  };
+
+  // Prompt Bubble Mutation, Preset & Auto-Reset Handlers (Undo/Redo + IndexedDB Auto-Saved)
+  const handleUpsertBubble = (
+    sourceShotId: string | null,
+    bubble: PromptBubble,
+    scope: BubbleEditScope,
+  ) => {
+    if (scope === 'scene' || !sourceShotId) {
+      updateActiveProject(
+        `Updated Scene Bubble (${activeScenePackage.sceneCode}: ${bubble.customTitle ?? bubble.label})`,
+        (proj) => {
+          const existingList =
+            proj.scenePromptBubblesByScene?.[clampedSelectedSceneNumber] ??
+            activeScenePackage.sceneBubbles;
+          const idx = existingList.findIndex((b) => b.id === bubble.id);
+          const nextList =
+            idx >= 0
+              ? existingList.map((b, i) => (i === idx ? bubble : b))
+              : [...existingList, bubble];
+
+          // Also sync into any already-dirty shots that contain this bubble ID or were the editor origin
+          const nextShotMap = { ...(proj.shotPromptBubblesByShotId ?? {}) };
+          if (sourceShotId && proj.shotBubbleDirtyByShotId?.[sourceShotId]) {
+            const shotList = nextShotMap[sourceShotId] ?? [];
+            const sIdx = shotList.findIndex((b) => b.id === bubble.id);
+            nextShotMap[sourceShotId] =
+              sIdx >= 0
+                ? shotList.map((b, i) => (i === sIdx ? bubble : b))
+                : [...shotList, bubble];
+          }
+
+          return {
+            ...proj,
+            scenePromptBubblesByScene: {
+              ...(proj.scenePromptBubblesByScene ?? {}),
+              [clampedSelectedSceneNumber]: nextList,
+            },
+            sceneBubbleDirtyByScene: {
+              ...(proj.sceneBubbleDirtyByScene ?? {}),
+              [clampedSelectedSceneNumber]: true,
+            },
+            shotPromptBubblesByShotId: nextShotMap,
+          };
+        },
+      );
+      return;
+    }
+
+    const activeShotObj = activeScenePackage.shots.find((s) => s.shotId === sourceShotId);
+    updateActiveProject(
+      `Updated Shot Bubble (${sourceShotId}: ${bubble.customTitle ?? bubble.label})`,
+      (proj) => {
+        const existingList =
+          proj.shotBubbleDirtyByShotId?.[sourceShotId] &&
+          proj.shotPromptBubblesByShotId?.[sourceShotId]
+            ? proj.shotPromptBubblesByShotId[sourceShotId]
+            : (activeShotObj?.bubbles ?? []);
+        const idx = existingList.findIndex((b) => b.id === bubble.id);
+        const nextList =
+          idx >= 0
+            ? existingList.map((b, i) => (i === idx ? bubble : b))
+            : [...existingList, bubble];
+        return {
+          ...proj,
+          shotPromptBubblesByShotId: {
+            ...(proj.shotPromptBubblesByShotId ?? {}),
+            [sourceShotId]: nextList,
+          },
+          shotBubbleDirtyByShotId: {
+            ...(proj.shotBubbleDirtyByShotId ?? {}),
+            [sourceShotId]: true,
+          },
+        };
+      },
+    );
+  };
+
+  const handleDeleteBubble = (
+    sourceShotId: string | null,
+    bubbleId: string,
+    scope: BubbleEditScope,
+  ) => {
+    if (scope === 'scene' || !sourceShotId) {
+      updateActiveProject(
+        `Removed Scene Bubble (${activeScenePackage.sceneCode})`,
+        (proj) => {
+          const existingList =
+            proj.scenePromptBubblesByScene?.[clampedSelectedSceneNumber] ??
+            activeScenePackage.sceneBubbles;
+          return {
+            ...proj,
+            scenePromptBubblesByScene: {
+              ...(proj.scenePromptBubblesByScene ?? {}),
+              [clampedSelectedSceneNumber]: existingList.filter((b) => b.id !== bubbleId),
+            },
+            sceneBubbleDirtyByScene: {
+              ...(proj.sceneBubbleDirtyByScene ?? {}),
+              [clampedSelectedSceneNumber]: true,
+            },
+          };
+        },
+      );
+      return;
+    }
+
+    const activeShotObj = activeScenePackage.shots.find((s) => s.shotId === sourceShotId);
+    updateActiveProject(`Removed Shot Bubble (${sourceShotId})`, (proj) => {
+      const existingList =
+        proj.shotBubbleDirtyByShotId?.[sourceShotId] &&
+        proj.shotPromptBubblesByShotId?.[sourceShotId]
+          ? proj.shotPromptBubblesByShotId[sourceShotId]
+          : (activeShotObj?.bubbles ?? []);
+      return {
+        ...proj,
+        shotPromptBubblesByShotId: {
+          ...(proj.shotPromptBubblesByShotId ?? {}),
+          [sourceShotId]: existingList.filter((b) => b.id !== bubbleId),
+        },
+        shotBubbleDirtyByShotId: {
+          ...(proj.shotBubbleDirtyByShotId ?? {}),
+          [sourceShotId]: true,
+        },
+      };
+    });
+  };
+
+  const handleSaveBubblePreset = (preset: PromptBubble) => {
+    updateActiveProject(`Saved Artist Bubble Preset (${preset.customTitle ?? preset.label})`, (proj) => {
+      const existing = proj.customBubblePresets ?? [];
+      const normalizedTitle = (preset.customTitle ?? preset.label).trim().toLowerCase();
+      const idx = existing.findIndex(
+        (p) => p.id === preset.id || (p.customTitle ?? p.label).trim().toLowerCase() === normalizedTitle,
+      );
+      const next =
+        idx >= 0 ? existing.map((p, i) => (i === idx ? preset : p)) : [...existing, preset];
+      return {
+        ...proj,
+        customBubblePresets: next,
+      };
+    });
+  };
+
+  const handleResetSceneBubbles = () => {
+    updateActiveProject(`Reset ${activeScenePackage.sceneCode} Scene Bubbles`, (proj) => {
+      const nextSceneBubbles = { ...(proj.scenePromptBubblesByScene ?? {}) };
+      const nextSceneDirty = { ...(proj.sceneBubbleDirtyByScene ?? {}) };
+      delete nextSceneBubbles[clampedSelectedSceneNumber];
+      delete nextSceneDirty[clampedSelectedSceneNumber];
+      return {
+        ...proj,
+        scenePromptBubblesByScene: nextSceneBubbles,
+        sceneBubbleDirtyByScene: nextSceneDirty,
+      };
+    });
+  };
+
+  const handleResetShotBubbles = (shotId: string) => {
+    updateActiveProject(`Reset ${shotId} to Script Auto-Bubbles`, (proj) => {
+      const nextShotBubbles = { ...(proj.shotPromptBubblesByShotId ?? {}) };
+      const nextShotDirty = { ...(proj.shotBubbleDirtyByShotId ?? {}) };
+      delete nextShotBubbles[shotId];
+      delete nextShotDirty[shotId];
+      return {
+        ...proj,
+        shotPromptBubblesByShotId: nextShotBubbles,
+        shotBubbleDirtyByShotId: nextShotDirty,
+      };
+    });
   };
 
   const handleToggleShotComplete = (shotId: string) => {
@@ -1233,16 +1465,16 @@ export function App(): React.ReactElement {
         closeAllStudioModals();
         setIsSaveSlotsModalOpen(true);
         break;
+      case 'file.importPack':
+        closeAllStudioModals();
+        packImportInputRef.current?.click();
+        break;
       case 'file.exportBackup':
         void handleExportFullBackup();
         break;
       case 'file.exportPremiereXml':
       case 'export.adobeXml':
-        triggerBrowserDownload(
-          `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
-          buildScenePremiereDailiesXml(activeScenePackage),
-          'application/xml;charset=utf-8',
-        );
+        handleDownloadActiveSceneSuite('adobe_premiere');
         break;
       case 'file.exportMasterAssemblyXml':
       case 'export.adobeMasterXml':
@@ -1306,12 +1538,16 @@ export function App(): React.ReactElement {
         setShotSearchQuery('');
         break;
       case 'scene.search': {
-        const searchEl = document.getElementById(
-          'scene-navigator-search',
-        ) as HTMLInputElement | null;
-        if (searchEl && searchEl.offsetParent !== null) {
-          searchEl.focus();
-        }
+        setActiveRailTab('SCENES');
+        setIsSidebarCollapsed(false);
+        window.requestAnimationFrame(() => {
+          const searchEl = document.getElementById(
+            'scene-navigator-search',
+          ) as HTMLInputElement | null;
+          if (searchEl && searchEl.offsetParent !== null) {
+            searchEl.focus();
+          }
+        });
         break;
       }
       case 'scene.copyCombinedPrompt':
@@ -1337,10 +1573,8 @@ export function App(): React.ReactElement {
         break;
       case 'ingredients.upload': {
         closeAllStudioModals();
-        const uploadEl = document.getElementById(
-          'batch-ingredients-upload',
-        ) as HTMLInputElement | null;
-        uploadEl?.click();
+        setActiveWorkspaceView('INGREDIENTS');
+        globalIngredientsInputRef.current?.click();
         break;
       }
       case 'ingredients.charPromptCode':
@@ -1350,6 +1584,12 @@ export function App(): React.ReactElement {
       case 'ingredients.scenePromptCode':
         closeAllStudioModals();
         setRefPromptModalState({ isOpen: true, mode: 'scene' });
+        break;
+      case 'view.toggleSidebar':
+        setIsSidebarCollapsed((c) => !c);
+        break;
+      case 'view.collapseRailToIcons':
+        setIsSidebarCollapsed(true);
         break;
       case 'view.toggleOmniVeo':
         setFlowMode((cur) =>
@@ -1362,9 +1602,16 @@ export function App(): React.ReactElement {
       case 'view.toggleCompactRendered':
         setCompactRenderedShots((v) => !v);
         break;
-      case 'app.actionsPalette':
-        setIsActionsPaletteOpen((open) => !open);
+      case 'app.stressTestAudit':
+        closeAllStudioModals();
+        setIsStressTestModalOpen(true);
         break;
+      case 'app.actionsPalette': {
+        const nextOpen = !isActionsPaletteOpen;
+        closeAllStudioModals();
+        setIsActionsPaletteOpen(nextOpen);
+        break;
+      }
       case 'app.settings':
         closeAllStudioModals();
         setIsSettingsModalOpen(true);
@@ -1376,6 +1623,18 @@ export function App(): React.ReactElement {
         break;
       case 'app.help':
         closeAllStudioModals();
+        setHelpModalTab('QUICK_START');
+        setIsHelpModalOpen(true);
+        break;
+      case 'app.helpShortcuts':
+        closeAllStudioModals();
+        setHelpModalTab('KEYMAP_REFERENCE');
+        setIsHelpModalOpen(true);
+        break;
+      case 'app.helpStorage':
+      case 'app.helpAbout':
+        closeAllStudioModals();
+        setHelpModalTab('STORAGE_ABOUT');
         setIsHelpModalOpen(true);
         break;
     }
@@ -1444,7 +1703,9 @@ export function App(): React.ReactElement {
                       ? 'ref_sheet_prompt'
                       : isFountainModalOpen
                         ? 'fountain_scene'
-                        : 'none';
+                        : isStressTestModalOpen
+                          ? 'stress_test_audit'
+                          : 'none';
 
     return mountFlowCraftWebApiOnWindow({
       hostFlags,
@@ -1464,6 +1725,12 @@ export function App(): React.ReactElement {
         selectedSceneCuts: activeScenePackage.totalCuts,
         totalFilmCuts: globalSummary.totalFilmCuts,
         flowMode,
+        customBubblePresetsCount: activeProject.customBubblePresets?.length ?? 0,
+        activeSceneSafety: {
+          isDisciplined: activeSceneSafetyAudit.violations.length === 0,
+          violationCount: activeSceneSafetyAudit.violations.length,
+          blockerCount: activeSceneSafetyAudit.violations.filter((v) => v.severity === 'blocker').length,
+        },
       }),
       getUiInspect: () => ({
         chromeMode: hostFlags.chromeMode,
@@ -1518,206 +1785,156 @@ export function App(): React.ReactElement {
   const currentHistoryEntry = historyJournal.entries[historyJournal.cursorIndex] ?? null;
   const nextRedoEntry = historyJournal.entries[historyJournal.cursorIndex + 1] ?? null;
 
+  const handleSelectProject = (nextProjectId: string) => {
+    const targetProj = projects.find((p) => p.projectId === nextProjectId);
+    setShotRoleFilter('ALL');
+    setShotSearchQuery('');
+    commitWorkspaceMutation({
+      nextProjects: projects,
+      nextActiveProjectId: nextProjectId,
+      nextSceneNumber: 1,
+      actionLabel: `Switched Project (${targetProj?.projectTitle ?? nextProjectId})`,
+    });
+  };
+
+  const handleIngestFilesFromSidebar = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const summary = await ingestSingleOrBatchIngredients({
+        files: Array.from(fileList),
+        project: activeProject,
+        activeSceneNumber: clampedSelectedSceneNumber,
+        renderScale: craftSettings.pdf_memory.pdfRenderScale,
+        allowAiModels: craftSettings.ai_flags.aiModelsEnabled,
+      });
+      setBlobCacheVersion((v) => v + 1);
+      if (summary.ingestedCount > 0) {
+        const nextProjects = projects.map((p) =>
+          p.projectId === summary.updatedProject.projectId ? summary.updatedProject : p,
+        );
+        commitWorkspaceMutation({
+          nextProjects,
+          actionLabel: `Ingested @Ingredients (${activeScenePackage.sceneCode})`,
+        });
+      }
+      setStudioStatusBanner(summary.statusMessage);
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : 'Unable to ingest uploaded reference sheets.',
+      );
+    }
+  };
+
   return (
     <div
       data-hydrated={hasHydratedIndexedDb ? 'true' : 'false'}
-      className="min-h-screen overflow-x-clip bg-[#090d16] text-slate-100 flex flex-col"
+      className="min-h-screen overflow-x-clip bg-[var(--st-bg)] text-slate-100 flex flex-col"
     >
-      {/* Platform-Neutral storytold/craft-libs Application Menu Bar */}
+      {/* Hidden input for File -> Import Project Pack… */}
+      <input
+        ref={packImportInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          void file
+            .text()
+            .then((text) => handleImportBackupOrPackJson(text, file.name))
+            .catch((err) => {
+              setStudioStatusBanner(
+                err instanceof Error ? err.message : 'Failed to import project pack JSON.',
+              );
+            });
+        }}
+      />
+
+      {/* Hidden input for menu-bar Ingredients -> Upload Reference Sheets… */}
+      <input
+        ref={globalIngredientsInputRef}
+        type="file"
+        accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
+        multiple
+        className="sr-only"
+        onChange={(e) => {
+          const files = e.target.files;
+          void handleIngestFilesFromSidebar(files);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Strictly ONE Single 38px Compact Application Top Bar */}
       <CraftMenuBar
         hostFlags={hostFlags}
+        projects={projects}
+        activeProjectId={activeProject.projectId}
         activeProjectTitle={activeProject.projectTitle}
+        activeProjectScenesCount={activeProject.scenes.length}
         activeSceneCode={activeScenePackage.sceneCode}
+        flowMode={flowMode}
         autoSaveStatusLabel={lastAutoSaveTimeLabel}
         isBackstageOpen={isBackstageOpen}
-        isHistoryOpen={isHistoryDrawerOpen}
+        isSidebarCollapsed={isSidebarCollapsed}
+        compactRenderedShots={compactRenderedShots}
+        showRemainingOnly={showRemainingOnly}
         canUndo={canUndo}
         canRedo={canRedo}
         undoLabel={canUndo ? currentHistoryEntry?.actionLabel ?? null : null}
         redoLabel={canRedo ? nextRedoEntry?.actionLabel ?? null : null}
-        historyStepsCount={historyJournal.entries.length}
+        historyJournal={historyJournal}
+        onSelectProject={handleSelectProject}
+        onChangeFlowMode={(mode) => setFlowMode(mode)}
+        onJumpToHistoryIndex={handleJumpToHistoryIndex}
+        onOpenHistoryInSidebar={() => {
+          setActiveRailTab('PROJECT_HISTORY');
+          setIsSidebarCollapsed(false);
+        }}
         onExecuteCommand={executeCraftCommand}
+        recoveryAlertMessage={crashRecoveryBanner}
+        onOpenRecoveryHistory={() => setIsHistoryDrawerOpen(true)}
+        onDismissRecoveryAlert={() => setCrashRecoveryBanner(null)}
       />
 
-      {/* Studio Project Switcher, Git-Diff Script Updater, Save Slots, Film Telemetry & Flow Mode Sub-Toolbar */}
-      <div
-        className={`${
-          hostFlags.hideMenuBar ? 'lg:sticky lg:top-0' : 'lg:sticky lg:top-11'
-        } lg:h-12 z-20 bg-[#0d1320]/95 backdrop-blur-xs border-b border-slate-800/90 px-4 sm:px-6 py-2 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3`}
-      >
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
-          <label htmlFor="studio-project-switcher" className="sr-only">
-            Active Film Project
-          </label>
-          <select
-            id="studio-project-switcher"
-            aria-label="Active Film Project"
-            value={activeProject.projectId}
-            onChange={(e) => {
-              const nextProjectId = e.target.value;
-              const targetProj = projects.find((p) => p.projectId === nextProjectId);
-              setShotRoleFilter('ALL');
-              setShotSearchQuery('');
-              commitWorkspaceMutation({
-                nextProjects: projects,
-                nextActiveProjectId: nextProjectId,
-                nextSceneNumber: 1,
-                actionLabel: `Switched Project (${targetProj?.projectTitle ?? nextProjectId})`,
-              });
-            }}
-            className="max-w-[230px] sm:max-w-[280px] rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:border-indigo-500 focus:outline-none truncate"
-          >
-            {projects.map((p) => (
-              <option key={p.projectId} value={p.projectId}>
-                {p.projectTitle} ({p.scenes.length} Scenes
-                {p.isBuiltInGoldStandard ? ' — Gold-Standard' : ''})
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => setProjectModalState({ isOpen: true, tab: 'NEW_PROJECT' })}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <FilePlus2 aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>+ New Film Project</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setProjectModalState({ isOpen: true, tab: 'COMMIT_DIFF' })}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700/80 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <GitCommitHorizontal aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
-            <span>Update Script</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsSaveSlotsModalOpen(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <FolderArchive aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Save / Load</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsFountainModalOpen(true)}
-            className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/90 hover:bg-slate-800 border border-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <FileText aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Scene .fountain</span>
-          </button>
-
-          <div
-            data-testid="global-film-telemetry"
-            className="hidden 2xl:flex items-center gap-2 pl-2 text-xs text-slate-300 tabular-nums whitespace-nowrap"
-          >
-            <span className="font-semibold text-slate-100">
-              {globalSummary.totalScenes} Scenes
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span className="font-semibold text-indigo-300">
-              {globalSummary.totalFilmCuts.toLocaleString()} Total Cuts
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>Avg {globalSummary.averageCutsPerScene.toFixed(1)}/Scene</span>
-            {totalCompletedAcrossFilm > 0 && (
-              <>
-                <span aria-hidden="true" className="text-slate-600">
-                  ·
-                </span>
-                <span className="font-medium text-emerald-300">
-                  {totalCompletedAcrossFilm.toLocaleString()} Rendered
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Google Flow video model mode"
-          className="w-full sm:w-auto shrink-0 grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-slate-950/90 border border-slate-800 rounded-lg max-w-full"
-        >
-          <button
-            type="button"
-            onClick={() => setFlowMode('OMNI_FLASH_15S_720P')}
-            className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 sm:py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap min-w-0 truncate ${
-              flowMode === 'OMNI_FLASH_15S_720P'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Omni Flash 1.2 · 15s · 720p Dailies
-          </button>
-          <button
-            type="button"
-            onClick={() => setFlowMode('VEO_31_8S_EXTEND')}
-            className={`inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 sm:py-1 text-[11px] sm:text-xs font-medium rounded-md transition-colors whitespace-nowrap min-w-0 truncate ${
-              flowMode === 'VEO_31_8S_EXTEND'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Veo 3.1 · 8s + Extend
-          </button>
-        </div>
-      </div>
-
-      {/* Main Split Workspace: Left Scene Navigator + Right Active Scene Canvas */}
+      {/* Flush-Left 40px Tool Rail + Collapsible Docked Sidebar beside Active Scene Workspace */}
       <div id="top" className="flex-1 flex flex-col lg:flex-row min-w-0 max-w-full">
-        <SceneNavigatorSidebar
-          rows={navigatorRows}
+        <CraftToolRailSidebar
+          hostFlags={hostFlags}
+          activeTab={activeRailTab}
+          isCollapsed={isSidebarCollapsed}
+          projects={projects}
+          activeProject={activeProject}
+          navigatorRows={navigatorRows}
           selectedSceneNumber={clampedSelectedSceneNumber}
+          activeScenePackage={activeScenePackage}
+          totalFilmCuts={globalSummary.totalFilmCuts}
+          averageCutsPerScene={globalSummary.averageCutsPerScene}
+          totalCompletedAcrossFilm={totalCompletedAcrossFilm}
+          historyJournal={historyJournal}
+          blobCacheVersion={blobCacheVersion}
+          onChangeTab={(tab) => setActiveRailTab(tab)}
+          onToggleCollapse={() => setIsSidebarCollapsed((c) => !c)}
           onSelectScene={(num) => {
             setSelectedSceneNumber(num);
             setShotRoleFilter('ALL');
             setShotSearchQuery('');
           }}
+          onSelectProject={handleSelectProject}
+          onJumpToHistoryIndex={handleJumpToHistoryIndex}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onIngestFiles={(files) => void handleIngestFilesFromSidebar(files)}
+          onExecuteCommand={executeCraftCommand}
         />
 
-        <main className="flex-1 min-w-0 max-w-full p-4 sm:p-6 lg:p-8 space-y-6 lg:max-w-6xl">
-          {/* Unexpected-Quit / Crash Recovery Banner (craft-quit + craft-atomic) */}
-          {crashRecoveryBanner && (
-            <div
-              role="status"
-              data-testid="craft-crash-recovery-banner"
-              className="px-4 py-3 bg-[#10182a] border border-indigo-400/45 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-slate-100"
-            >
-              <span className="font-medium">{crashRecoveryBanner}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsHistoryDrawerOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-indigo-200 hover:text-white bg-indigo-500/20 border border-indigo-400/35 rounded-md whitespace-nowrap shrink-0"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  <span>View Auto-Save History</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCrashRecoveryBanner(null)}
-                  className="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-md whitespace-nowrap shrink-0"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
-
+        <main className="flex-1 min-w-0 max-w-full p-3 sm:p-4 lg:p-5 space-y-3">
           {/* Atomic .bak Damaged-Settings Recovery Banner (craft-settings LoadReport) */}
           {craftLoadReport.message && (
             <div
               role="alert"
               data-testid="craft-settings-recovery-banner"
-              className="px-4 py-3 bg-amber-950/45 border border-amber-400/45 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100"
+              className="px-3.5 py-2.5 bg-amber-950/40 border border-amber-400/40 rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100"
             >
               <span>
                 <strong className="font-semibold">Settings Recovery ({craftLoadReport.status}):</strong>{' '}
@@ -1731,7 +1948,7 @@ export function App(): React.ReactElement {
                     message: null,
                   }))
                 }
-                className="px-2.5 py-1 text-xs font-medium text-amber-100 hover:text-white bg-amber-900/60 border border-amber-500/40 rounded-md whitespace-nowrap shrink-0"
+                className="h-7 px-2.5 text-xs font-medium text-amber-100 hover:text-white bg-amber-900/50 border border-amber-500/40 rounded-[3px] whitespace-nowrap shrink-0"
               >
                 Acknowledge
               </button>
@@ -1743,13 +1960,13 @@ export function App(): React.ReactElement {
             <div
               role="status"
               data-testid="studio-status-banner"
-              className="px-4 py-3 bg-[#0f1624] border border-amber-400/35 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-slate-100"
+              className="px-3.5 py-2.5 bg-[#14161c] border border-amber-400/35 rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-100"
             >
               <span className="font-medium">{studioStatusBanner}</span>
               <button
                 type="button"
                 onClick={() => setStudioStatusBanner(null)}
-                className="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 border border-slate-700 rounded-md whitespace-nowrap shrink-0"
+                className="h-7 px-2.5 text-xs font-medium text-slate-300 hover:text-white bg-[#1e1f22] border border-[#2c303a] rounded-[3px] whitespace-nowrap shrink-0"
               >
                 Dismiss
               </button>
@@ -1761,17 +1978,17 @@ export function App(): React.ReactElement {
             <div
               role="status"
               data-testid="fountain-imported-notice"
-              className="px-4 py-3 bg-indigo-950/50 border border-indigo-500/35 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-indigo-100"
+              className="px-3.5 py-2.5 bg-indigo-950/40 border border-indigo-500/35 rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-100"
             >
               <span className="font-medium">{activeFountainNotice}</span>
               {customBeatsByScene[clampedSelectedSceneNumber] && (
                 <button
                   type="button"
                   onClick={() => handleResetFountainForScene(clampedSelectedSceneNumber)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-200 bg-slate-900/90 border border-indigo-500/35 hover:bg-indigo-500/20 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-indigo-200 bg-[#1e1f22] border border-indigo-500/35 hover:bg-indigo-500/20 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                 >
                   <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
-                  <span>Restore Canonical Scene Beats</span>
+                  <span>Restore Canonical</span>
                 </button>
               )}
             </div>
@@ -1782,128 +1999,74 @@ export function App(): React.ReactElement {
             <div
               role="status"
               data-testid="director-override-notice"
-              className="px-4 py-3 bg-[#0f1624] border border-indigo-500/40 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs text-slate-200"
+              className="px-3.5 py-2.5 bg-[#14161c] border border-[#2d81ff]/40 rounded-[6px] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200"
             >
-              <div>
-                <span className="font-semibold text-indigo-300">
-                  Custom Scene Shots Active on {activeScenePackage.sceneCode}
+              <span>
+                <span className="font-semibold text-[#60a5fa]">
+                  Edited Shots Active on {activeScenePackage.sceneCode}
                 </span>{' '}
-                · {activeScenePackage.totalCuts} cuts persisted in IndexedDB and synced to the
-                Combined Scene Prompt, Markdown, JSON, and Premiere 24fps XML.
-              </div>
+                · {activeScenePackage.totalCuts} cuts synced to prompts &amp; NLE exports
+              </span>
               <button
                 type="button"
                 onClick={() => handleResetDirectorOverridesForScene(clampedSelectedSceneNumber)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2c303a] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
               >
                 <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
-                <span>Reset Scene to Auto-Breakdown</span>
+                <span>Reset Scene</span>
               </button>
             </div>
           )}
 
-          {/* 01. At-a-Glance Visual Scene Breakdown Board & Single/Batch Ingredients Hub */}
-          <StudioErrorBoundary compact boundaryTitle="Scene Breakdown & @Ingredients Hub">
-            <SceneBreakdownBoard
-              project={activeProject}
-              scenePackage={activeScenePackage}
-              pdfRenderScale={craftSettings.pdf_memory.pdfRenderScale}
-              aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
-              blobCacheVersion={blobCacheVersion}
-              onProjectUpdated={(updatedProj, notice) => {
-                const nextProjects = projects.map((p) =>
-                  p.projectId === updatedProj.projectId ? updatedProj : p,
-                );
-                commitWorkspaceMutation({
-                  nextProjects,
-                  actionLabel: `Updated @Ingredients (${activeScenePackage.sceneCode})`,
-                });
-                if (notice) setStudioStatusBanner(notice);
-              }}
-              onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
-              onDownloadBytes={(filename, bytes, mime) =>
-                triggerBrowserDownload(filename, bytes, mime)
-              }
-              onOpenReferencePromptModal={(mode, preselectedTargetKey) =>
-                setRefPromptModalState({
-                  isOpen: true,
-                  mode: mode === 'CHARACTER' ? 'character' : 'scene',
-                  targetKey: preselectedTargetKey,
-                })
-              }
-            />
-          </StudioErrorBoundary>
-
-          {/* 02. Active Scene Editorial Header, 4-Column Ledger & 1-Click Combined Whole-Scene Prompt Bar */}
+          {/* Unified Calm ArtCraft Scene Header */}
           <section
             id="section-exports"
             aria-labelledby="active-scene-heading"
-            className="scroll-mt-28 bg-[#0f1624] border border-slate-800/90 rounded-xl overflow-hidden"
+            className="scroll-mt-16 bg-[#14161c] border border-[#252830] rounded-[6px] overflow-hidden"
           >
-            <div className="p-4 sm:p-6 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  {/* Unboxed Editorial Kicker (Zero-Pill Discipline) */}
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-                    <span className="font-mono font-semibold text-indigo-300">
+            <div className="px-4 py-3.5 space-y-1.5">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400 tabular-nums">
+                    <span className="font-mono font-semibold text-[#60a5fa]">
                       {activeScenePackage.sceneCode}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
                     </span>
                     <span>
                       Scene {activeScenePackage.sceneNumber} of {totalScenesInProject}
                     </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
                     <span>{activeScenePackage.act}</span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
                     <span>{activeScenePackage.era}</span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
                     <span className="font-mono text-slate-300">
                       {activeScenePackage.pages.startsWith('p')
                         ? activeScenePackage.pages
                         : `pp. ${activeScenePackage.pages}`}
                     </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
-                    <span className="font-medium text-amber-300/90">
-                      {activeScenePackage.scenePacingMode === 'CRISIS_MONTAGE'
-                        ? 'Crisis Montage (1.5s–3.0s Selects)'
-                        : activeScenePackage.scenePacingMode === 'CONTEMPLATIVE_HOLD'
-                          ? 'Contemplative Ma Hold (6.5s–9.5s)'
-                          : 'Standard Theatrical Dialogue'}
-                    </span>
                   </div>
 
                   <h1
                     id="active-scene-heading"
-                    className="font-display text-xl sm:text-2xl lg:text-[1.65rem] font-bold tracking-tight text-slate-50 text-balance break-words"
+                    className="font-display text-lg sm:text-xl font-semibold tracking-tight text-slate-50 text-balance break-words"
                   >
                     {activeScenePackage.slugline}
                   </h1>
 
-                  <p className="text-sm text-slate-300 max-w-3xl">{activeScenePackage.title}</p>
+                  <p className="text-xs sm:text-[13px] text-slate-300 max-w-3xl">
+                    {activeScenePackage.title}
+                  </p>
 
                   {(activePhysicalState.incomingTransition ||
                     activePhysicalState.outgoingTransition) && (
-                    <p className="text-xs text-slate-400 pt-0.5">
+                    <p className="text-[11px] text-slate-400 pt-0.5">
                       {activePhysicalState.incomingTransition && (
                         <span>
-                          <span className="font-medium text-slate-200">
-                            Incoming {activePhysicalState.incomingTransition.kind}
+                          <span className="font-medium text-slate-300">
+                            In ({activePhysicalState.incomingTransition.kind} · SC
+                            {String(
+                              activePhysicalState.incomingTransition.pairedSceneNumber,
+                            ).padStart(3, '0')}
+                            ):
                           </span>{' '}
-                          (from SC{' '}
-                          {String(
-                            activePhysicalState.incomingTransition.pairedSceneNumber,
-                          ).padStart(3, '0')}
-                          ): {activePhysicalState.incomingTransition.visualRhymeNote}
+                          {activePhysicalState.incomingTransition.visualRhymeNote}
                         </span>
                       )}
                       {activePhysicalState.incomingTransition &&
@@ -1912,21 +2075,28 @@ export function App(): React.ReactElement {
                         )}
                       {activePhysicalState.outgoingTransition && (
                         <span>
-                          <span className="font-medium text-slate-200">
-                            Outgoing {activePhysicalState.outgoingTransition.kind}
+                          <span className="font-medium text-slate-300">
+                            Out ({activePhysicalState.outgoingTransition.kind} · SC
+                            {String(
+                              activePhysicalState.outgoingTransition.pairedSceneNumber,
+                            ).padStart(3, '0')}
+                            ):
                           </span>{' '}
-                          (to SC{' '}
-                          {String(
-                            activePhysicalState.outgoingTransition.pairedSceneNumber,
-                          ).padStart(3, '0')}
-                          ): {activePhysicalState.outgoingTransition.visualRhymeNote}
+                          {activePhysicalState.outgoingTransition.visualRhymeNote}
                         </span>
                       )}
                     </p>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <RenderSafetyStatusPill
+                    audit={activeSceneSafetyAudit}
+                    onOpenStressTestAudit={() => {
+                      closeAllStudioModals();
+                      setIsStressTestModalOpen(true);
+                    }}
+                  />
                   <button
                     type="button"
                     disabled={clampedSelectedSceneNumber <= 1}
@@ -1935,8 +2105,8 @@ export function App(): React.ReactElement {
                       setShotSearchQuery('');
                     }}
                     aria-label="Previous scene"
-                    title="Previous scene (Shortcut: [)"
-                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[38px] text-xs font-medium text-slate-200 bg-slate-800/85 hover:bg-slate-700/90 border border-slate-700/80 disabled:opacity-40 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                    title="Previous scene ( [ )"
+                    className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] disabled:opacity-35 disabled:pointer-events-none rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums"
                   >
                     <ChevronLeft aria-hidden="true" className="w-3.5 h-3.5" />
                     <span>Prev</span>
@@ -1949,8 +2119,8 @@ export function App(): React.ReactElement {
                       setShotSearchQuery('');
                     }}
                     aria-label="Next scene"
-                    title="Next scene (Shortcut: ])"
-                    className="inline-flex items-center gap-1 px-3 py-2 min-h-[38px] text-xs font-medium text-slate-200 bg-slate-800/85 hover:bg-slate-700/90 border border-slate-700/80 disabled:opacity-40 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                    title="Next scene ( ] )"
+                    className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] disabled:opacity-35 disabled:pointer-events-none rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums"
                   >
                     <span>Next</span>
                     <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
@@ -1959,510 +2129,452 @@ export function App(): React.ReactElement {
               </div>
             </div>
 
-            {/* 4-Column Hairline Production Ledger */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/90 border-y border-slate-800/90 bg-slate-950/50">
-              <div className="px-4 sm:px-5 py-3 space-y-0.5">
-                <div className="text-[11px] font-medium text-slate-400">Theatrical Coverage</div>
-                <div className="text-sm font-semibold text-slate-50 font-mono tabular-nums">
+            {/* Quiet 4-Column Hairline Production Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-px border-y border-[#252830] bg-[#252830]">
+              <div className="px-4 py-2.5 space-y-0.5 bg-[#101218]">
+                <div className="text-[11px] text-slate-400">Coverage</div>
+                <div className="text-xs font-semibold text-slate-100 font-mono tabular-nums">
                   {activeScenePackage.totalCuts} Cuts ·{' '}
                   {activeScenePackage.estimatedEditorialDurationSec.toFixed(1)}s
                 </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {globalSummary.totalFilmCuts.toLocaleString()} total cuts across{' '}
-                  {globalSummary.totalScenes} scenes
+              </div>
+
+              <div className="px-4 py-2.5 space-y-0.5 bg-[#101218]">
+                <div className="text-[11px] text-slate-400">24fps Sequence</div>
+                <div className="text-xs font-semibold text-amber-300 font-mono tabular-nums">
+                  TC {activeSceneStartTc.timecodeString} · 4K NDF
                 </div>
               </div>
 
-              <div className="px-4 sm:px-5 py-3 space-y-0.5">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Premiere 24fps Sequence
-                </div>
-                <div className="text-sm font-semibold text-amber-300 font-mono tabular-nums">
-                  TC {activeSceneStartTc.timecodeString}
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  3840×2160 NDF · V1/V2 + A1/A2/A3
-                </div>
-              </div>
-
-              <div className="px-4 sm:px-5 py-3 space-y-0.5">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Editorial Lens &amp; Continuity
-                </div>
-                <div className="text-sm font-semibold text-slate-50 truncate">
+              <div className="px-4 py-2.5 space-y-0.5 min-w-0 bg-[#101218]">
+                <div className="text-[11px] text-slate-400">Editorial Lens</div>
+                <div className="text-xs font-semibold text-slate-100 truncate">
                   {activeScenePackage.editorialLens === 'GRAVE_OF_THE_FIREFLIES'
                     ? 'Grave of the Fireflies (Ma)'
                     : 'Juno (Sharp Dialogue)'}
-                </div>
-                <div className="text-[11px] text-slate-400 truncate">
-                  {activeProject.isBuiltInGoldStandard
-                    ? activeScenePackage.roadmap.freddieWatchAllowed
-                      ? '10th-Birthday Wristwatch Active (SC028+)'
-                      : 'Bare Watchless Left Wrist Lock'
-                    : `${activeScenePackage.activeIngredientsUsed.length} Active @Ingredients`}
+                  {activeProject.isBuiltInGoldStandard &&
+                    (activeScenePackage.roadmap.freddieWatchAllowed
+                      ? ' · Watch On'
+                      : ' · Watchless')}
                 </div>
               </div>
 
-              <div className="px-4 sm:px-5 py-3 space-y-1.5">
+              <div className="px-4 py-2.5 space-y-1 bg-[#101218]">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-medium text-slate-400">Scene Dailies Progress</span>
+                  <span className="text-slate-400">
+                    Dailies{' '}
+                    <span className="font-mono font-semibold text-slate-100 tabular-nums">
+                      {activeSceneCompletedCount}/{activeScenePackage.totalCuts}
+                    </span>
+                  </span>
                   <button
                     type="button"
                     onClick={handleToggleAllActiveSceneRendered}
-                    className="font-medium text-indigo-300 hover:text-indigo-200 hover:underline whitespace-nowrap shrink-0"
+                    className="font-medium text-[#60a5fa] hover:underline whitespace-nowrap shrink-0"
                   >
                     {activeSceneCompletedCount === activeScenePackage.totalCuts
-                      ? 'Clear All'
-                      : 'Mark All Done'}
+                      ? 'Clear'
+                      : 'Mark All'}
                   </button>
-                </div>
-                <div className="text-sm font-semibold text-slate-50 font-mono tabular-nums">
-                  {activeSceneCompletedCount} / {activeScenePackage.totalCuts} Rendered
                 </div>
                 <div
                   aria-hidden="true"
-                  className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden"
+                  className="h-1 w-full bg-[#1e212a] rounded-full overflow-hidden"
                 >
                   <div
                     className={`h-full ${sceneProgressWidth} ${
                       activeSceneCompletedCount === activeScenePackage.totalCuts
                         ? 'bg-emerald-400'
-                        : 'bg-indigo-400'
+                        : 'bg-[#2d81ff]'
                     }`}
                   />
                 </div>
               </div>
             </div>
 
-            {/* 1-Click Combined Whole-Scene Prompt + Add Shot + Premiere XML Toolbar */}
-            <div className="px-4 sm:px-6 py-3.5 space-y-2.5 bg-[#0f1624]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2 max-w-full">
+            {/* Scene-Wide Cascading Prompt Bubbles */}
+            <div className="px-4 py-2 border-b border-[#252830] bg-[#121316]">
+              <CascadingBubbleBar
+                scopeLabel="Scene Bubbles"
+                defaultScope="scene"
+                allowScopeSwitch={false}
+                bubbles={activeScenePackage.sceneBubbles}
+                hasArtistEdits={activeScenePackage.hasSceneBubbleEdits}
+                customPresets={activeProject.customBubblePresets ?? []}
+                projectTitle={activeProject.projectTitle}
+                sceneContext={`${activeScenePackage.sceneCode} · ${activeScenePackage.slugline}`}
+                aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+                onAddOrUpdateBubble={(bubble, scope) => handleUpsertBubble(null, bubble, scope)}
+                onDeleteBubble={(bubbleId, scope) => handleDeleteBubble(null, bubbleId, scope)}
+                onSavePreset={handleSaveBubblePreset}
+                onResetToAutoBubbles={handleResetSceneBubbles}
+              />
+            </div>
+
+            {/* Clean Primary Action Bar + Workspace View Switcher */}
+            <div className="px-4 py-2.5 bg-[#14161c] space-y-2">
+              {/* Row 1: Side-by-Side 2D Flow + 3D Blender + Higgsfield + Add Shot */}
+              <div className="flex flex-wrap items-center justify-between gap-2 max-w-full">
+                <div className="flex flex-wrap items-center gap-1.5 max-w-full">
                   <button
                     type="button"
                     onClick={() => void handleCopyEntireSceneAsOnePrompt()}
-                    title="Copy all shots in this scene to paste directly into Google Flow"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    aria-label="Copy Entire Scene as One Prompt"
+                    title="Copy all 2D Google Flow prompts in this scene (Cmd/Ctrl+Shift+C)"
+                    className="inline-flex h-7 items-center gap-1.5 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
                     {copiedCombinedScene ? (
                       <>
-                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
-                        <span>
-                          Copied Entire Scene ({activeScenePackage.totalCuts} Shots) as One Prompt
-                        </span>
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-200" />
+                        <span>Copied Flow Prompts ({activeScenePackage.totalCuts})</span>
                       </>
                     ) : (
                       <>
                         <Copy aria-hidden="true" className="w-3.5 h-3.5" />
-                        <span>Copy Entire Scene as One Prompt</span>
+                        <span>Copy All Scene Flow Prompts</span>
                       </>
                     )}
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => setIsAddShotModalOpen(true)}
-                    title="Add an extra custom shot or Flow prompt to this scene"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => void handleCopyAllSceneBlenderPrompts()}
+                    title="Copy all Blender greybox + Higgsfield 3D Previz prompts for this scene"
+                    className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-amber-200 bg-[#1e1f22] hover:bg-[#252830] border border-amber-400/35 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-                    <span>+ Add Shot / Prompt</span>
+                    {copiedCombinedBlenderScene ? (
+                      <>
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Copied 3D Previz ({activeScenePackage.totalCuts})</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+                        <span>Copy All Scene Blender + Higgsfield</span>
+                      </>
+                    )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadBlenderBlockoutPy}
+                    title={`Download ${activeScenePackage.sceneCode}_Blender_Blockout.py greybox builder script (24fps)`}
+                    className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-amber-100 bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+                    <span>.py Blockout</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAddShotModalOpen(true)}
+                    title="Add a custom shot to this scene"
+                    className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Add Shot</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+                  <div
+                    role="group"
+                    aria-label="Editorial interchange suite selector"
+                    className="inline-flex h-7 items-center rounded-[3px] border border-[#2a2d36] bg-[#101218] p-0.5"
+                  >
+                    {EDITORIAL_NLE_SUITES.map((suite) => {
+                      const active = activeNleSuite === suite.id;
+                      return (
+                        <button
+                          key={suite.id}
+                          type="button"
+                          onClick={() => setActiveNleSuite(suite.id)}
+                          className={`h-6 px-2 text-[11px] font-medium rounded-[2px] transition-colors whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#252830] text-amber-300'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {suite.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
 
                   <button
                     type="button"
                     onClick={() => handleDownloadActiveSceneSuite()}
-                    title="Import this scene's pre-trimmed 24fps timeline into your selected editorial suite"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    title="Export active scene timeline in your selected editorial format (see Export menu or sidebar for Master, EDL, ALE, Markdown, JSON)"
+                    className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
+                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
                     <span>
-                      {activeScenePackage.sceneCode}{' '}
+                      Export{' '}
                       {activeNleSuite === 'apple_fcpxml'
-                        ? 'Apple FCPXML v1.10'
+                        ? 'FCPXML'
                         : activeNleSuite === 'craft_otio'
-                          ? 'ArtCraft OTIO'
-                          : 'Premiere 24fps XML'}
+                          ? 'OTIO'
+                          : 'Premiere XML'}
                     </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadMasterAssemblySuite()}
-                    title="Import the entire feature film's 24fps master sequence in your selected editorial format"
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/80 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300/90" />
-                    <span>
-                      {activeNleSuite === 'apple_fcpxml'
-                        ? 'Master FCPXML'
-                        : activeNleSuite === 'craft_otio'
-                          ? 'Master OTIO'
-                          : 'Master Assembly XML'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Cross-Suite NLE Selector (Adobe + Apple + ArtCraft/FilmCraft) */}
-                <div
-                  role="group"
-                  aria-label="Editorial interchange suite selector"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/90 p-1 max-w-full"
-                >
-                  {EDITORIAL_NLE_SUITES.map((suite) => {
-                    const active = activeNleSuite === suite.id;
-                    return (
-                      <button
-                        key={suite.id}
-                        type="button"
-                        onClick={() => setActiveNleSuite(suite.id)}
-                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-amber-500 text-slate-950 font-semibold'
-                            : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70'
-                        }`}
-                      >
-                        {suite.shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-2 max-w-full">
-                  <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
-                    Universal NLE interchange:
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => executeCraftCommand('export.edl')}
-                    title="CMX 3600 Non-Drop Frame 24fps EDL for Premiere, Resolve, and Avid"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3 h-3 text-slate-400" />
-                    <span>EDL (.edl)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => executeCraftCommand('export.ale')}
-                    title="Tab-delimited Avid Log Exchange bin metadata with @Ingredients & triggers"
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3 h-3 text-slate-400" />
-                    <span>Avid ALE (.ale)</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleDownloadAllEditorialBundle}
-                    title="Download Adobe XML, Apple FCPXML v1.10, ArtCraft OTIO, CMX 3600 EDL, and Avid ALE in one ZIP"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 bg-indigo-500/15 border border-indigo-500/35 hover:bg-indigo-500/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    title="Download Adobe XML, Apple FCPXML, ArtCraft OTIO, EDL, and ALE in one ZIP"
+                    className="inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] hover:text-white rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
-                    <Download aria-hidden="true" className="w-3 h-3 text-indigo-300" />
-                    <span>Export All Editorial Formats (.zip)</span>
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 max-w-full">
-                  <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap shrink-0">
-                    Optional offline copies:
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerBrowserDownload(
-                        `${activeScenePackage.sceneCode}_Combined_Scene_Prompt.txt`,
-                        combinedScenePromptText,
-                        'text/plain;charset=utf-8',
-                      )
-                    }
-                    title="Optional: Save this scene's combined Google Flow prompts as a plain-text file"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Prompt Text (.txt)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerBrowserDownload(
-                        `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.md`,
-                        exportSceneFlowMarkdown(activeScenePackage),
-                        'text/markdown;charset=utf-8',
-                      )
-                    }
-                    title="Optional: Download a readable shot-list binder for printing, Google Docs, Notion, or GitHub"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Shot-List Binder (.md)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerBrowserDownload(
-                        `${activeScenePackage.sceneCode}_Flow_Prompt_Pack.json`,
-                        exportSceneFlowJson(activeScenePackage),
-                        'application/json;charset=utf-8',
-                      )
-                    }
-                    title="Optional: Download structured machine-readable scene data for spreadsheets or custom scripts"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900/80 border border-slate-800 hover:bg-slate-800 hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Download aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Scene Data (.json)</span>
+                    <span>.zip</span>
                   </button>
                 </div>
               </div>
 
-              <p className="pt-2 border-t border-slate-800/75 text-[11px] leading-relaxed text-slate-400">
-                <span className="font-semibold text-slate-300">What you actually need:</span> Use{' '}
-                <span className="text-slate-200">Copy</span> to paste prompts into Google Flow and
-                pick your NLE format above (
-                <span className="text-slate-200">Adobe Premiere .xml</span>,{' '}
-                <span className="text-slate-200">Apple Final Cut Pro .fcpxml</span>, or{' '}
-                <span className="text-slate-200">ArtCraft / FilmCraft .otio</span>).{' '}
-                <span className="font-semibold text-slate-300">Optional offline files:</span>{' '}
-                <span className="font-mono text-slate-300">.txt</span> saves plain prompt text,{' '}
-                <span className="font-mono text-slate-300">.md</span> saves a readable shot-list
-                binder for printing/Docs/Notion, and{' '}
-                <span className="font-mono text-slate-300">Scene Data (.json)</span> exports
-                spreadsheet/script data (to back up all projects, use{' '}
-                <span className="text-slate-200">File → Export Full Studio Backup</span>).
-              </p>
+              {/* Row 2: Workspace View Switcher + Reference Sheet Code Shortcuts */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252830]/70 max-w-full">
+                <div
+                  role="tablist"
+                  aria-label="Active workspace view"
+                  className="inline-flex h-7 items-center rounded-[3px] border border-[#2a2d36] bg-[#101218] p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="workspace-tab-shots"
+                    aria-selected={activeWorkspaceView === 'SHOTS'}
+                    onClick={() => setActiveWorkspaceView('SHOTS')}
+                    className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
+                      activeWorkspaceView === 'SHOTS'
+                        ? 'bg-[#2d81ff] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Shot Deck ({activeScenePackage.totalCuts})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="workspace-tab-ingredients"
+                    aria-selected={activeWorkspaceView === 'INGREDIENTS'}
+                    onClick={() => setActiveWorkspaceView('INGREDIENTS')}
+                    className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
+                      activeWorkspaceView === 'INGREDIENTS'
+                        ? 'bg-[#2d81ff] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Ingredients &amp; Sheets ({activeScenePackage.activeIngredientsUsed.length})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefPromptModalState({ isOpen: true, mode: 'character' })
+                    }
+                    title="Open Character Reference Sheet Prompt + Frozen PDF Code Builder"
+                    className="hidden sm:inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa]" />
+                    <span>Character Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefPromptModalState({ isOpen: true, mode: 'scene' })
+                    }
+                    title="Open Scene & 360° Reference Sheet Prompt + Frozen PDF Code Builder"
+                    className="hidden sm:inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Scene 360° Code</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
 
-          {/* 03. Shot-by-Shot 3-Thing Google Flow Deck & 1-Click Director Markup */}
-          <section
-            id="section-shot-deck"
-            aria-labelledby="shot-deck-heading"
-            className="scroll-mt-28 space-y-4"
-          >
-            <div className="bg-[#0f1624] border border-slate-800/90 rounded-xl p-4 sm:px-6 sm:py-4 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2
-                    id="shot-deck-heading"
-                    className="font-display text-base font-semibold text-slate-50"
-                  >
-                    03. Shot-by-Shot 3-Thing Google Flow Deck ({activeScenePackage.totalCuts} Cuts)
+          {/* Focused Workspace Panel: Either Shot Deck OR @Ingredients Hub */}
+          {activeWorkspaceView === 'INGREDIENTS' ? (
+            <StudioErrorBoundary compact boundaryTitle="Scene Breakdown & @Ingredients Hub">
+              <SceneBreakdownBoard
+                project={activeProject}
+                scenePackage={activeScenePackage}
+                pdfRenderScale={craftSettings.pdf_memory.pdfRenderScale}
+                aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+                blobCacheVersion={blobCacheVersion}
+                onProjectUpdated={(updatedProj, notice) => {
+                  const nextProjects = projects.map((p) =>
+                    p.projectId === updatedProj.projectId ? updatedProj : p,
+                  );
+                  commitWorkspaceMutation({
+                    nextProjects,
+                    actionLabel: `Updated @Ingredients (${activeScenePackage.sceneCode})`,
+                  });
+                  if (notice) setStudioStatusBanner(notice);
+                }}
+                onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
+                onDownloadBytes={(filename, bytes, mime) =>
+                  triggerBrowserDownload(filename, bytes, mime)
+                }
+                onOpenReferencePromptModal={(mode, preselectedTargetKey) =>
+                  setRefPromptModalState({
+                    isOpen: true,
+                    mode: mode === 'CHARACTER' ? 'character' : 'scene',
+                    targetKey: preselectedTargetKey,
+                  })
+                }
+              />
+            </StudioErrorBoundary>
+          ) : (
+            <section
+              id="section-shot-deck"
+              aria-labelledby="shot-deck-heading"
+              className="scroll-mt-16 space-y-3"
+            >
+              <div className="bg-[#14161c] border border-[#252830] rounded-[6px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <h2 id="shot-deck-heading" className="sr-only">
+                    Shot Deck ({activeScenePackage.totalCuts} Cuts)
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                    Showing {filteredShotEntries.length} of {activeScenePackage.totalCuts} shots ·
-                    Max 1 Character + 1–2 Scene/Prop @Ingredients per shot (≤ 3 total)
-                  </p>
+                  <div
+                    role="group"
+                    aria-label="Filter shots by editorial role"
+                    className="flex flex-wrap items-center gap-1"
+                  >
+                    {(
+                      [
+                        { id: 'ALL', label: `All (${activeScenePackage.totalCuts})` },
+                        { id: 'SPOKEN', label: `Spoken (${roleCounts.spoken})` },
+                        { id: 'REACTIONS', label: `Reactions (${roleCounts.reactions})` },
+                        { id: 'MASTERS', label: `Masters (${roleCounts.masters})` },
+                        { id: 'INSERTS_CUTAWAYS', label: `Inserts (${roleCounts.inserts})` },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setShotRoleFilter(f.id)}
+                        className={`h-7 px-2.5 text-xs font-medium rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                          shotRoleFilter === f.id
+                            ? 'bg-[#2d81ff] text-white'
+                            : 'text-slate-400 hover:bg-[#1e1f22] hover:text-slate-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-full sm:w-60">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="w-48 sm:w-56">
                     <label htmlFor="shot-deck-search" className="sr-only">
                       Filter shots in active scene
                     </label>
                     <div className="relative">
                       <Search
                         aria-hidden="true"
-                        className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                       />
                       <input
                         id="shot-deck-search"
                         type="search"
                         value={shotSearchQuery}
                         onChange={(e) => setShotSearchQuery(e.target.value)}
-                        placeholder="Filter shots, @Handles, lenses..."
-                        className="w-full pl-8 pr-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 bg-slate-950/85 border border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                        placeholder="Filter shots, @handles…"
+                        className="h-7 w-full pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 bg-[#101218] border border-[#2a2d36] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
                       />
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setIsAddShotModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-amber-200 bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-                    <span>+ Add Shot / Prompt</span>
-                  </button>
-                </div>
-              </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none whitespace-nowrap shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={expandAllShotPrompts}
+                      onChange={(e) => setExpandAllShotPrompts(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-950 text-[#2d81ff] focus:ring-[#2d81ff]"
+                    />
+                    <span>5-Slot Details</span>
+                  </label>
 
-              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-                <div
-                  role="group"
-                  aria-label="Filter shots by editorial role"
-                  className="flex flex-wrap items-center gap-1 p-1 bg-slate-950/90 border border-slate-800/80 rounded-lg"
-                >
-                  {(
-                    [
-                      { id: 'ALL', label: `All (${activeScenePackage.totalCuts})` },
-                      { id: 'SPOKEN', label: `Spoken (${roleCounts.spoken})` },
-                      { id: 'REACTIONS', label: `Reactions (${roleCounts.reactions})` },
-                      { id: 'MASTERS', label: `Masters (${roleCounts.masters})` },
-                      { id: 'INSERTS_CUTAWAYS', label: `Inserts & POV (${roleCounts.inserts})` },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setShotRoleFilter(f.id)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                        shotRoleFilter === f.id
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4">
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 cursor-pointer select-none whitespace-nowrap shrink-0">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none whitespace-nowrap shrink-0">
                     <input
                       type="checkbox"
                       checked={compactRenderedShots}
                       onChange={(e) => setCompactRenderedShots(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+                      className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-950 text-[#2d81ff] focus:ring-[#2d81ff]"
                     />
                     <span>Compact Rendered</span>
                   </label>
 
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-300 cursor-pointer select-none whitespace-nowrap shrink-0">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none whitespace-nowrap shrink-0">
                     <input
                       type="checkbox"
                       checked={showRemainingOnly}
                       onChange={(e) => setShowRemainingOnly(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+                      className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-950 text-[#2d81ff] focus:ring-[#2d81ff]"
                     />
-                    <span>Unrendered Only</span>
+                    <span>Unrendered</span>
                   </label>
                 </div>
               </div>
-            </div>
 
-            {filteredShotEntries.length === 0 ? (
-              <div className="bg-[#0f1624] border border-slate-800/90 rounded-xl p-8 text-center space-y-2">
-                <p className="text-sm font-medium text-slate-200">
-                  No shots match the active filter
-                </p>
-                <p className="text-xs text-slate-400">
-                  Clear the shot search or role filter to view all {activeScenePackage.totalCuts}{' '}
-                  cuts in {activeScenePackage.sceneCode}.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShotRoleFilter('ALL');
-                    setShotSearchQuery('');
-                    setShowRemainingOnly(false);
-                  }}
-                  className="mt-1 px-3.5 py-1.5 text-xs font-medium text-indigo-200 bg-indigo-500/15 border border-indigo-500/30 hover:bg-indigo-500/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  Show All Scene Cuts
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredShotEntries.map(({ shot, rawCut, index }) => (
-                  <FlowShotCard
-                    key={shot.shotId}
-                    shot={shot}
-                    rawCut={rawCut}
-                    shotIndex={index}
-                    totalSceneShots={activeScenePackage.totalCuts}
-                    roadmap={activeScenePackage.roadmap}
-                    isCompleted={Boolean(completedShotIds[shot.shotId])}
-                    compactWhenCompleted={compactRenderedShots}
-                    onToggleComplete={handleToggleShotComplete}
-                    onChangeFraming={handleChangeFraming}
-                    onSplitBeat={handleSplitBeat}
-                    onEditShot={handleEditShot}
-                    onInsertShotBelow={handleInsertShotBelow}
-                    onMoveShot={handleMoveShot}
-                    onDeleteShot={handleDeleteShot}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* 04. Offline 720p Dailies -> Premiere Pro -> AME 4K Apple ProRes 422 LT Online Master Guide */}
-          <section
-            id="section-workflow"
-            aria-labelledby="workflow-heading"
-            className="scroll-mt-28 bg-[#0f1624] border border-slate-800/90 rounded-xl overflow-hidden"
-          >
-            <div className="px-4 sm:px-6 py-4 border-b border-slate-800/90">
-              <h2
-                id="workflow-heading"
-                className="font-display text-base font-semibold text-slate-50"
-              >
-                04. Google Flow 720p Dailies → Premiere Pro 24fps Offline → 4K ProRes 422 LT Master
-              </h2>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-800/90 text-xs text-slate-300 leading-relaxed">
-              <div className="p-4 sm:p-6 space-y-1.5">
-                <p className="font-semibold text-slate-100">
-                  Step 1 · Generate 15s 720p Flow Dailies
-                </p>
-                <p>
-                  In Google Flow, select{' '}
-                  <span className="font-mono text-indigo-300">
-                    Omni Flash 1.2 · Video → Ingredients · 16:9 · 15s · 720p
-                  </span>
-                  . Attach the active scene’s sliced{' '}
-                  <span className="font-mono text-indigo-300">@Ingredient</span> PNGs (at most 3 per
-                  shot), paste individual 5-slot cards or the 1-Click Combined Scene Prompt, and
-                  save each MP4 using its exact daily filename (
-                  <span className="font-mono text-slate-200">
-                    {activeScenePackage.sceneCode}_SHOT01.mp4
-                  </span>
-                  ).
-                </p>
-              </div>
-              <div className="p-4 sm:p-6 space-y-1.5">
-                <p className="font-semibold text-slate-100">
-                  Step 2 · Cut Offline in Adobe, Apple FCP, or ArtCraft
-                </p>
-                <p>
-                  Import{' '}
-                  <span className="font-mono text-amber-300">
-                    {activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml
-                  </span>
-                  ,{' '}
-                  <span className="font-mono text-amber-300">
-                    {activeScenePackage.sceneCode}_Apple_FinalCutPro_24fps.fcpxml
-                  </span>
-                  , or{' '}
-                  <span className="font-mono text-amber-300">
-                    {activeScenePackage.sceneCode}_Craft_Interchange_24fps.otio
-                  </span>{' '}
-                  alongside your folder of 15s dailies. Every shot opens pre-trimmed to its 24fps
-                  select window across V1/V2 picture and A1/A2/A3 audio roles.
-                </p>
-              </div>
-              <div className="p-4 sm:p-6 space-y-1.5">
-                <p className="font-semibold text-slate-100">
-                  Step 3 · Online Master in 4K ProRes 422 LT
-                </p>
-                <p>
-                  Because the sequence canvas is pre-configured to{' '}
-                  <span className="font-mono text-amber-300">3840×2160 @ 24.000 fps</span>{' '}
-                  (non-drop), send your locked cut to Adobe Media Encoder and export once in{' '}
-                  <span className="font-semibold text-slate-100">
-                    4K UHD Apple ProRes 422 LT (48 kHz PCM)
-                  </span>{' '}
-                  with Maximum Render Quality enabled.
-                </p>
-              </div>
-            </div>
-          </section>
+              {filteredShotEntries.length === 0 ? (
+                <div className="bg-[#14161c] border border-[#252830] rounded-[6px] p-8 text-center space-y-2">
+                  <p className="text-sm font-medium text-slate-200">
+                    No shots match the active filter
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Clear the search or role filter to view all {activeScenePackage.totalCuts} cuts
+                    in {activeScenePackage.sceneCode}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShotRoleFilter('ALL');
+                      setShotSearchQuery('');
+                      setShowRemainingOnly(false);
+                    }}
+                    className="mt-1 h-7 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Show All Scene Cuts
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredShotEntries.map(({ shot, rawCut, index }) => (
+                    <FlowShotCard
+                      key={shot.shotId}
+                      shot={shot}
+                      rawCut={rawCut}
+                      shotIndex={index}
+                      totalSceneShots={activeScenePackage.totalCuts}
+                      roadmap={activeScenePackage.roadmap}
+                      isCompleted={Boolean(completedShotIds[shot.shotId])}
+                      compactWhenCompleted={compactRenderedShots}
+                      expandAllPrompts={expandAllShotPrompts}
+                      projectTitle={activeProject.projectTitle}
+                      sceneContext={`${activeScenePackage.sceneCode} · ${activeScenePackage.slugline}`}
+                      aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+                      customBubblePresets={activeProject.customBubblePresets ?? []}
+                      onToggleComplete={handleToggleShotComplete}
+                      onChangeFraming={handleChangeFraming}
+                      onSplitBeat={handleSplitBeat}
+                      onEditShot={handleEditShot}
+                      onInsertShotBelow={handleInsertShotBelow}
+                      onMoveShot={handleMoveShot}
+                      onDeleteShot={handleDeleteShot}
+                      onUpsertBubble={handleUpsertBubble}
+                      onDeleteBubble={handleDeleteBubble}
+                      onSaveBubblePreset={handleSaveBubblePreset}
+                      onResetShotBubbles={handleResetShotBubbles}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </main>
       </div>
 
@@ -2520,9 +2632,32 @@ export function App(): React.ReactElement {
         isOpen={refPromptModalState.isOpen}
         initialMode={refPromptModalState.mode}
         initialTargetKey={refPromptModalState.targetKey}
+        activeSceneNumber={clampedSelectedSceneNumber}
         project={activeProject}
         aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
         onClose={() => setRefPromptModalState((s) => ({ ...s, isOpen: false }))}
+        onSaveBubblePreset={handleSaveBubblePreset}
+        onSaveProject={(updatedProj, saveBanner) => {
+          const nextProjects = projects.map((p) =>
+            p.projectId === updatedProj.projectId ? updatedProj : p,
+          );
+          setStudioStatusBanner(saveBanner);
+          commitWorkspaceMutation({
+            nextProjects,
+            actionLabel: `Saved Reference Sheet Bubbles (${updatedProj.projectTitle})`,
+          });
+        }}
+      />
+
+      <StressTestAuditModal
+        isOpen={isStressTestModalOpen}
+        project={activeProject}
+        flowMode={flowMode}
+        onClose={() => setIsStressTestModalOpen(false)}
+        onJumpToScene={(sceneNum) => {
+          setSelectedSceneNumber(sceneNum);
+          setShotSearchQuery('');
+        }}
       />
 
       <SaveSlotsModal
@@ -2557,13 +2692,7 @@ export function App(): React.ReactElement {
         onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
         onExportFullBackup={handleExportFullBackup}
         onImportBackupOrPackJson={handleImportBackupOrPackJson}
-        onExportActivePremiereXml={() =>
-          triggerBrowserDownload(
-            `${activeScenePackage.sceneCode}_Premiere_Dailies_24fps.xml`,
-            buildScenePremiereDailiesXml(activeScenePackage),
-            'application/xml;charset=utf-8',
-          )
-        }
+        onExportActivePremiereXml={() => handleDownloadActiveSceneSuite('adobe_premiere')}
         onExportMasterAssemblyXml={() => handleDownloadMasterAssemblySuite('adobe_premiere')}
         onExecuteCommand={executeCraftCommand}
         onDownloadTextFile={(name, text, mime) => triggerBrowserDownload(name, text, mime)}
@@ -2613,6 +2742,7 @@ export function App(): React.ReactElement {
 
       <CraftHelpModal
         isOpen={isHelpModalOpen}
+        initialTab={helpModalTab}
         isNativeDesktopHost={isNativeDesktopHost}
         activeProjects={projects}
         loadReport={craftLoadReport}

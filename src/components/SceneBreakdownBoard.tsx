@@ -8,7 +8,6 @@ import {
   Download,
   FileCode2,
   FileUp,
-  Layers,
   MapPin,
   Package,
   UserCheck,
@@ -56,7 +55,7 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
   onOpenReferencePromptModal,
 }) => {
   const [openDrawer, setOpenDrawer] = useState<'ALL' | 'CHARACTERS' | 'LOCATIONS' | 'PROPS'>(
-    'ALL',
+    'CHARACTERS',
   );
   const [storedByHandle, setStoredByHandle] = useState<
     Record<string, { record: StoredIngredientBlobRecord; previewUrl: string }>
@@ -240,103 +239,43 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
       id="section-ingredients"
       aria-labelledby="scene-breakdown-heading"
       data-testid="scene-breakdown-board"
-      className="scroll-mt-28 bg-[#0f1624] border border-slate-800/90 rounded-xl overflow-hidden"
+      className="scroll-mt-16 bg-[#14161c] border border-[#252830] rounded-[6px] overflow-hidden"
     >
-      {/* Top Header & 1-Click Reference Sheet Prompt + Code Triggers */}
-      <div className="px-4 sm:px-6 py-4 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-3">
+      {/* Clean Header & Sheet Generator Triggers */}
+      <div className="px-4 py-3 border-b border-[#252830] flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2
-            id="scene-breakdown-heading"
-            className="font-display text-base font-semibold text-slate-50"
-          >
-            01. Visual Scene Breakdown & Persistent @Ingredients Hub ({scenePackage.sceneCode})
+          <h2 id="scene-breakdown-heading" className="text-sm font-semibold text-slate-100">
+            @Ingredients &amp; Reference Sheets · {scenePackage.sceneCode}
           </h2>
           <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-            {breakdown.characters.length} Character(s) · {breakdown.locations.length} Room/POV
-            Plate(s) · {breakdown.propsVehiclesPets.length} Prop/Vehicle/Pet Sheet(s) ·{' '}
-            {attachedInActiveSceneCount}/{scenePackage.activeIngredientsUsed.length} Attached in
-            IndexedDB
+            {attachedInActiveSceneCount}/{scenePackage.activeIngredientsUsed.length} attached ·{' '}
+            {breakdown.characters.length} characters · {breakdown.locations.length} rooms ·{' '}
+            {breakdown.propsVehiclesPets.length} props
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 max-w-full">
+        <div className="flex flex-wrap items-center gap-1.5 max-w-full">
           <button
             type="button"
             onClick={() => onOpenReferencePromptModal('CHARACTER')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors text-left sm:whitespace-nowrap"
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2c303a] rounded-[3px] transition-colors whitespace-nowrap"
           >
-            <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
-            <span>Generate Character Sheet Prompt + Code</span>
+            <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa] shrink-0" />
+            <span>Character Sheet + Code</span>
           </button>
 
           <button
             type="button"
             onClick={() => onOpenReferencePromptModal('SCENE')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors text-left sm:whitespace-nowrap"
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2c303a] rounded-[3px] transition-colors whitespace-nowrap"
           >
             <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>Generate Scene Sheet Prompt + Code</span>
+            <span>Scene &amp; 360° Sheet + Code</span>
           </button>
         </div>
       </div>
 
-      {/* At-a-Glance 5-Column Scene Breakdown Metadata Strip */}
-      <div
-        data-testid="scene-breakdown-header-meta"
-        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-800/90 border-b border-slate-800/90 bg-slate-950/55"
-      >
-        <div className="px-4 py-3 space-y-0.5">
-          <div className="text-[11px] font-medium text-slate-400">INT. / EXT.</div>
-          <div className="text-sm font-mono font-semibold text-indigo-300">
-            {breakdown.header.intExtLabel}
-          </div>
-          <div className="text-[11px] text-slate-500">Camera Space</div>
-        </div>
-
-        <div className="px-4 py-3 space-y-0.5 min-w-0">
-          <div className="text-[11px] font-medium text-slate-400">
-            Primary Location & Sub-Rooms
-          </div>
-          <div className="text-sm font-semibold text-slate-100 truncate">
-            {breakdown.header.primaryLocationName}
-          </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            {breakdown.header.subRooms.length > 0
-              ? breakdown.header.subRooms.join(' · ')
-              : 'Single locked architectural set'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3 space-y-0.5">
-          <div className="text-[11px] font-medium text-slate-400">Time of Day</div>
-          <div className="text-sm font-semibold text-amber-300 font-mono">
-            {breakdown.header.timeOfDay}
-          </div>
-          <div className="text-[11px] text-slate-400">Practical Light Clock</div>
-        </div>
-
-        <div className="px-4 py-3 space-y-0.5 min-w-0">
-          <div className="text-[11px] font-medium text-slate-400">Era / Story Date</div>
-          <div className="text-sm font-semibold text-slate-100 truncate">
-            {breakdown.header.eraStoryDate}
-          </div>
-          <div className="text-[11px] text-slate-400 truncate">{scenePackage.act}</div>
-        </div>
-
-        <div className="col-span-2 sm:col-span-1 px-4 py-3 space-y-0.5 min-w-0">
-          <div className="text-[11px] font-medium text-slate-400">
-            Scene Pacing / Lighting Mood
-          </div>
-          <div className="text-xs font-semibold text-slate-100 truncate">
-            {breakdown.header.pacingLabel}
-          </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            {breakdown.header.lightingMood}
-          </div>
-        </div>
-      </div>
-
-      {/* Single or Batch Ingredient Dropzone + Persistent IndexedDB Storage Bar */}
+      {/* Quiet Drag-and-Drop Ingredient Uploader */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -347,15 +286,14 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
           e.stopPropagation();
           void handleFilesSelected(e.dataTransfer.files);
         }}
-        className="px-4 sm:px-6 py-3.5 bg-slate-950/40 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-3"
+        className="px-4 py-2.5 bg-[#101218] border-b border-[#252830] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
       >
         <div className="space-y-0.5 min-w-0 flex-1">
-          <p className="text-xs font-medium text-slate-200">
-            Drop 1 or 20+ <span className="font-mono text-indigo-300">.pdf</span>,{' '}
-            <span className="font-mono text-indigo-300">.png</span>, or{' '}
-            <span className="font-mono text-indigo-300">.jpg</span> Reference Sheets to auto-crop,
-            hot-swap, and wire across Scenes 1–{project.scenes.length} (persisted as binary Blobs in
-            IndexedDB).
+          <p className="text-xs text-slate-300">
+            Drop <span className="font-mono text-[#60a5fa]">.pdf</span>,{' '}
+            <span className="font-mono text-[#60a5fa]">.png</span>, or{' '}
+            <span className="font-mono text-[#60a5fa]">.jpg</span> sheets to slice &amp; wire
+            across scenes 1–{project.scenes.length}.
           </p>
           {ingestStatus && (
             <p
@@ -382,41 +320,34 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
             type="button"
             disabled={isIngesting}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1.5 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] disabled:opacity-50 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
             <FileUp aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>
-              {isIngesting
-                ? 'Slicing & Auto-Wiring...'
-                : '+ Add Ingredients (Single or Batch)'}
-            </span>
+            <span>{isIngesting ? 'Slicing…' : '+ Upload Sheets'}</span>
           </button>
 
           {attachedInActiveSceneCount > 0 && (
             <button
               type="button"
               onClick={() => void handleDownloadActiveSceneZip()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-100 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2c303a] rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums"
             >
               <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
-              <span>
-                {scenePackage.sceneCode}_Flow_Ingredients.zip ({attachedInActiveSceneCount})
-              </span>
+              <span>Export ZIP ({attachedInActiveSceneCount})</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Interactive Drawer Filter Bar */}
-      <div className="px-4 sm:px-6 py-2.5 bg-[#0c121e] border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2">
+      {/* Category Filter Strip */}
+      <div className="px-4 py-2 bg-[#12141a] border-b border-[#252830] flex flex-wrap items-center justify-between gap-2">
         <div
           role="group"
           aria-label="Filter scene breakdown drawers"
-          className="flex flex-wrap items-center gap-1 p-1 bg-slate-950/90 border border-slate-800 rounded-lg"
+          className="flex flex-wrap items-center gap-1"
         >
           {(
             [
-              { id: 'ALL', label: 'All Scene Drawers' },
               {
                 id: 'CHARACTERS',
                 label: `Characters (${breakdown.characters.length})`,
@@ -427,28 +358,25 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
               },
               {
                 id: 'PROPS',
-                label: `Props, Vehicles & Pets (${breakdown.propsVehiclesPets.length})`,
+                label: `Props & Pets (${breakdown.propsVehiclesPets.length})`,
               },
+              { id: 'ALL', label: 'All' },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setOpenDrawer(tab.id)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+              className={`h-7 px-2.5 text-xs font-medium rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                 openDrawer === tab.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#2d81ff] text-white'
+                  : 'text-slate-400 hover:bg-[#1e1f22] hover:text-slate-200'
               }`}
             >
               {tab.label}
             </button>
           ))}
         </div>
-
-        <span className="text-[11px] text-slate-400 tabular-nums">
-          Low-Memory Sequential PDF Slicer Active ({pdfRenderScale.toFixed(1)}x)
-        </span>
       </div>
 
       {/* Three Visual Scene Breakdown Drawers */}
@@ -517,7 +445,10 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                           </div>
                         )}
 
-                        <div className="min-w-0 space-y-0.5">
+                        <div
+                          title={`${charItem.pdfName} · Page ${charItem.pdfPage} · ${charItem.lookId}`}
+                          className="min-w-0 space-y-0.5"
+                        >
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span className="font-semibold text-slate-100">
                               {charItem.characterName}
@@ -525,13 +456,9 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             <span aria-hidden="true" className="text-slate-600">
                               ·
                             </span>
-                            <span className="font-mono font-semibold text-indigo-300">
+                            <span className="font-mono font-semibold text-[#60a5fa]">
                               {charItem.handle}
                             </span>
-                            <span aria-hidden="true" className="text-slate-600">
-                              ·
-                            </span>
-                            <span className="font-mono text-slate-400">{charItem.lookId}</span>
                             <span aria-hidden="true" className="text-slate-600">
                               ·
                             </span>
@@ -544,13 +471,12 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             >
                               {charItem.status}
                             </span>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              · {charItem.linkedShotIds.length} cuts
+                            </span>
                           </div>
-                          <p className="text-xs text-slate-300 line-clamp-1">
+                          <p className="text-xs text-slate-400 line-clamp-1">
                             {charItem.outfitAndVisualSummary}
-                          </p>
-                          <p className="text-[11px] text-slate-400 font-mono tabular-nums [overflow-wrap:anywhere]">
-                            {charItem.pdfName} · Page {charItem.pdfPage} · Active in{' '}
-                            {charItem.linkedShotIds.length} cut(s)
                           </p>
                         </div>
                       </div>
@@ -639,19 +565,22 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                         </div>
                       )}
 
-                      <div className="min-w-0 space-y-0.5">
+                      <div
+                        title={`${locItem.refId} · ${locItem.pdfName} · Page ${locItem.pdfPage}`}
+                        className="min-w-0 space-y-0.5"
+                      >
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="font-semibold text-slate-100">{locItem.label}</span>
                           <span aria-hidden="true" className="text-slate-600">
                             ·
                           </span>
-                          <span className="font-mono font-semibold text-indigo-300">
+                          <span className="font-mono font-semibold text-[#60a5fa]">
                             {locItem.handle}
                           </span>
                           <span aria-hidden="true" className="text-slate-600">
                             ·
                           </span>
-                          <span className="text-slate-300">{locItem.plateRole}</span>
+                          <span className="text-slate-400">{locItem.plateRole}</span>
                           <span aria-hidden="true" className="text-slate-600">
                             ·
                           </span>
@@ -665,12 +594,8 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             {locItem.status}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-300 line-clamp-1">
+                        <p className="text-xs text-slate-400 line-clamp-1">
                           {locItem.visualDescriptor}
-                        </p>
-                        <p className="text-[11px] text-slate-400 font-mono tabular-nums [overflow-wrap:anywhere]">
-                          {locItem.refId} · {locItem.pdfName} · Page {locItem.pdfPage} · Anchors{' '}
-                          {locItem.linkedShotIds.length} cut(s)
                         </p>
                       </div>
                     </div>
@@ -763,13 +688,16 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                           </div>
                         )}
 
-                        <div className="min-w-0 space-y-0.5">
+                        <div
+                          title={`${propItem.refId} · ${propItem.pdfName} · Page ${propItem.pdfPage}`}
+                          className="min-w-0 space-y-0.5"
+                        >
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span className="font-semibold text-slate-100">{propItem.label}</span>
                             <span aria-hidden="true" className="text-slate-600">
                               ·
                             </span>
-                            <span className="font-mono font-semibold text-indigo-300">
+                            <span className="font-mono font-semibold text-[#60a5fa]">
                               {propItem.handle}
                             </span>
                             <span aria-hidden="true" className="text-slate-600">
@@ -790,22 +718,12 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             </span>
                           </div>
 
-                          <p className="text-[11px] text-slate-400 font-mono tabular-nums [overflow-wrap:anywhere]">
-                            {propItem.refId} · {propItem.pdfName} · Page {propItem.pdfPage}
-                          </p>
-
                           {propItem.linkedSayDogSeeDogBeats.length > 0 && (
-                            <p className="text-xs text-slate-300 [overflow-wrap:anywhere]">
-                              <Layers
-                                aria-hidden="true"
-                                className="inline w-3 h-3 mr-1 text-emerald-300"
-                              />
-                              <span className="font-medium text-slate-200">
-                                Linked &ldquo;Say Dog, See Dog&rdquo; Beats:
-                              </span>{' '}
+                            <p className="text-xs text-slate-400 truncate">
+                              Linked beats:{' '}
                               {propItem.linkedSayDogSeeDogBeats
                                 .slice(0, 4)
-                                .map((b) => `${b.shotId} (${b.shotPurpose})`)
+                                .map((b) => b.shotId)
                                 .join(' · ')}
                             </p>
                           )}

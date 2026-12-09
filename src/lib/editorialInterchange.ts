@@ -11,6 +11,22 @@
 
 import type { CompiledFlowShot, CompiledSceneFlowPackage } from './googleFlowCompiler';
 import { SpeechMode } from './pipelineRules';
+import { escapeXml } from '../utils/exportSafe';
+import {
+  formatFcpxmlRationalTime24,
+  formatSceneStartTimecode24Exact,
+  frames24ToSmpteTimecode,
+  makeOtioRationalTime,
+  makeOtioTimeRange,
+  type RationalTime24,
+} from '../utils/rationalTime';
+
+export type { RationalTime24 };
+export {
+  formatFcpxmlRationalTime24,
+  formatSceneStartTimecode24Exact,
+  frames24ToSmpteTimecode,
+};
 
 export type EditorialNleSuiteId = 'adobe_premiere' | 'apple_fcpxml' | 'craft_otio';
 
@@ -39,11 +55,6 @@ export const EDITORIAL_NLE_SUITES: ReadonlyArray<{
     extension: '.otio',
   },
 ];
-
-export interface RationalTime24 {
-  value: number;
-  rate: 24;
-}
 
 export type EditorialAudioLane = 1 | 2 | 3;
 
@@ -89,57 +100,7 @@ export interface EditorialCompositionModel {
   events: EditorialCompositionEvent[];
 }
 
-export function escapeXmlSafe(raw: string): string {
-  // eslint-disable-next-line no-control-regex
-  const xmlSafeChars = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
-  return xmlSafeChars
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-/**
- * Formats an exact non-drop 24fps scene start timecode:
- * Scene 1 -> `01:00:00:00` (frame 86400), Scene 135 -> `135:00:00:00` (frame 11664000).
- */
-export function formatSceneStartTimecode24Exact(sceneNumber: number): {
-  timecodeString: string;
-  startFrame24: number;
-} {
-  const hrs = Math.max(1, Math.floor(sceneNumber));
-  const hh = hrs < 100 ? String(hrs).padStart(2, '0') : String(hrs);
-  return {
-    timecodeString: `${hh}:00:00:00`,
-    startFrame24: hrs * 3600 * 24,
-  };
-}
-
-/**
- * Converts an integer 24fps frame count to exact non-drop `HH:MM:SS:FF` SMPTE timecode.
- */
-export function frames24ToSmpteTimecode(totalFrames: number): string {
-  const safeFrames = Math.max(0, Math.round(totalFrames));
-  const ff = safeFrames % 24;
-  const totalSeconds = Math.floor(safeFrames / 24);
-  const ss = totalSeconds % 60;
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const mm = totalMinutes % 60;
-  const hh = Math.floor(totalMinutes / 60);
-  const hhStr = hh < 100 ? String(hh).padStart(2, '0') : String(hh);
-  return `${hhStr}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}`;
-}
-
-/**
- * Converts an integer 24fps frame count into an Apple FCPXML rational time aligned to
- * `frameDuration="100/2400s"` (zero floating-point rounding).
- */
-export function formatFcpxmlRationalTime24(frames: number): string {
-  const safeFrames = Math.max(0, Math.round(frames));
-  if (safeFrames === 0) return '0s';
-  return `${safeFrames * 100}/2400s`;
-}
+export const escapeXmlSafe = escapeXml;
 
 function buildRateXml(): string {
   return `<rate><timebase>24</timebase><ntsc>FALSE</ntsc></rate>`;
@@ -668,25 +629,7 @@ ${spineNodesXml}
 // 5. ArtCraft / FilmCraft / EffectCraft & Universal — `OpenTimelineIO` (`.otio`)
 // ============================================================================
 
-function makeOtioRationalTime(value: number): {
-  OTIO_SCHEMA: 'RationalTime.1';
-  value: number;
-  rate: 24;
-} {
-  return {
-    OTIO_SCHEMA: 'RationalTime.1',
-    value,
-    rate: 24,
-  };
-}
-
-function makeOtioTimeRange(startFrames: number, durationFrames: number) {
-  return {
-    OTIO_SCHEMA: 'TimeRange.1',
-    start_time: makeOtioRationalTime(startFrames),
-    duration: makeOtioRationalTime(durationFrames),
-  };
-}
+// OTIO rational time helpers imported from ../utils/rationalTime
 
 function makeOtioGap(frames: number, name = 'Gap') {
   return {

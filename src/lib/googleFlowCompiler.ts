@@ -33,8 +33,20 @@ import {
 import {
   DEFAULT_GOLD_STANDARD_PROJECT_ID,
   buildProjectPhysicalSceneState,
+  hasBubbleCustomizationForScene,
   resolveProjectSceneRoadmap,
 } from './projectOnboarder';
+import {
+  buildBaselineBubblesForScene,
+  buildBaselineBubblesForShot,
+  compileDualShotPrompts,
+} from '../services/dualPromptCompiler';
+import type {
+  BlenderPrevizSections,
+  DualCompiledScenePrompts,
+  PromptBubble,
+  RenderSafetyReport,
+} from '../types/promptBubbles';
 
 export type FlowGenerationMode = 'OMNI_FLASH_15S_720P' | 'VEO_31_8S_EXTEND';
 
@@ -97,6 +109,13 @@ export interface CompiledFlowShot {
   speakerDisplayName: string | null;
   sanitizedSpokenDialogue: string | null;
   screenplayBeatRef: string;
+  // Phase 1 & 2 Dual Compiler & Cascading Prompt Bubbles
+  bubbles: PromptBubble[];
+  compiledFlowPrompt: string;
+  compiledBlenderPrompt: string;
+  blenderSections: BlenderPrevizSections;
+  renderSafetyReport: RenderSafetyReport;
+  hasArtistEdits?: boolean;
 }
 
 export interface CompiledSceneFlowPackage {
@@ -120,6 +139,11 @@ export interface CompiledSceneFlowPackage {
   estimatedEditorialDurationSec: number;
   rawCuts: TheatricalCutDescriptor[];
   shots: CompiledFlowShot[];
+  sceneBubbles: PromptBubble[];
+  hasSceneBubbleEdits?: boolean;
+  combinedFlowScenePrompt: string;
+  combinedBlenderScenePrompt: string;
+  sceneSafetySummary: DualCompiledScenePrompts['sceneSafetySummary'];
 }
 
 export interface GlobalFilmFlowSummary {
@@ -378,7 +402,12 @@ export function compileSceneFlowPackage(
     customStyleNotes?: string;
     cameraLockPreset?: CameraLockPresetId;
     isCustomProject?: boolean;
+    includeRoadmapIngredients?: boolean;
     triggerOptions?: import('./filmLanguageTriggers').DecomposeSceneTriggerOptions;
+    sceneBubbles?: PromptBubble[];
+    shotBubblesByShotId?: Record<string, PromptBubble[]>;
+    sceneBubbleDirtyByScene?: Record<number, boolean>;
+    shotBubbleDirtyByShotId?: Record<string, boolean>;
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
@@ -425,6 +454,16 @@ export function compileSceneFlowPackage(
       shotNumber,
       cutId: `${sceneCode}_SHOT${String(shotNumber).padStart(2, '0')}`,
     };
+  });
+
+  const autoBaselineSceneBubbles = buildBaselineBubblesForScene({
+    sceneNumber,
+    slugline: scene.slugline,
+    era: scene.era,
+    pacingMode: cuts[0]?.scenePacingMode ?? 'STANDARD_DIALOGUE',
+    combinedSceneText: `${scene.establishingBeat} ${scene.stagingActionBeat} ${scene.insertPropDetail}`,
+    freddieWatchAllowed: roadmap.freddieWatchAllowed,
+    isNocturnal: roadmap.isNocturnalFloresHouse,
   });
 
   const usedIngredientsMap = new Map<string, FlowIngredientSpec>();
@@ -623,6 +662,117 @@ export function compileSceneFlowPackage(
         ? cut.shotPurpose.trim()
         : 'THEATRICAL_COVERAGE_BEAT';
 
+    const hasShotEdits = Boolean(
+      options.shotBubbleDirtyByShotId?.[shotId] ||
+        (options.shotBubblesByShotId?.[shotId] &&
+          options.shotBubblesByShotId[shotId].length > 0),
+    );
+    const hasSceneEdits = Boolean(
+      options.sceneBubbleDirtyByScene?.[sceneNumber] ||
+        (options.sceneBubbles && options.sceneBubbles.length > 0),
+    );
+
+    const shotSpecificBubbles =
+      cut.bubbles && cut.bubbles.length > 0
+        ? cut.bubbles
+        : hasShotEdits
+          ? options.shotBubblesByShotId?.[shotId]
+          : undefined;
+
+    let mergedSceneOverlayBubbles: PromptBubble[] | undefined;
+    if (!shotSpecificBubbles && hasSceneEdits && options.sceneBubbles) {
+      const shotBaseline = buildBaselineBubblesForShot({
+        sceneNumber,
+        slugline: scene.slugline,
+        era: scene.era,
+        visualStylePreset: options.visualStylePreset ?? 'GHIBLI_1980S_2D_CEL_GOUACHE',
+        cameraLockPreset: options.cameraLockPreset ?? 'LOCKED_2D_MULTIPLANE',
+        pacingMode: cut.scenePacingMode,
+        lensMm: cut.lensMm,
+        speechMode: cut.speechMode,
+        closedMouthOnVoiceover: isVoClosedMouth,
+        isChairFreePov: cut.isChairFreePov,
+        painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
+        freddieWatchAllowed: roadmap.freddieWatchAllowed,
+        hasFreddieInShot: Boolean(characterIngredient?.characterKey?.startsWith('freddie_')),
+        characterHandle: characterIngredient?.handle ?? null,
+        sceneHandles: sceneIngredients.map((s) => s.handle),
+        combinedSceneText: `${cut.title} ${settleClean} ${coreClean}`,
+        isNocturnal: roadmap.isNocturnalFloresHouse,
+      });
+      const sceneBubbleMap = new Map(options.sceneBubbles.map((b) => [b.id, b]));
+      const removedBaselineIds = new Set(
+        autoBaselineSceneBubbles
+          .filter((b) => !sceneBubbleMap.has(b.id))
+          .map((b) => b.id),
+      );
+      const merged: PromptBubble[] = [];
+      const seenIds = new Set<string>();
+      for (const b of shotBaseline) {
+        if (removedBaselineIds.has(b.id)) continue;
+        const nextB = sceneBubbleMap.get(b.id) ?? b;
+        merged.push(nextB);
+        seenIds.add(nextB.id);
+      }
+      for (const sb of options.sceneBubbles) {
+        if (!seenIds.has(sb.id)) {
+          merged.push(sb);
+          seenIds.add(sb.id);
+        }
+      }
+      mergedSceneOverlayBubbles = merged;
+    }
+
+    const ensembleCastLabels = roadmap.characterIngredients
+      .filter((c) => c.handle !== characterIngredient?.handle)
+      .map((c) => c.label.split('—')[0].trim());
+
+    const dualResult = compileDualShotPrompts({
+      shotId,
+      sceneNumber,
+      shotNumber: cut.shotNumber,
+      title: cut.title,
+      slugline: scene.slugline,
+      era: scene.era,
+      locationName: primaryRoom.label,
+      visualStylePreset: options.visualStylePreset ?? 'GHIBLI_1980S_2D_CEL_GOUACHE',
+      cameraLockPreset: options.cameraLockPreset ?? 'LOCKED_2D_MULTIPLANE',
+      customStyleNotes: options.customStyleNotes,
+      flowMode,
+      durationSec: editorialDurationSec,
+      lensMm: cut.lensMm,
+      shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
+      compositionLabel: COMPOSITION_LABELS[cut.composition],
+      trackRole: cut.trackRole,
+      characterHandle: characterIngredient?.handle ?? null,
+      characterLabel: characterIngredient?.label ?? null,
+      characterVisualDescriptor: characterIngredient?.visualDescriptor ?? null,
+      sceneHandles: sceneIngredients.map((s) => s.handle),
+      sceneLabels: sceneIngredients.map((s) => s.label),
+      ensembleCastLabels:
+        allHandles.length >= 3 || roadmap.characterIngredients.length >= 3
+          ? ensembleCastLabels
+          : undefined,
+      settleBeat0to2s: settleClean,
+      coreActionBeat2to13s: coreClean,
+      landingHold13to15s: holdClean,
+      speechMode: cut.speechMode,
+      speakerDisplayName: speakerName ?? (voiceoverSpeakerName ?? null),
+      spokenDialogue: sanitizedSpoken ?? cut.spokenLine ?? null,
+      dialogueTone: cut.dialogueTone ?? null,
+      closedMouthOnVoiceover: isVoClosedMouth,
+      voiceoverEditorialLine,
+      isChairFreePov: cut.isChairFreePov,
+      painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
+      eyelineLock: cut.eyelineLock ?? null,
+      freddieWatchAllowed: roadmap.freddieWatchAllowed,
+      hasFreddieInShot: Boolean(characterIngredient?.characterKey?.startsWith('freddie_')),
+      isNocturnal: roadmap.isNocturnalFloresHouse,
+      pacingMode: cut.scenePacingMode,
+      bubbles: shotSpecificBubbles ?? mergedSceneOverlayBubbles,
+      hasArtistEdits: hasShotEdits || hasSceneEdits,
+    });
+
     return {
       sceneNumber,
       shotNumber: cut.shotNumber,
@@ -669,11 +819,65 @@ export function compileSceneFlowPackage(
       speakerDisplayName: speakerName,
       sanitizedSpokenDialogue: sanitizedSpoken,
       screenplayBeatRef: cut.screenplayBeatRef,
+      bubbles: dualResult.bubbles,
+      compiledFlowPrompt: dualResult.compiledFlowPrompt,
+      compiledBlenderPrompt: dualResult.compiledBlenderPrompt,
+      blenderSections: dualResult.blenderSections,
+      renderSafetyReport: dualResult.renderSafetyReport,
+      hasArtistEdits: hasShotEdits,
     };
   });
 
   const editorialLens = shots[0]?.editorialLens ?? 'JUNO';
   const scenePacingMode = shots[0]?.scenePacingMode ?? 'STANDARD_DIALOGUE';
+
+  if (options.includeRoadmapIngredients) {
+    for (const rIng of roadmap.allSceneIngredients) {
+      if (!usedIngredientsMap.has(rIng.handle)) {
+        usedIngredientsMap.set(rIng.handle, rIng);
+      }
+    }
+  }
+
+  const hasExplicitSceneDirty = Boolean(options.sceneBubbleDirtyByScene?.[sceneNumber]);
+  const sceneBubbles =
+    hasExplicitSceneDirty && Array.isArray(options.sceneBubbles)
+      ? options.sceneBubbles
+      : options.sceneBubbles && options.sceneBubbles.length > 0
+        ? options.sceneBubbles
+        : scene.bubbles && scene.bubbles.length > 0
+          ? scene.bubbles
+          : autoBaselineSceneBubbles;
+
+  const safeShots = shots.filter((s) => s.renderSafetyReport.isRenderSafe).length;
+  const splitWarningsCount = shots.filter(
+    (s) => s.renderSafetyReport.needsMultiClipSplit,
+  ).length;
+  const totalAutoFixes = shots.reduce(
+    (sum, s) => sum + s.renderSafetyReport.autoFixedRules.length,
+    0,
+  );
+  const hasBlockers = shots.some((s) =>
+    s.renderSafetyReport.issues.some((i) => i.severity === 'blocker'),
+  );
+
+  const combinedFlowScenePrompt = [
+    `RENDER-SAFE GOOGLE FLOW SCENE PACK — ${sceneCode} (${scene.slugline})`,
+    `Title: ${scene.title} · Era: ${scene.era} · Shots: ${shots.length} · Safe: ${safeShots}/${shots.length}`,
+    '',
+    ...shots.flatMap((sh) => [`=== ${sh.shotId} ===`, sh.compiledFlowPrompt, '']),
+  ].join('\n');
+
+  const combinedBlenderScenePrompt = [
+    `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneCode} (${scene.slugline})`,
+    `FPS: 24.000 NDF · Shots: ${shots.length} · Low-Poly Greybox + Mannequin Rigs`,
+    '',
+    ...shots.flatMap((sh) => [
+      `=== ${sh.shotId} [3D PREVIZ] ===`,
+      sh.compiledBlenderPrompt,
+      '',
+    ]),
+  ].join('\n');
 
   return {
     version: '2.0.0',
@@ -696,6 +900,17 @@ export function compileSceneFlowPackage(
     estimatedEditorialDurationSec: Number(totalEditorialSec.toFixed(2)),
     rawCuts: cuts,
     shots,
+    sceneBubbles,
+    hasSceneBubbleEdits: Boolean(options.sceneBubbleDirtyByScene?.[sceneNumber]),
+    combinedFlowScenePrompt,
+    combinedBlenderScenePrompt,
+    sceneSafetySummary: {
+      totalShots: shots.length,
+      safeShots,
+      splitWarningsCount,
+      totalAutoFixes,
+      hasBlockers,
+    },
   };
 }
 
@@ -812,9 +1027,15 @@ export function compileProjectSceneFlowPackage(
 ): CompiledSceneFlowPackage {
   const isGoldStandard =
     project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
+  const hasBubbleCustomization = hasBubbleCustomizationForScene(project, sceneNumber);
+
+  const projectSceneBubbles =
+    project.scenePromptBubblesByScene?.[sceneNumber] ??
+    project.scenes.find((s) => s.sceneNumber === sceneNumber)?.bubbles;
 
   if (
     isGoldStandard &&
+    !hasBubbleCustomization &&
     project.visualStylePreset === 'GHIBLI_1980S_2D_CEL_GOUACHE' &&
     project.cameraLockPreset === 'LOCKED_2D_MULTIPLANE' &&
     !project.customStyleNotes
@@ -823,6 +1044,10 @@ export function compileProjectSceneFlowPackage(
       flowMode: options.flowMode,
       customFountainBeats: project.customFountainBeatsByScene[sceneNumber],
       customDirectorCuts: project.sceneShotOverrides[sceneNumber],
+      sceneBubbles: projectSceneBubbles,
+      shotBubblesByShotId: project.shotPromptBubblesByShotId,
+      sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
+      shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
     });
   }
 
@@ -836,11 +1061,18 @@ export function compileProjectSceneFlowPackage(
   if (isGoldStandard) {
     return compileSceneFlowPackage(scene.sceneNumber, {
       flowMode: options.flowMode,
+      customScene: hasBubbleCustomization ? scene : undefined,
+      customRoadmap: hasBubbleCustomization ? roadmap : undefined,
+      includeRoadmapIngredients: hasBubbleCustomization,
       customFountainBeats: project.customFountainBeatsByScene[scene.sceneNumber],
       customDirectorCuts: project.sceneShotOverrides[scene.sceneNumber],
       visualStylePreset: project.visualStylePreset,
       customStyleNotes: project.customStyleNotes,
       cameraLockPreset: project.cameraLockPreset,
+      sceneBubbles: projectSceneBubbles,
+      shotBubblesByShotId: project.shotPromptBubblesByShotId,
+      sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
+      shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
     });
   }
 
@@ -851,12 +1083,17 @@ export function compileProjectSceneFlowPackage(
     flowMode: options.flowMode,
     customScene: scene,
     customRoadmap: roadmap,
+    includeRoadmapIngredients: hasBubbleCustomization,
     customFountainBeats: project.customFountainBeatsByScene[scene.sceneNumber],
     customDirectorCuts: project.sceneShotOverrides[scene.sceneNumber],
     visualStylePreset: project.visualStylePreset,
     customStyleNotes: project.customStyleNotes,
     cameraLockPreset: project.cameraLockPreset,
     isCustomProject: true,
+    sceneBubbles: projectSceneBubbles,
+    shotBubblesByShotId: project.shotPromptBubblesByShotId,
+    sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
+    shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
     triggerOptions: {
       isCustomProject: true,
       customPhysicalState: physicalState,
@@ -1010,7 +1247,10 @@ export function compileCombinedSceneFlowPrompt(
         `PREMIERE A2 VOICEOVER REFERENCE (KEEP MOUTH CLOSED IN FLOW): ${shot.voiceoverSpeakerName ?? 'Narrator'} VO: ${shot.voiceoverEditorialLine}`,
       );
     }
-    lines.push(shot.veoBase8sPrompt ?? shot.flowPrompt);
+    lines.push(
+      shot.veoBase8sPrompt ??
+        (pkg.hasSceneBubbleEdits || shot.hasArtistEdits ? shot.compiledFlowPrompt : shot.flowPrompt),
+    );
     if (shot.veoExtend7sPrompt) {
       lines.push(shot.veoExtend7sPrompt);
     }

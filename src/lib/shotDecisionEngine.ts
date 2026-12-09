@@ -45,6 +45,7 @@ import {
   getPhysicalSceneState,
   splitDialogueBy12SecondRule,
 } from './filmLanguageTriggers';
+import type { PromptBubble } from '../types/promptBubbles';
 
 export {
   ALL_12_FILM_LANGUAGE_TRIGGER_IDS,
@@ -3128,6 +3129,8 @@ export interface TheatricalCutDescriptor {
   transitionLockNote: string | null;
   isDirectorOverride?: boolean;
   customFlowPromptText?: string | null;
+  dialogueTone?: string | null;
+  bubbles?: PromptBubble[];
 }
 
 /**

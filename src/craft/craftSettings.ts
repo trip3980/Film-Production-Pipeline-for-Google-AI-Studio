@@ -6,6 +6,7 @@ import {
   openStudioIndexedDb,
 } from '../lib/saveSlotStore';
 import { saveStudioPreferences } from '../lib/studioSettingsStore';
+import { parseJsonSafe } from '../utils/exportSafe';
 
 /**
  * Mirrors `storytold/craft-libs` (`craft-settings`, `craft-atomic`, `craft-flags`):
@@ -412,7 +413,7 @@ export async function loadCraftSettingsWithReport(
     const bakRaw = await driver.readBak();
     if (bakRaw && bakRaw.trim() !== '') {
       try {
-        const parsedBak: unknown = JSON.parse(bakRaw);
+        const parsedBak = parseJsonSafe<unknown>(bakRaw);
         const { settings, repairedSections } = validateAndRepairCraftSettings(parsedBak);
         await driver.writePrimary(JSON.stringify(settings, null, 2));
         return {
@@ -450,7 +451,7 @@ export async function loadCraftSettingsWithReport(
 
   // Attempt parsing primary payload
   try {
-    const parsedPrimary: unknown = JSON.parse(primaryRaw);
+    const parsedPrimary = parseJsonSafe<unknown>(primaryRaw);
     const { settings, repairedSections } = validateAndRepairCraftSettings(parsedPrimary);
     if (repairedSections.length > 0) {
       await driver.writePrimary(JSON.stringify(settings, null, 2));
@@ -485,7 +486,7 @@ export async function loadCraftSettingsWithReport(
     const bakRaw = await driver.readBak();
     if (bakRaw && bakRaw.trim() !== '') {
       try {
-        const parsedBak: unknown = JSON.parse(bakRaw);
+        const parsedBak = parseJsonSafe<unknown>(bakRaw);
         const { settings, repairedSections } = validateAndRepairCraftSettings(parsedBak);
         await driver.writePrimary(JSON.stringify(settings, null, 2));
         return {
@@ -539,7 +540,7 @@ export async function saveCraftSettingsAtomically(
   const currentPrimary = await driver.readPrimary();
   if (currentPrimary && currentPrimary.trim() !== '') {
     try {
-      JSON.parse(currentPrimary);
+      parseJsonSafe<unknown>(currentPrimary);
       await driver.writeBak(currentPrimary);
     } catch {
       // Never overwrite a good `.bak` with an unreadable primary

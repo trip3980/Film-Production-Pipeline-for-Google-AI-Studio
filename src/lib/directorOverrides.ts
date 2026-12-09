@@ -16,6 +16,7 @@ import {
   type TheatricalCutDescriptor,
   type TheatricalCutRole,
 } from './shotDecisionEngine';
+import { parseJsonSafe } from '../utils/exportSafe';
 
 export const DIRECTOR_OVERRIDES_STORAGE_KEY = 'open_reel_flow_v2_director_overrides';
 
@@ -742,7 +743,7 @@ export function loadDirectorOverridesFromStorage(
     if (!store) return {};
     const raw = store.getItem(DIRECTOR_OVERRIDES_STORAGE_KEY);
     if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
+    const parsed = parseJsonSafe<unknown>(raw);
     return sanitizeDirectorOverridesMap(parsed, 999);
   } catch {
     return {};

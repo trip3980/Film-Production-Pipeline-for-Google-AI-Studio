@@ -41,6 +41,12 @@ export interface CraftDocInspectSnapshot {
   selectedSceneCuts: number;
   totalFilmCuts: number;
   flowMode: FlowGenerationMode;
+  customBubblePresetsCount?: number;
+  activeSceneSafety?: {
+    isDisciplined: boolean;
+    violationCount: number;
+    blockerCount: number;
+  };
 }
 
 export interface CraftUiInspectSnapshot {
@@ -61,7 +67,8 @@ export interface CraftUiInspectSnapshot {
     | 'save_slots'
     | 'add_shot'
     | 'ref_sheet_prompt'
-    | 'fountain_scene';
+    | 'fountain_scene'
+    | 'stress_test_audit';
   settingsLoadStatus: CraftSettingsLoadStatus;
 }
 
@@ -83,6 +90,7 @@ export interface FlowCraftWebApi {
 declare global {
   interface Window {
     flowcraft?: FlowCraftWebApi;
+    flowStudio?: FlowCraftWebApi;
   }
 }
 
@@ -235,6 +243,7 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
   }
 
   window.flowcraft = api;
+  window.flowStudio = api;
 
   const onParentMessage = (event: MessageEvent) => {
     if (bindings.hostFlags.hostMode !== 'parent') return;
@@ -289,5 +298,30 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
     if (window.flowcraft === api) {
       delete window.flowcraft;
     }
+    if (window.flowStudio === api) {
+      delete window.flowStudio;
+    }
   };
+}
+
+/**
+ * Emits a `craft-web-host` outbound `postMessage` notification when running inside
+ * `?host=parent` iframe mode so parent host apps can mirror or intercept saved exports.
+ */
+export function notifyParentHostSave(
+  hostFlags: CraftHostUrlFlags,
+  payload: { filename: string; mimeType: string; byteLength: number },
+): void {
+  if (hostFlags.hostMode !== 'parent' || typeof window === 'undefined' || window.parent === window) {
+    return;
+  }
+  window.parent.postMessage(
+    {
+      jsonrpc: '2.0',
+      namespace: 'craft-web-api',
+      method: 'host.exportSaved',
+      params: payload,
+    },
+    '*',
+  );
 }

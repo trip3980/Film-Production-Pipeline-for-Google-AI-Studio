@@ -28,6 +28,11 @@ import type { CompiledFlowShot } from '../lib/googleFlowCompiler';
 import { SpeechMode } from '../lib/pipelineRules';
 import type { ChronologicalSceneRoadmap } from '../lib/sceneAutoResolver';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
+import type { PromptBubble } from '../types/promptBubbles';
+import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
+import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
+
+type ShotPromptViewTab = 'flow' | 'blender' | 'split';
 
 interface FlowShotCardProps {
   shot: CompiledFlowShot;
@@ -37,6 +42,11 @@ interface FlowShotCardProps {
   roadmap: ChronologicalSceneRoadmap;
   isCompleted: boolean;
   compactWhenCompleted?: boolean;
+  expandAllPrompts?: boolean;
+  projectTitle?: string;
+  sceneContext?: string;
+  aiModelsEnabled?: boolean;
+  customBubblePresets?: PromptBubble[];
   onToggleComplete: (shotId: string) => void;
   onChangeFraming: (shotIndex: number, presetId: DirectorFramingPresetId) => void;
   onSplitBeat: (shotIndex: number) => void;
@@ -44,6 +54,10 @@ interface FlowShotCardProps {
   onInsertShotBelow: (afterShotIndex: number, params: InsertDirectorShotParams) => void;
   onMoveShot: (shotIndex: number, direction: 'UP' | 'DOWN') => void;
   onDeleteShot: (shotIndex: number) => void;
+  onUpsertBubble?: (shotId: string, bubble: PromptBubble, scope: BubbleEditScope) => void;
+  onDeleteBubble?: (shotId: string, bubbleId: string, scope: BubbleEditScope) => void;
+  onSaveBubblePreset?: (bubble: PromptBubble) => void;
+  onResetShotBubbles?: (shotId: string) => void;
 }
 
 interface ParsedPromptSlot {
@@ -91,6 +105,11 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   roadmap,
   isCompleted,
   compactWhenCompleted = false,
+  expandAllPrompts = false,
+  projectTitle = 'The Me Inside of Me',
+  sceneContext = '',
+  aiModelsEnabled = true,
+  customBubblePresets = [],
   onToggleComplete,
   onChangeFraming,
   onSplitBeat,
@@ -98,11 +117,17 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   onInsertShotBelow,
   onMoveShot,
   onDeleteShot,
+  onUpsertBubble,
+  onDeleteBubble,
+  onSaveBubblePreset,
+  onResetShotBubbles,
 }) => {
-  const [copiedKey, setCopiedKey] = useState<'prompt' | 'filename' | 'extend' | string | null>(
-    null,
-  );
+  const [copiedKey, setCopiedKey] = useState<
+    'prompt' | 'blender' | 'blender_scene' | 'blender_rig' | 'blender_cam' | 'filename' | 'extend' | string | null
+  >(null);
   const [activeDrawer, setActiveDrawer] = useState<'EDIT' | 'INSERT' | null>(null);
+  const [promptViewTab, setPromptViewTab] = useState<ShotPromptViewTab>('flow');
+  const [showPromptDetails, setShowPromptDetails] = useState<boolean>(false);
   const [showRawPrompt, setShowRawPrompt] = useState<boolean>(false);
   const [expandedWhenCompact, setExpandedWhenCompact] = useState<boolean>(false);
 
@@ -231,7 +256,8 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const checkboxId = `done-check-${shot.shotId}`;
   const currentFramingPreset = inferFramingPresetFromCut(rawCut);
   const allRoomSheets = [roadmap.primarySceneIngredient, ...roadmap.subRoomSceneIngredients];
-  const activePrimaryPrompt = shot.veoBase8sPrompt ?? shot.flowPrompt;
+  const activePrimaryPrompt = shot.veoBase8sPrompt ?? shot.compiledFlowPrompt ?? shot.flowPrompt;
+  const activeBlenderPrompt = shot.compiledBlenderPrompt;
 
   const parsedSlots = useMemo(
     () => parseFiveSlotPromptLines(activePrimaryPrompt),
@@ -252,18 +278,23 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
 
   const isCollapsedCompleted = isCompleted && compactWhenCompleted && !expandedWhenCompact;
 
-  const audioRoutingSummary =
+  const audioRoutingShort =
     shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && shot.sanitizedSpokenDialogue
-      ? `Premiere A1 Lip-Sync (${shot.speakerDisplayName ?? 'Speaker'})`
+      ? `A1 Lip-Sync (${shot.speakerDisplayName ?? 'Speaker'})`
       : shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine
-        ? 'Premiere A2 Voiceover (Mouth Closed)'
-        : 'Premiere A3 Diegetic Room Tone Only';
+        ? 'A2 Voiceover'
+        : 'A3 Room Tone';
+
+  const cameraSlot = parsedSlots.find((s) => s.slotLabel.startsWith('CAMERA'));
+  const actionSlot = parsedSlots.find((s) => s.slotLabel.startsWith('ACTION'));
+  const audioSlot = parsedSlots.find((s) => s.slotLabel.startsWith('AUDIO'));
+  const isPromptExpanded = expandAllPrompts || showPromptDetails;
 
   if (isCollapsedCompleted) {
     return (
       <article
         aria-label={`Shot ${padShot}: ${shot.title}`}
-        className="bg-emerald-950/25 border border-emerald-500/40 rounded-xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3"
+        className="bg-emerald-950/20 border border-emerald-500/35 rounded-[6px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
       >
         <div className="min-w-0 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-mono font-semibold text-emerald-300">Shot {padShot}</span>
@@ -275,27 +306,33 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             ·
           </span>
           <span className="font-medium text-slate-100 truncate max-w-md">{shot.title}</span>
-          <span aria-hidden="true" className="text-slate-600">
-            ·
-          </span>
-          <span className="font-mono text-indigo-300">{shot.allHandles.join(' ')}</span>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void copyToClipboard('prompt', activePrimaryPrompt)}
             aria-label={`Copy Flow Prompt for ${shot.shotId}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900/90 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] border border-[#2c303a] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
-            <Copy aria-hidden="true" className="w-3.5 h-3.5 text-indigo-300" />
-            <span>{copiedKey === 'prompt' ? 'Copied' : 'Copy Prompt'}</span>
+            <Copy aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa]" />
+            <span>{copiedKey === 'prompt' ? 'Copied Flow' : 'Copy Flow Prompt'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void copyToClipboard('blender', activeBlenderPrompt)}
+            aria-label={`Copy Blender + Higgsfield 3D Previz for ${shot.shotId}`}
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] border border-[#2c303a] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Copy aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+            <span>{copiedKey === 'blender' ? 'Copied 3D' : 'Copy Blender + Higgsfield'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setExpandedWhenCompact(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
           >
             <span>Expand</span>
             <ChevronDown aria-hidden="true" className="w-3.5 h-3.5" />
@@ -303,14 +340,14 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
 
           <label
             htmlFor={checkboxId}
-            className="inline-flex items-center gap-2 pl-1 text-xs font-medium text-emerald-300 cursor-pointer select-none whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 pl-1 text-xs font-medium text-emerald-300 cursor-pointer select-none whitespace-nowrap shrink-0"
           >
             <input
               id={checkboxId}
               type="checkbox"
               checked={isCompleted}
               onChange={() => onToggleComplete(shot.shotId)}
-              className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+              className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-950 text-[#2d81ff] focus:ring-[#2d81ff]"
             />
             <span>Rendered</span>
           </label>
@@ -322,95 +359,65 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   return (
     <article
       aria-label={`Shot ${padShot}: ${shot.title}`}
-      className={`border rounded-xl transition-colors overflow-hidden ${
+      className={`border rounded-[6px] transition-colors overflow-hidden ${
         isCompleted
-          ? 'border-emerald-500/45 bg-emerald-950/15'
-          : 'border-slate-800/90 bg-[#0f1624]'
+          ? 'border-emerald-500/40 bg-emerald-950/10'
+          : 'border-[#252830] bg-[#14161c]'
       }`}
     >
-      {/* Shot Header Bar */}
-      <div className="px-4 sm:px-6 py-4 border-b border-slate-800/90 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1 flex-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-            <span className="font-mono font-semibold text-amber-300 text-sm">
-              Shot {padShot}
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span className="font-mono font-medium text-slate-200">{shot.dailyFilename}</span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>
-              {shot.lensMm} · {shot.compositionLabel}
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
+      {/* Calm ArtCraft Shot Header */}
+      <div className="px-4 py-3 border-b border-[#252830] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="min-w-0 space-y-0.5 sm:flex-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-slate-400 tabular-nums">
+            <span className="font-mono font-semibold text-amber-300">Shot {padShot}</span>
+            <button
+              type="button"
+              onClick={() => void copyToClipboard('filename', shot.dailyFilename)}
+              aria-label={`Copy Daily Filename ${shot.dailyFilename}`}
+              title={`Click to copy filename: ${shot.dailyFilename}`}
+              className="inline-flex items-center gap-1 font-mono text-slate-300 hover:text-white transition-colors"
+            >
+              <span>
+                {copiedKey === 'filename' ? `Copied ${shot.dailyFilename}` : shot.dailyFilename}
+              </span>
+              {copiedKey === 'filename' ? (
+                <Check aria-hidden="true" className="w-3 h-3 text-emerald-400" />
+              ) : (
+                <Copy aria-hidden="true" className="w-3 h-3 text-slate-500" />
+              )}
+            </button>
+            <span>{shot.lensMm}</span>
             <span className={shot.trackRole === 'V2_CUTAWAY' ? 'text-amber-300/90' : ''}>
-              {shot.trackRole === 'V2_CUTAWAY' ? 'Premiere V2 Cutaway' : 'Premiere V1 Primary'}
+              {shot.trackRole === 'V2_CUTAWAY' ? 'V2 Cutaway' : 'V1'}
             </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>{audioRoutingSummary}</span>
+            <span>{audioRoutingShort}</span>
             {shot.isDirectorOverride && (
-              <>
-                <span aria-hidden="true" className="text-slate-600">
-                  ·
-                </span>
-                <span className="font-semibold text-indigo-300">Director Markup</span>
-              </>
+              <span className="font-medium text-[#60a5fa]">Edited</span>
             )}
           </div>
 
-          <h3 className="text-sm sm:text-[15px] font-semibold text-slate-50 break-words">
-            {shot.title}
-          </h3>
-
-          {/* 12-Trigger Film-Language Purpose Metadata (Zero-Pill Unboxed Text) */}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-mono font-medium text-indigo-300 break-all sm:break-normal">
-              {shot.shotPurpose}
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h3 className="text-[14px] font-semibold text-slate-100 break-words">{shot.title}</h3>
+            <span
+              title={shot.shotPurpose}
+              className="text-[11px] text-slate-400 truncate max-w-full"
+            >
+              — {shot.triggerLabel}
             </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>{shot.triggerLabel}</span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 max-w-full">
-          <button
-            type="button"
-            onClick={() => void copyToClipboard('filename', shot.dailyFilename)}
-            aria-label={`Copy Daily Filename ${shot.dailyFilename}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700/80 rounded-lg transition-colors max-w-full min-w-0 font-mono"
-          >
-            {copiedKey === 'filename' ? (
-              <>
-                <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="truncate">Copied Filename</span>
-              </>
-            ) : (
-              <>
-                <Copy aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">Copy {shot.dailyFilename}</span>
-              </>
-            )}
-          </button>
-
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void copyToClipboard('prompt', activePrimaryPrompt)}
             aria-label={`Copy Flow Prompt for ${shot.shotId}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2d81ff]"
           >
             {copiedKey === 'prompt' ? (
               <>
-                <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Copied Flow Prompt</span>
+                <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-200" />
+                <span>Copied Flow</span>
               </>
             ) : (
               <>
@@ -420,11 +427,30 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             )}
           </button>
 
+          <button
+            type="button"
+            onClick={() => void copyToClipboard('blender', activeBlenderPrompt)}
+            aria-label={`Copy Blender + Higgsfield 3D Previz for ${shot.shotId}`}
+            className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-amber-200 bg-[#1e1f22] hover:bg-[#252830] border border-amber-400/35 rounded-[3px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            {copiedKey === 'blender' ? (
+              <>
+                <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Copied 3D</span>
+              </>
+            ) : (
+              <>
+                <Copy aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
+                <span>Copy Blender + Higgsfield</span>
+              </>
+            )}
+          </button>
+
           {isCompleted && compactWhenCompleted && expandedWhenCompact && (
             <button
               type="button"
               onClick={() => setExpandedWhenCompact(false)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               <span>Collapse</span>
               <ChevronUp aria-hidden="true" className="w-3.5 h-3.5" />
@@ -433,7 +459,7 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
 
           <label
             htmlFor={checkboxId}
-            className={`inline-flex items-center gap-2 pl-1.5 text-xs font-medium cursor-pointer select-none whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 pl-1 text-xs font-medium cursor-pointer select-none whitespace-nowrap shrink-0 ${
               isCompleted ? 'text-emerald-300' : 'text-slate-300'
             }`}
           >
@@ -442,46 +468,68 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
               type="checkbox"
               checked={isCompleted}
               onChange={() => onToggleComplete(shot.shotId)}
-              className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+              className="w-3.5 h-3.5 rounded border-slate-700 bg-slate-950 text-[#2d81ff] focus:ring-[#2d81ff]"
             />
             <span>Rendered</span>
           </label>
         </div>
       </div>
 
-      {/* Premiere A2 Voiceover Closed-Mouth Editorial Strip (only when (V.O.) is active) */}
+      {/* Cascading Prompt Bubbles Strip (Click any pill to edit Prompt + Description) */}
+      {onUpsertBubble && (
+        <div className="px-4 py-2 bg-[#101218] border-b border-[#252830]">
+          <CascadingBubbleBar
+            scopeLabel="Shot Bubbles"
+            defaultScope="shot"
+            allowScopeSwitch
+            compact
+            bubbles={shot.bubbles}
+            hasArtistEdits={shot.hasArtistEdits}
+            customPresets={customBubblePresets}
+            projectTitle={projectTitle}
+            sceneContext={sceneContext || `${shot.shotId} · ${shot.title}`}
+            aiModelsEnabled={aiModelsEnabled}
+            onAddOrUpdateBubble={(b, scope) => onUpsertBubble(shot.shotId, b, scope)}
+            onDeleteBubble={(bubbleId, scope) =>
+              onDeleteBubble?.(shot.shotId, bubbleId, scope)
+            }
+            onSavePreset={(b) => onSaveBubblePreset?.(b)}
+            onResetToAutoBubbles={() => onResetShotBubbles?.(shot.shotId)}
+          />
+        </div>
+      )}
+
+      {/* Premiere A2 Voiceover Strip (only when active) */}
       {shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine && (
-        <div className="px-4 sm:px-6 py-2.5 bg-amber-950/35 border-b border-slate-800/90 text-xs text-amber-100/95 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-2 bg-amber-950/30 border-b border-[#252830] text-xs text-amber-100/95 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 break-words">
             <span className="font-semibold text-amber-300">
-              Premiere A2 Voiceover (Mouth Closed in Flow):
+              A2 Voiceover ({shot.voiceoverSpeakerName ?? 'Freddie Flores'}):
             </span>{' '}
-            <span className="font-medium text-slate-100">
-              {shot.voiceoverSpeakerName ?? 'Freddie Flores'} (V.O.)
-            </span>{' '}
-            — {shot.voiceoverEditorialLine}
+            {shot.voiceoverEditorialLine}
           </div>
-          <span className="font-mono text-[11px] text-amber-300/90 break-words">
-            AUDIO slot locked to No spoken dialogue
+          <span className="font-mono text-[11px] text-amber-300/80 shrink-0">
+            Mouth closed in Flow
           </span>
         </div>
       )}
 
-      {/* The "3 Things" Grid: 1. Character Sheet | 2. Scene/Prop Sheet(s) | 3. 5-Slot Flow Prompt */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/90 min-w-0">
-        {/* Left Column: Thing 1 (Character Sheet), Thing 2 (Scene / Prop Sheets) & 24fps Select Trim Strip */}
-        <div className="lg:col-span-4 p-4 sm:p-5 space-y-4 bg-slate-950/45 min-w-0 flex flex-col justify-between">
-          <div className="space-y-4">
-            <div>
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="font-semibold text-slate-200">1. Character Sheet (Max 1)</span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  {shot.characterIngredient ? '1/1' : '0/1'}
-                </span>
-              </div>
+      {/* Calm 2-Column Studio Body: Left (@Ingredients + 24fps Select) | Right (Action Beat + Expandable 5-Slot Prompt) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#252830] min-w-0">
+        {/* Left Column: @Ingredients & 24fps Select Strip */}
+        <div className="lg:col-span-4 p-3.5 sm:px-4 space-y-3 bg-[#101218] min-w-0 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span className="font-medium text-slate-300">@Ingredients</span>
+              <span className="font-mono tabular-nums">{shot.totalIngredientCount}/3</span>
+            </div>
 
+            <div className="space-y-1.5">
               {shot.characterIngredient ? (
-                <div className="mt-1.5 space-y-0.5">
+                <div
+                  title={`${shot.characterIngredient.pdfName} · Page ${shot.characterIngredient.pdfPage}`}
+                  className="space-y-0.5"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
@@ -491,74 +539,59 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
                           shot.characterIngredient!.handle,
                         )
                       }
-                      className="font-mono text-xs font-semibold text-indigo-300 hover:text-indigo-200 hover:underline text-left"
+                      className="font-mono text-xs font-semibold text-[#60a5fa] hover:underline text-left truncate"
                     >
                       {copiedKey === shot.characterIngredient.handle
                         ? `Copied ${shot.characterIngredient.handle}`
                         : shot.characterIngredient.handle}
                     </button>
-                    <span className="text-[11px] font-mono text-amber-300/85 tabular-nums shrink-0">
-                      p. {shot.characterIngredient.pdfPage}
+                    <span className="text-[11px] font-mono text-amber-300/80 tabular-nums shrink-0">
+                      p.{shot.characterIngredient.pdfPage}
                     </span>
                   </div>
-                  <p className="text-xs font-medium text-slate-200">
+                  <p className="text-[11px] text-slate-400 truncate">
                     {shot.characterIngredient.label}
-                  </p>
-                  <p className="text-[11px] font-mono text-slate-500 truncate">
-                    {shot.characterIngredient.pdfName}
                   </p>
                 </div>
               ) : (
-                <p className="mt-1.5 text-xs text-slate-400">
-                  None — Pure architectural, prop, or chair-free POV plate (zero human figures).
-                </p>
+                <p className="text-[11px] text-slate-500">No character sheet (POV / plate)</p>
               )}
-            </div>
 
-            <div className="pt-4 border-t border-slate-800/85">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="font-semibold text-slate-200">2. Scene / Prop Sheet(s)</span>
-                <span className="font-mono tabular-nums text-slate-400">
-                  Total {shot.totalIngredientCount}/3 @Ingredients
-                </span>
-              </div>
-
-              <div className="mt-1.5 space-y-2.5">
-                {shot.sceneIngredients.map((sIng) => (
-                  <div key={sIng.handle} className="space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void copyToClipboard(sIng.handle, sIng.handle)}
-                        className="font-mono text-xs font-semibold text-indigo-300 hover:text-indigo-200 hover:underline text-left"
-                      >
-                        {copiedKey === sIng.handle ? `Copied ${sIng.handle}` : sIng.handle}
-                      </button>
-                      <span className="text-[11px] font-mono text-amber-300/85 tabular-nums shrink-0">
-                        p. {sIng.pdfPage}
-                      </span>
-                    </div>
-                    <p className="text-xs font-medium text-slate-200">{sIng.label}</p>
-                    <p className="text-[11px] font-mono text-slate-500 truncate">{sIng.pdfName}</p>
+              {shot.sceneIngredients.map((sIng) => (
+                <div
+                  key={sIng.handle}
+                  title={`${sIng.pdfName} · Page ${sIng.pdfPage}`}
+                  className="space-y-0.5 pt-1 border-t border-[#1e212a]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyToClipboard(sIng.handle, sIng.handle)}
+                      className="font-mono text-xs font-semibold text-[#60a5fa] hover:underline text-left truncate"
+                    >
+                      {copiedKey === sIng.handle ? `Copied ${sIng.handle}` : sIng.handle}
+                    </button>
+                    <span className="text-[11px] font-mono text-amber-300/80 tabular-nums shrink-0">
+                      p.{sIng.pdfPage}
+                    </span>
                   </div>
-                ))}
-              </div>
+                  <p className="text-[11px] text-slate-400 truncate">{sIng.label}</p>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* 24fps Premiere Select Window inside 15.0s (360-frame) Flow Daily Roll */}
-          <div className="pt-4 border-t border-slate-800/85 space-y-1.5">
+          {/* 24fps Select Trim Strip */}
+          <div className="pt-2.5 border-t border-[#1e212a] space-y-1">
             <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300 tabular-nums">
               <span>
-                Select f{shot.inFrame24}–f{shot.outFrame24} ({shot.editorialDurationSec.toFixed(2)}
-                s)
+                f{shot.inFrame24}–f{shot.outFrame24} ({shot.editorialDurationSec.toFixed(2)}s)
               </span>
-              <span className="text-slate-500">360f / 15.0s Roll</span>
+              <span className="text-slate-500">
+                -{shot.handleHeadFrames24}f / +{shot.handleTailFrames24}f
+              </span>
             </div>
-            <div
-              aria-hidden="true"
-              className="grid grid-cols-12 gap-0.5 h-1.5 w-full"
-            >
+            <div aria-hidden="true" className="grid grid-cols-12 gap-0.5 h-1.5 w-full">
               {timelineSegments.map((seg) => (
                 <div
                   key={seg.index}
@@ -566,76 +599,226 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
                     seg.isSelected
                       ? shot.trackRole === 'V2_CUTAWAY'
                         ? 'bg-amber-400'
-                        : 'bg-indigo-400'
-                      : 'bg-slate-800'
+                        : 'bg-[#2d81ff]'
+                      : 'bg-[#1e212a]'
                   }`}
                 />
               ))}
             </div>
-            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
-              <span>-{shot.handleHeadFrames24}f head</span>
-              <span>+{shot.handleTailFrames24}f tail handle</span>
-            </div>
           </div>
         </div>
 
-        {/* Right Column: Thing 3 (Specialized 5-Slot Flow Prompt) */}
-        <div className="lg:col-span-8 p-4 sm:p-5 space-y-3 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="font-semibold text-slate-200">
-              3. Specialized 5-Slot Google Flow Prompt
-            </span>
-            <div className="flex flex-wrap items-center gap-3">
-              <span>
-                {shot.flowMode === 'OMNI_FLASH_15S_720P'
-                  ? 'Omni Flash 1.2 · 16:9 · 15s (1.0x) · 720p Daily'
-                  : 'Veo 3.1 · 8s Base + 7s Extend'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowRawPrompt((cur) => !cur)}
-                className="font-medium text-indigo-300 hover:text-indigo-200 hover:underline whitespace-nowrap shrink-0"
-              >
-                {showRawPrompt ? 'Structured 5-Slot View' : 'Raw 5-Line Text'}
-              </button>
-            </div>
-          </div>
-
-          {showRawPrompt ? (
-            <pre className="p-3.5 bg-[#070a11] border border-slate-800 text-slate-100 rounded-lg text-xs font-mono leading-relaxed whitespace-pre-wrap break-words overflow-x-auto max-w-full">
-              {activePrimaryPrompt}
-            </pre>
-          ) : (
-            <div className="border border-slate-800/90 rounded-lg divide-y divide-slate-800/85 overflow-hidden bg-slate-950/60">
-              {parsedSlots.map((slot) => {
-                const isAudioSlot = slot.slotLabel.startsWith('AUDIO');
-                const hasSpokenDialogue =
-                  isAudioSlot && shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC;
-                return (
-                  <div
-                    key={slot.slotLabel}
-                    className={`px-3.5 py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-3 text-xs leading-relaxed ${
-                      hasSpokenDialogue ? 'bg-indigo-950/40' : ''
-                    }`}
-                  >
-                    <div
-                      className={`sm:col-span-3 font-mono text-[11px] font-semibold break-words ${
-                        hasSpokenDialogue ? 'text-amber-300' : 'text-slate-400'
+        {/* Right Column: Dual Prompt Switcher (2D Google Flow | 3D Blender + Higgsfield | Split View) */}
+        <div className="lg:col-span-8 p-3.5 sm:px-4 space-y-2.5 min-w-0 flex flex-col justify-between">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div
+                  role="tablist"
+                  aria-label={`Prompt output mode for ${shot.shotId}`}
+                  className="inline-flex items-center bg-[#101218] border border-[#2a2d36] rounded-[4px] p-0.5"
+                >
+                  {(
+                    [
+                      { id: 'flow', label: '2D Google Flow' },
+                      { id: 'blender', label: '3D Blender + Higgsfield' },
+                      { id: 'split', label: 'Split View' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={promptViewTab === tab.id}
+                      onClick={() => setPromptViewTab(tab.id)}
+                      className={`h-6 px-2 text-[11px] font-medium rounded-[3px] transition-colors whitespace-nowrap ${
+                        promptViewTab === tab.id
+                          ? 'bg-[#2d81ff] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {slot.slotLabel}
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span
+                  className={`font-mono text-[10.5px] px-1.5 py-0.5 rounded-[3px] border tabular-nums ${
+                    shot.renderSafetyReport.isRenderSafe
+                      ? 'text-emerald-300 bg-emerald-950/35 border-emerald-500/30'
+                      : 'text-amber-300 bg-amber-950/35 border-amber-500/35'
+                  }`}
+                >
+                  {shot.renderSafetyReport.flowWordCount}w ·{' '}
+                  {shot.renderSafetyReport.needsMultiClipSplit ? 'Clip Split Rec' : 'Render Safe'}
+                </span>
+              </div>
+
+              {promptViewTab !== 'blender' && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRawPrompt(false);
+                      setShowPromptDetails((cur) => !cur);
+                    }}
+                    className="font-medium text-[#60a5fa] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    {isPromptExpanded && !showRawPrompt
+                      ? 'Hide 5-Slot Details'
+                      : '5-Slot Details'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRawPrompt((cur) => !cur)}
+                    className="font-medium text-slate-400 hover:text-slate-200 whitespace-nowrap shrink-0"
+                  >
+                    {showRawPrompt ? 'Clean View' : 'Raw Text'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {shot.renderSafetyReport.needsMultiClipSplit &&
+              shot.renderSafetyReport.splitSegments.length > 1 && (
+                <div className="px-2.5 py-1.5 rounded-[4px] bg-amber-950/30 border border-amber-500/30 text-[11px] text-amber-200">
+                  <span className="font-semibold">Spoken Cap Split Alert:</span>{' '}
+                  {shot.renderSafetyReport.spokenWordCount} words exceeds{' '}
+                  {shot.renderSafetyReport.spokenWordCap}-word cap — split cleanly into{' '}
+                  {shot.renderSafetyReport.splitSegments.length} clips.
+                </div>
+              )}
+
+            <div
+              className={
+                promptViewTab === 'split'
+                  ? 'grid grid-cols-1 xl:grid-cols-2 gap-2.5 items-start'
+                  : 'space-y-2'
+              }
+            >
+              {/* 2D Google Flow Panel */}
+              {promptViewTab !== 'blender' && (
+                <div className="space-y-2 min-w-0">
+                  {promptViewTab === 'split' && (
+                    <div className="text-[11px] font-medium text-[#93c5fd]">
+                      2D Google Flow · {shot.flowMode === 'OMNI_FLASH_15S_720P' ? 'Omni 1.2 (15s)' : 'Veo 3.1 (8s)'}
                     </div>
-                    <div className="sm:col-span-9 text-slate-200 break-words">
-                      {renderSlotTextWithHighlightedHandles(slot.slotBody)}
+                  )}
+                  {showRawPrompt ? (
+                    <pre className="p-3 bg-[#0c0e13] border border-[#252830] text-slate-100 rounded-[4px] text-xs font-mono leading-relaxed whitespace-pre-wrap break-words overflow-x-auto max-w-full">
+                      {activePrimaryPrompt}
+                    </pre>
+                  ) : isPromptExpanded ? (
+                    <div className="border border-[#252830] rounded-[4px] divide-y divide-[#252830] overflow-hidden bg-[#101218]">
+                      {parsedSlots.map((slot) => {
+                        const isAudioSlot = slot.slotLabel.startsWith('AUDIO');
+                        const hasSpokenDialogue =
+                          isAudioSlot && shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC;
+                        return (
+                          <div
+                            key={slot.slotLabel}
+                            className={`px-3 py-2 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-3 text-xs leading-relaxed ${
+                              hasSpokenDialogue ? 'bg-indigo-950/35' : ''
+                            }`}
+                          >
+                            <div
+                              className={`sm:col-span-3 font-mono text-[11px] font-semibold break-words ${
+                                hasSpokenDialogue ? 'text-amber-300' : 'text-slate-400'
+                              }`}
+                            >
+                              {slot.slotLabel}
+                            </div>
+                            <div className="sm:col-span-9 text-slate-200 break-words">
+                              {renderSlotTextWithHighlightedHandles(slot.slotBody)}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-[13px] leading-relaxed text-slate-200 break-words">
+                        {renderSlotTextWithHighlightedHandles(
+                          actionSlot?.slotBody ?? rawCut.coreActionBeat2to13s,
+                        )}
+                      </p>
+                      {shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC &&
+                        shot.sanitizedSpokenDialogue && (
+                          <p className="px-2.5 py-1.5 rounded-[4px] bg-indigo-950/35 border border-indigo-500/30 text-xs text-amber-200">
+                            <span className="font-semibold">
+                              {shot.speakerDisplayName ?? 'Dialogue'}:
+                            </span>{' '}
+                            {shot.sanitizedSpokenDialogue}
+                          </p>
+                        )}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400 pt-0.5">
+                        <span className="truncate max-w-full">
+                          <span className="text-slate-500">Camera:</span>{' '}
+                          {cameraSlot?.slotBody.split(':')[0] ?? `${shot.lensMm} Locked Multiplane`}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-600">
+                          ·
+                        </span>
+                        <span className="truncate max-w-full">
+                          <span className="text-slate-500">Audio:</span>{' '}
+                          {audioSlot?.slotBody ?? 'Diegetic room tone only'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 3D Blender + Higgsfield Previz Panel with [Scene] [Rig] [Cam] Micro-Copy Chips */}
+              {promptViewTab !== 'flow' && (
+                <div className="space-y-2 min-w-0 bg-[#101218] border border-[#252830] rounded-[4px] p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-amber-300">
+                      Blender + Higgsfield 3D Previz · {shot.editorialFrames24}f @ 24fps
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyToClipboard('blender_scene', shot.blenderSections.sceneBuilder)
+                        }
+                        aria-label={`Copy Blender Scene Builder section for ${shot.shotId}`}
+                        className="h-6 px-2 text-[10.5px] font-mono font-medium rounded-[3px] bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] text-slate-200 transition-colors"
+                      >
+                        {copiedKey === 'blender_scene' ? 'Copied' : 'Scene'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyToClipboard('blender_rig', shot.blenderSections.characterRig)
+                        }
+                        aria-label={`Copy Blender Character Rig keyframes section for ${shot.shotId}`}
+                        className="h-6 px-2 text-[10.5px] font-mono font-medium rounded-[3px] bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] text-slate-200 transition-colors"
+                      >
+                        {copiedKey === 'blender_rig' ? 'Copied' : 'Rig'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyToClipboard('blender_cam', shot.blenderSections.cameraTrack)
+                        }
+                        aria-label={`Copy Higgsfield Camera tracking section for ${shot.shotId}`}
+                        className="h-6 px-2 text-[10.5px] font-mono font-medium rounded-[3px] bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] text-slate-200 transition-colors"
+                      >
+                        {copiedKey === 'blender_cam' ? 'Copied' : 'Cam'}
+                      </button>
                     </div>
                   </div>
-                );
-              })}
+                  <pre className="text-[11.5px] font-mono leading-relaxed text-slate-200 whitespace-pre-wrap break-words max-w-full">
+                    {activeBlenderPrompt}
+                  </pre>
+                </div>
+              )}
             </div>
-          )}
 
-          {/* Hidden accessible <pre> mirror when in Structured view so clipboard/DOM readers still find exact 5-line prompt text */}
-          {!showRawPrompt && <pre className="sr-only">{activePrimaryPrompt}</pre>}
+            {/* Hidden accessible <pre> mirror so clipboard/DOM assertions always read exact 5-line prompt */}
+            {!showRawPrompt && <pre className="sr-only">{activePrimaryPrompt}</pre>}
+          </div>
 
           {shot.veoExtend7sPrompt && (
             <div className="pt-2 space-y-2">
@@ -669,9 +852,9 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
         </div>
       </div>
 
-      {/* 1-Click Director Markup & Lined-Script Override Toolbar */}
-      <div className="px-4 sm:px-6 py-3 border-t border-slate-800/90 bg-slate-950/55 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+      {/* Quiet ArtCraft Footer Toolbar */}
+      <div className="px-4 py-2 border-t border-[#252830] bg-[#101218] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           <label htmlFor={`framing-select-${shot.shotId}`} className="sr-only">
             Change framing and lens for {shot.shotId}
           </label>
@@ -682,7 +865,7 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             onChange={(e) =>
               onChangeFraming(shotIndex, e.target.value as DirectorFramingPresetId)
             }
-            className="max-w-full min-w-0 px-2.5 py-1.5 text-xs font-medium text-slate-100 bg-slate-900 border border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="h-7 max-w-full min-w-0 px-2 text-xs font-medium text-slate-200 bg-[#1e1f22] border border-[#2a2d36] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
           >
             {DIRECTOR_FRAMING_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -696,20 +879,20 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             onClick={openEditDrawer}
             aria-expanded={activeDrawer === 'EDIT'}
             aria-label={`Edit action and audio for ${shot.shotId}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-300 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] hover:text-white rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
             <Edit3 aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-            <span>Edit Action / Audio</span>
+            <span>Edit</span>
           </button>
 
           <button
             type="button"
             onClick={() => onSplitBeat(shotIndex)}
             aria-label={`Split beat ${shot.shotId}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-900 border border-slate-700/80 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-300 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] hover:text-white rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
             <Scissors aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" />
-            <span>Split Beat</span>
+            <span>Split</span>
           </button>
 
           <button
@@ -719,23 +902,23 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             }
             aria-expanded={activeDrawer === 'INSERT'}
             aria-label={`Insert shot below ${shot.shotId}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-200 bg-indigo-500/15 border border-indigo-500/35 hover:bg-indigo-500/25 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-[#60a5fa] bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Insert Shot Below</span>
+            <span>Insert Below</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 max-w-full">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             disabled={shotIndex === 0}
             onClick={() => onMoveShot(shotIndex, 'UP')}
             aria-label={`Move ${shot.shotId} up`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900 border border-slate-700/80 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Move shot up"
+            className="inline-flex h-7 w-7 items-center justify-center text-slate-300 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] hover:text-white disabled:opacity-35 disabled:pointer-events-none rounded-[3px] transition-colors shrink-0"
           >
             <ArrowUp aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Move Up</span>
           </button>
 
           <button
@@ -743,10 +926,10 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             disabled={shotIndex >= totalSceneShots - 1}
             onClick={() => onMoveShot(shotIndex, 'DOWN')}
             aria-label={`Move ${shot.shotId} down`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 bg-slate-900 border border-slate-700/80 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Move shot down"
+            className="inline-flex h-7 w-7 items-center justify-center text-slate-300 bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] hover:text-white disabled:opacity-35 disabled:pointer-events-none rounded-[3px] transition-colors shrink-0"
           >
             <ArrowDown aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Move Down</span>
           </button>
 
           <button
@@ -754,10 +937,10 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             disabled={totalSceneShots <= 1}
             onClick={() => onDeleteShot(shotIndex)}
             aria-label={`Delete ${shot.shotId}`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-300 bg-slate-900 border border-slate-700/80 hover:bg-rose-950/60 hover:border-rose-500/40 disabled:opacity-40 disabled:pointer-events-none rounded-lg transition-colors whitespace-nowrap shrink-0"
+            title="Delete shot"
+            className="inline-flex h-7 w-7 items-center justify-center text-rose-400 bg-[#1e1f22] border border-[#2a2d36] hover:bg-rose-950/60 hover:border-rose-500/40 disabled:opacity-35 disabled:pointer-events-none rounded-[3px] transition-colors shrink-0"
           >
             <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Delete</span>
           </button>
         </div>
       </div>

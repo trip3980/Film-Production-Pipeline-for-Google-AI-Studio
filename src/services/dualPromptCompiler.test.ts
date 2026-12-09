@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_CATALOG_BUBBLES,
+  BUBBLE_CATEGORIES_META,
+  FILM_DISCIPLINE_REGISTRY,
+  createCustomBubbleTemplate,
+  filmDisciplineToBubble,
+  findFilmDiscipline,
+  getBubblesByCategory,
+  getSubCategoriesForCategory,
+} from './bubbleCatalog';
+import {
+  buildSceneBlenderBlockoutPyScript,
+  compileAllScenesChunked,
+  compileBlenderHiggsfieldScenePrompts,
+  compileBlenderHiggsfieldShotPrompt,
+  compileBlenderHiggsfieldShotSections,
+  compileDualScenePrompts,
+  compileDualShotPrompts,
+  compileFlowScenePrompts,
+  compileFlowShotPrompt,
+  polishBubbleDescriptionWithGemini,
+  resolveBubblesWithEditProtection,
+} from './dualPromptCompiler';
+import { compileProjectSceneFlowPackage } from '../lib/googleFlowCompiler';
+import { buildDefaultGoldStandardProjectPack } from '../lib/projectOnboarder';
+import { normalizeSnapshotProjects } from '../lib/saveSlotStore';
+import type { BubbleCategoryId, PromptBubble } from '../types/promptBubbles';
+
+describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler & 135-Scene Sync', () => {
+  it('1. exposes all 10 bubble categories + wildcard_custom and + Other / Custom... creation', () => {
+    const expectedCategories: BubbleCategoryId[] = [
+      'visual_style',
+      'cutting_rhythm',
+      'story_beat',
+      'camera_motion',
+      'film_discipline',
+      'character_look',
+      'location_lighting',
+      'props_locks',
+      'audio_dialogue',
+      'previz_3d',
+      'wildcard_custom',
+    ];
+    expect(BUBBLE_CATEGORIES_META.map((c) => c.id)).toEqual(expectedCategories);
+    for (const cat of expectedCategories) {
+      expect(getSubCategoriesForCategory(cat).length).toBeGreaterThan(0);
+      if (cat !== 'wildcard_custom') {
+        expect(getBubblesByCategory(cat).length).toBeGreaterThanOrEqual(2);
+      }
+      const custom = createCustomBubbleTemplate(cat, undefined, {
+        customTitle: `Custom ${cat}`,
+        promptClause: `Custom prompt token for ${cat}`,
+        artistDescription: `Custom visual description for ${cat}`,
+        authorityMode: 'blend_both',
+      });
+      expect(custom.isCustomOther).toBe(true);
+      expect(custom.category).toBe(cat);
+      expect(custom.promptClause).toContain(cat);
+      expect(custom.artistDescription).toContain(cat);
+    }
+    expect(ALL_CATALOG_BUBBLES.length).toBeGreaterThanOrEqual(45);
+  });
+
+  it('2. encodes the complete 24-Film Stylistic Discipline Registry with zero title leaks into Flow prompts', () => {
+    expect(FILM_DISCIPLINE_REGISTRY).toHaveLength(24);
+    expect(
+      FILM_DISCIPLINE_REGISTRY.filter((f) => f.group === 'global_baseline'),
+    ).toHaveLength(5);
+    expect(
+      FILM_DISCIPLINE_REGISTRY.filter((f) => f.group === 'grief_family_animals_memory'),
+    ).toHaveLength(8);
+    expect(
+      FILM_DISCIPLINE_REGISTRY.filter((f) => f.group === 'momentum_vo_youth_irony'),
+    ).toHaveLength(11);
+
+    const requiredIds = [
+      'whisper_of_the_heart_1995',
+      'from_up_on_poppy_hill_2011',
+      'juno_2007',
+      'ready_player_one_2018',
+      'memento_2000',
+      'grave_of_the_fireflies_1988',
+      'kikis_delivery_service_1989',
+      'the_sixth_sense_1999',
+      'stand_by_me_1986',
+      'big_fish_2003',
+      'forrest_gump_1994',
+      'steel_magnolias_1989',
+      'blow_2001',
+      'catch_me_if_you_can_2002',
+      'goodfellas_1990',
+      'casino_1995',
+      'the_wolf_of_wall_street_2013',
+      'war_dogs_2016',
+      'lord_of_war_2005',
+      'stranger_than_fiction_2006',
+      'real_genius_1985',
+      'weird_science_1985',
+      'ferris_buellers_day_off_1986',
+      'the_secret_of_my_success_1987',
+    ];
+    for (const id of requiredIds) {
+      const spec = findFilmDiscipline(id);
+      expect(spec).toBeDefined();
+      const baseTitle = spec!.filmTitleYear.replace(/\s*\(\d{4}\)\s*$/, '');
+      expect(spec!.flowVisualTranslation.toLowerCase()).not.toContain(
+        baseTitle.toLowerCase(),
+      );
+
+      // Even if a custom bubble accidentally types the copyrighted movie title, compiler strips it cleanly
+      const leakBubble: PromptBubble = {
+        ...filmDisciplineToBubble(spec!),
+        promptClause: `${spec!.flowVisualTranslation} echoing like ${spec!.filmTitleYear}.`,
+      };
+      const compiled = compileFlowShotPrompt({
+        shotId: `TEST_${id}`,
+        sceneNumber: 38,
+        shotNumber: 1,
+        title: 'Discipline Check',
+        slugline: 'INT. GROBER CHEVROLET SHOWROOM - DAY',
+        era: '1981',
+        lensMm: spec!.blenderFocalMm,
+        shotScaleLabel: 'Medium',
+        compositionLabel: 'Single',
+        characterHandle: '@Freddie_Sept_Watch_08',
+        sceneHandles: ['@Grober_Chevrolet_01'],
+        settleBeat0to2s: 'Freddie adjusts his jacket beside the yellow car.',
+        coreActionBeat2to13s: 'He steps smoothly to the desk and rests one hand on the fender.',
+        landingHold13to15s: 'Calm eye-line hold through frame 360.',
+        speechMode: 'none',
+        closedMouthOnVoiceover: false,
+        bubbles: [leakBubble],
+      });
+      expect(compiled.compiledFlowPrompt).not.toContain(spec!.filmTitleYear);
+    }
+  });
+
+  it('3. enforces all 7 Google Flow Render-Safety Rules and authorityMode (lock_exact_prompt vs blend_both)', () => {
+    const overflowHandles: PromptBubble[] = [
+      createCustomBubbleTemplate('props_locks', 'Tactile Hero Props', {
+        label: 'Extra Watch',
+        handleRef: '@Extra_Watch_01',
+        promptClause: 'Include @Extra_Watch_01 and @Extra_Letter_02 and @Extra_Cat_03',
+        artistDescription: 'Extra prop stack',
+      }),
+      createCustomBubbleTemplate('wildcard_custom', 'Director Custom', {
+        label: 'Locked Exact Token',
+        promptClause: 'EXACT_DIRECTOR_LOCK: preserve hand-painted red scarf glint',
+        artistDescription: 'Ignored under lock_exact_prompt',
+        authorityMode: 'lock_exact_prompt',
+      }),
+      createCustomBubbleTemplate('location_lighting', 'Neon & Practical', {
+        label: 'Negative Token Trap',
+        promptClause:
+          "no wristwatch on wrist, zero printed text on desk, don't move, cut to closeup in slow-motion with greybox armature rig",
+        artistDescription: 'Avoids bad physics',
+        authorityMode: 'blend_both',
+      }),
+    ];
+
+    const longSpeech =
+      'Listen to me carefully because your uncle went all the way to the courthouse this morning, signed the custody ledger, paid every fee on the counter, "packed the suitcase", and told me not to leave before dawn under any circumstances whatsoever.';
+
+    const res = compileFlowShotPrompt({
+      shotId: 'SC020_SHOT01',
+      sceneNumber: 20,
+      shotNumber: 1,
+      title: 'Safety Torture Test',
+      slugline: 'INT. FLORES KITCHEN - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Isolated Single',
+      characterHandle: '@Irene_Flores_01',
+      sceneHandles: ['@Flores_Kitchen_01', '@Kraft_Glass_01'],
+      settleBeat0to2s: 'Irene pauses by the oak chair in still morning light.',
+      coreActionBeat2to13s: 'She turns calmly toward the kitchen table with greybox mesh collider intact.',
+      landingHold13to15s: 'Her hands settle cleanly on the tabletop.',
+      speechMode: 'onscreen_lip_sync',
+      speakerDisplayName: 'Irene Flores',
+      spokenDialogue: longSpeech,
+      dialogueTone: 'warm urgent',
+      closedMouthOnVoiceover: false,
+      bubbles: overflowHandles,
+    });
+
+    const p = res.compiledFlowPrompt;
+    // Rule 1: Quote-free AUDIO formatted as Character says in a [tone] voice:
+    const audioLine = p.split('\n')[4];
+    expect(audioLine).toContain('Irene Flores says in a warm urgent voice:');
+    expect(/["'“”‘’]/.test(audioLine)).toBe(false);
+
+    // Rule 2: Word-rate exceeded (>34 words) triggers smart clip split recommendation
+    expect(res.renderSafetyReport.needsMultiClipSplit).toBe(true);
+    expect(res.renderSafetyReport.splitSegments.length).toBeGreaterThanOrEqual(2);
+    expect(
+      res.renderSafetyReport.issues.some((i) => i.code === 'WORD_RATE_EXCEEDED'),
+    ).toBe(true);
+
+    // Rule 4: Strictly <= 3 @Handles active (overflow handles must not leak into prompt)
+    expect(res.renderSafetyReport.activeHandleCount).toBeLessThanOrEqual(3);
+    expect(p).not.toContain('@Extra_Watch_01');
+    expect(p).not.toContain('@Extra_Letter_02');
+    expect(p).not.toContain('@Extra_Cat_03');
+
+    // Rule 5 & 6 & 7: Single 1.0x speed, affirmative phrasing, zero 3D/Blender leakage in Flow, lock_exact_prompt verbatim
+    expect(p).toContain('EXACT_DIRECTOR_LOCK: preserve hand-painted red scarf glint');
+    expect(p).not.toMatch(/\bgreybox\b|\barmature\b|\bslow-motion\b|\bcut to closeup\b/i);
+    expect(p).toContain('bare watchless left wrist');
+    expect(p).toContain('blank painterly tonal surfaces');
+
+    // Rule 3: Closed-lip V.O. lock strips accidental speaking cues
+    const voRes = compileFlowShotPrompt({
+      shotId: 'SC001_SHOT07',
+      sceneNumber: 1,
+      shotNumber: 7,
+      title: 'VO Closed Mouth Guard',
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Single',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Bedroom_01'],
+      settleBeat0to2s: 'Freddie gazes toward the sunlit window.',
+      coreActionBeat2to13s: 'His mouth opens to speak aloud while holding his charcoal stick.',
+      landingHold13to15s: 'He exhales calmly.',
+      speechMode: 'offscreen_voiceover',
+      closedMouthOnVoiceover: true,
+      voiceoverEditorialLine: 'That summer the air conditioner stayed unplugged.',
+      freddieWatchAllowed: false,
+      hasFreddieInShot: true,
+    });
+    expect(voRes.compiledFlowPrompt).not.toContain('mouth opens to speak');
+    expect(voRes.compiledFlowPrompt).toContain('closed');
+    expect(voRes.renderSafetyReport.issues.some((i) => i.code === 'CLOSED_LIP_VO_VIOLATION')).toBe(
+      true,
+    );
+  });
+
+  it('4. compiles Default Side-by-Side Blender + Higgsfield 3D Previz Prompts with zero 2D paint leakage', () => {
+    const dual = compileDualShotPrompts({
+      shotId: 'SC038_SHOT02',
+      sceneNumber: 38,
+      shotNumber: 2,
+      title: 'Corvette Showroom Appraisal',
+      slugline: 'INT. GROBER CHEVROLET SHOWROOM - DAY',
+      era: '1981',
+      locationName: 'Grober Chevrolet Terrazzo Showroom',
+      lensMm: '35mm',
+      shotScaleLabel: 'Medium (35mm)',
+      compositionLabel: 'Shared FG/BG Depth Frame',
+      characterHandle: '@Freddie_Sept_Watch_08',
+      sceneHandles: ['@Grober_Chevrolet_01', '@Yellow_Corvette_01'],
+      settleBeat0to2s: 'Hand-drawn 2D gouache brushwork warms Freddie stepping past the waxed terrazzo pillar.',
+      coreActionBeat2to13s: 'He walks deliberately beside the canary-yellow Corvette door and checks his wristwatch.',
+      landingHold13to15s: 'Freddie holds poised silhouette against showroom glass.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+      freddieWatchAllowed: true,
+      hasFreddieInShot: true,
+      eyelineLock: 'looking screen-right',
+    });
+
+    const b = dual.compiledBlenderPrompt;
+    expect(b).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
+    expect(b).toContain('[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]');
+    expect(b).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
+    expect(b).toContain('t=0.0s (F001):');
+    expect(b).toContain('t=7.5s (F180):');
+    expect(b).toContain('t=15.0s (F360):');
+    expect(b).toContain('35mm prime');
+    expect(b).toContain('wristwatch torus prop attached');
+    // Zero 2D paint vocabulary inside Blender 3D Previz prompt
+    expect(b).not.toMatch(/\bwaters?color\b|\bgouache\b|\bcel[- ]shaded\b|\b2d multiplane\b|\bhand-drawn 2d\b/i);
+
+    // Scene-level dual helpers
+    const sceneInput = {
+      sceneNumber: 38,
+      sceneCode: 'SC038',
+      slugline: 'INT. GROBER CHEVROLET SHOWROOM - DAY',
+      title: 'Corvette Showroom Appraisal',
+      era: '1981',
+      shots: [
+        {
+          shotId: 'SC038_SHOT01',
+          sceneNumber: 38,
+          shotNumber: 1,
+          title: 'Wide Showroom',
+          slugline: 'INT. GROBER CHEVROLET SHOWROOM - DAY',
+          era: '1981',
+          lensMm: '24mm',
+          shotScaleLabel: 'Wide (24mm)',
+          compositionLabel: 'Shared Depth Frame',
+          characterHandle: '@Freddie_Sept_Watch_08' as `@${string}`,
+          sceneHandles: ['@Grober_Chevrolet_01'] as `@${string}`[],
+          settleBeat0to2s: 'Terrazzo floor holds sunlit sheen.',
+          coreActionBeat2to13s: 'Freddie enters showroom doors.',
+          landingHold13to15s: 'He pauses near the Stingray.',
+          speechMode: 'none',
+          closedMouthOnVoiceover: false,
+        },
+      ],
+    };
+    expect(compileFlowScenePrompts(sceneInput).combinedFlowScenePrompt).toContain('SC038_SHOT01');
+    expect(compileBlenderHiggsfieldScenePrompts(sceneInput).combinedBlenderScenePrompt).toContain(
+      'SC038_SHOT01 [3D PREVIZ]',
+    );
+    expect(compileDualScenePrompts(sceneInput).sceneSafetySummary.totalShots).toBe(1);
+    // Standalone shot blender compiler works independently
+    expect(compileBlenderHiggsfieldShotPrompt(sceneInput.shots[0])).toContain(
+      '[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]',
+    );
+  });
+
+  it('5. live 135-scene stress test: synchronizes ALL 135 scenes and ~1,914+ shots of The Me Inside of Me through dual compilation', () => {
+    const goldPack = buildDefaultGoldStandardProjectPack();
+    let totalCheckedShots = 0;
+
+    for (let sceneNum = 1; sceneNum <= 135; sceneNum += 1) {
+      const pkg = compileProjectSceneFlowPackage(goldPack, sceneNum);
+      expect(pkg.sceneBubbles.length).toBeGreaterThanOrEqual(4);
+      expect(pkg.combinedFlowScenePrompt).toContain(`SC${String(sceneNum).padStart(3, '0')}`);
+      expect(pkg.combinedBlenderScenePrompt).toContain('[3D PREVIZ]');
+      expect(pkg.sceneSafetySummary.hasBlockers).toBe(false);
+
+      for (const shot of pkg.shots) {
+        totalCheckedShots += 1;
+        expect(shot.bubbles.length).toBeGreaterThanOrEqual(4);
+        expect(shot.compiledFlowPrompt.length).toBeGreaterThan(80);
+        expect(shot.compiledBlenderPrompt).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
+        expect(shot.compiledBlenderPrompt).toContain('[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]');
+        expect(shot.compiledBlenderPrompt).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
+
+        // Strict Render-Safety invariants on every shot across all 135 scenes
+        expect(shot.renderSafetyReport.activeHandleCount).toBeLessThanOrEqual(3);
+        expect(/[{}\[\]`]/.test(shot.compiledFlowPrompt)).toBe(false);
+        const audioLine = shot.compiledFlowPrompt.split('\n')[4] ?? '';
+        expect(/["'“”‘’]/.test(audioLine)).toBe(false);
+
+        // Zero Blender / Higgsfield 3D terms inside Flow prompt
+        expect(
+          /\bgreybox\b|\barmature\b|\bhiggsfield\b|\bf001\b|\bf180\b|\bf360\b/i.test(
+            shot.compiledFlowPrompt,
+          ),
+        ).toBe(false);
+
+        // Zero 2D paint terms inside Blender 3D prompt
+        expect(
+          /\bwatercolor\b|\bgouache\b|\bcel[- ]shaded\b|\b2d multiplane\b/i.test(
+            shot.compiledBlenderPrompt,
+          ),
+        ).toBe(false);
+
+        // Watchless chronology invariant synced into both Flow and Blender prompts
+        if (
+          sceneNum < 28 &&
+          shot.characterIngredient?.characterKey?.startsWith('freddie_')
+        ) {
+          expect(shot.compiledBlenderPrompt).toContain('bare clean cylinder (zero watch socket)');
+        }
+      }
+    }
+
+    expect(totalCheckedShots).toBeGreaterThanOrEqual(1800);
+  });
+
+  it('6. Phase 2: compiles dynamic 24fps Blender sections, ensemble #4+ fallback, and Blender .py blockout script', () => {
+    const fourSec = compileBlenderHiggsfieldShotSections({
+      shotId: 'SC010_SHOT02',
+      sceneNumber: 10,
+      shotNumber: 2,
+      title: 'Quick Reaction',
+      slugline: 'INT. FLORES LIVING ROOM - DAY',
+      era: '1981',
+      durationSec: 4.0,
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Single',
+      characterHandle: '@Irene_Flores_01',
+      sceneHandles: ['@Flores_Living_Room_01'],
+      settleBeat0to2s: 'Irene pauses.',
+      coreActionBeat2to13s: 'She turns calmly toward the hallway.',
+      landingHold13to15s: 'Calm gaze.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: true,
+    });
+    expect(fourSec.blenderSections.characterRig).toContain('t=0.0s (F001)');
+    expect(fourSec.blenderSections.characterRig).toContain('t=2.0s (F048)');
+    expect(fourSec.blenderSections.characterRig).toContain('t=4.0s (F096)');
+    expect(fourSec.blenderSections.sceneBuilder).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
+    expect(fourSec.blenderSections.cameraTrack).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
+
+    const eightSec = compileBlenderHiggsfieldShotSections({
+      shotId: 'SC010_SHOT03',
+      sceneNumber: 10,
+      shotNumber: 3,
+      title: 'Extended Look',
+      slugline: 'INT. FLORES LIVING ROOM - DAY',
+      era: '1981',
+      durationSec: 8.0,
+      lensMm: '35mm',
+      shotScaleLabel: 'Medium',
+      compositionLabel: 'Single',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Living_Room_01'],
+      settleBeat0to2s: 'Freddie stands.',
+      coreActionBeat2to13s: 'He steps toward the doorway.',
+      landingHold13to15s: 'Quiet stillness.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+    });
+    expect(eightSec.blenderSections.characterRig).toContain('t=0.0s (F001)');
+    expect(eightSec.blenderSections.characterRig).toContain('t=4.0s (F096)');
+    expect(eightSec.blenderSections.characterRig).toContain('t=8.0s (F192)');
+
+    // Ensemble #4+ plain-text background fallback (strictly <= 3 @Handles active)
+    const ensembleFlow = compileFlowShotPrompt({
+      shotId: 'SC012_SHOT01',
+      sceneNumber: 12,
+      shotNumber: 1,
+      title: 'Family Dinner Table',
+      slugline: 'INT. FLORES DINING ROOM - NIGHT',
+      era: '1981',
+      lensMm: '24mm',
+      shotScaleLabel: 'Wide',
+      compositionLabel: 'Ensemble',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Dining_Room_01', '@Dinner_Plates_01'],
+      ensembleCastLabels: ['Irene Flores', 'Gloria Flores', 'Alex Flores'],
+      settleBeat0to2s: 'Family gathers around the warm table.',
+      coreActionBeat2to13s: 'Everyone settles quietly before supper.',
+      landingHold13to15s: 'Warm evening stillness.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+    });
+    expect(ensembleFlow.renderSafetyReport.activeHandleCount).toBeLessThanOrEqual(3);
+    expect(ensembleFlow.compiledFlowPrompt).toContain(
+      'softly visible in background depth',
+    );
+
+    // Blender Python Blockout Script (.py)
+    const goldPack = buildDefaultGoldStandardProjectPack();
+    const sc1Pkg = compileProjectSceneFlowPackage(goldPack, 1);
+    const pyScript = buildSceneBlenderBlockoutPyScript(sc1Pkg);
+    expect(pyScript).toContain('import bpy');
+    expect(pyScript).toContain('scene.render.fps = 24');
+    expect(pyScript).toContain('01_Room_Shell');
+    expect(pyScript).toContain('04_Cameras_Higgsfield');
+    expect(pyScript).toContain('timeline_markers.new');
+  });
+
+  it('7. Phase 2: preserves artist edits across scenes/shots, resets cleanly, round-trips snapshots, and chunks batch compiles', async () => {
+    const customRainBubble = createCustomBubbleTemplate('location_lighting', 'Atmosphere', {
+      id: 'custom_rain_sheen_01',
+      customTitle: 'Rain Glass Sheen',
+      promptClause: 'Soft warm rain droplets glimmer along beveled window mullions',
+      artistDescription: 'Keeps rainy reflection gentle on window glass',
+      authorityMode: 'blend_both',
+      isNegativeOrContinuityLock: true,
+    });
+
+    const editResult = resolveBubblesWithEditProtection({
+      editedBubbles: [customRainBubble],
+      hasArtistEdits: true,
+      baselineBubbles: [],
+    });
+    expect(editResult.hasArtistEdits).toBe(true);
+    expect(editResult.bubbles).toHaveLength(1);
+
+    // Scene-level bubble addition overlays onto non-dirty shots while preserving shot baseline
+    const goldPack = buildDefaultGoldStandardProjectPack();
+    const basePkg = compileProjectSceneFlowPackage(goldPack, 1);
+    const editedPack = {
+      ...goldPack,
+      scenePromptBubblesByScene: {
+        1: [...basePkg.sceneBubbles, customRainBubble],
+      },
+      sceneBubbleDirtyByScene: { 1: true },
+      customBubblePresets: [customRainBubble],
+    };
+    const editedPkg = compileProjectSceneFlowPackage(editedPack, 1);
+    expect(editedPkg.hasSceneBubbleEdits).toBe(true);
+    expect(editedPkg.shots[0].bubbles.some((b) => b.id === 'custom_rain_sheen_01')).toBe(true);
+    expect(editedPkg.shots[0].compiledFlowPrompt).toContain('rain droplets');
+
+    // Snapshot normalization preserves bubbles, dirty flags, and customBubblePresets
+    const rehydrated = normalizeSnapshotProjects([
+      {
+        ...editedPack,
+        scenes: [],
+      },
+    ]);
+    expect(rehydrated[0].sceneBubbleDirtyByScene?.[1]).toBe(true);
+    expect(rehydrated[0].scenePromptBubblesByScene?.[1]?.some((b) => b.id === 'custom_rain_sheen_01')).toBe(true);
+    expect(rehydrated[0].customBubblePresets?.[0]?.id).toBe('custom_rain_sheen_01');
+
+    // Chunked non-blocking compilation
+    const progressEvents: number[] = [];
+    const chunked = await compileAllScenesChunked(
+      [1, 2, 3, 4, 5].map((num) => ({
+        sceneNumber: num,
+        sceneCode: `SC00${num}`,
+        slugline: `INT. TEST SCENE ${num} - DAY`,
+        title: `Scene ${num}`,
+        era: '1981',
+        shots: [
+          {
+            shotId: `SC00${num}_SHOT01`,
+            sceneNumber: num,
+            shotNumber: 1,
+            title: 'Master',
+            slugline: `INT. TEST SCENE ${num} - DAY`,
+            era: '1981',
+            lensMm: '35mm',
+            shotScaleLabel: 'Wide',
+            compositionLabel: 'Master',
+            settleBeat0to2s: 'Quiet beat.',
+            coreActionBeat2to13s: 'Calm movement across room.',
+            landingHold13to15s: 'Hold stillness.',
+            speechMode: 'none',
+            closedMouthOnVoiceover: false,
+          },
+        ],
+      })),
+      {
+        chunkSize: 2,
+        onProgress: (p) => progressEvents.push(p.percent),
+      },
+    );
+    expect(chunked).toHaveLength(5);
+    expect(progressEvents[progressEvents.length - 1]).toBe(100);
+
+    // Offline / lock_exact_prompt behavior in polishBubbleDescriptionWithGemini
+    const offline = await polishBubbleDescriptionWithGemini({
+      bubble: customRainBubble,
+      sceneContext: 'SC001',
+      projectTitle: 'The Me Inside of Me',
+      aiModelsEnabled: false,
+    });
+    expect(offline.usedGemini).toBe(false);
+    expect(offline.bubble.promptClause).toBe(customRainBubble.promptClause);
+
+    const lockedBubble: PromptBubble = {
+      ...customRainBubble,
+      authorityMode: 'lock_exact_prompt',
+      promptClause: 'VERBATIM_EXACT_CLAUSE',
+    };
+    const mockedGemini = await polishBubbleDescriptionWithGemini({
+      bubble: lockedBubble,
+      sceneContext: 'SC001',
+      projectTitle: 'The Me Inside of Me',
+      aiModelsEnabled: true,
+      customGenerator: async () => ({
+        promptClause: 'SHOULD_NOT_OVERWRITE_LOCKED',
+        artistDescription: 'Refined plain-English explanation.',
+        blenderClause: 'Add translucent window pane sheen shader marker.',
+      }),
+    });
+    expect(mockedGemini.usedGemini).toBe(true);
+    expect(mockedGemini.bubble.promptClause).toBe('VERBATIM_EXACT_CLAUSE');
+    expect(mockedGemini.bubble.artistDescription).toBe('Refined plain-English explanation.');
+  });
+});

@@ -37,7 +37,7 @@ const SAMPLE_FOUNTAIN_STARTER = `Title: Harbor Light Study
 
 INT. HARBOR DRAFTING STUDIO - MORNING
 
-ELENA sits at a wide pine drafting table overlooking the foggy pier. She opens a worn sketchbook and sharpens astick of vine charcoal.
+ELENA sits at a wide pine drafting table overlooking the foggy pier. She opens a worn sketchbook and sharpens a stick of vine charcoal.
 
 ELENA
 Every tide leaves a clean line on the pilings if you wait ten minutes.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import rawBible from '../../public/movie_bible_135.json';
+import type { PromptBubble } from '../types/promptBubbles';
 import type { SpeechMode } from './pipelineRules';
 
 export interface CharacterReferenceSpec {
@@ -74,6 +75,7 @@ export interface ScreenplaySceneSpec {
   scriptHazardNote: string;
   scenePacingMode?: ScenePacingMode;
   scriptBeats?: ScriptBeatSpec[];
+  bubbles?: PromptBubble[];
 }
 
 export interface ApprovedSceneLockSpec {

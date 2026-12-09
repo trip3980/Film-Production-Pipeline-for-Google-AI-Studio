@@ -7,15 +7,24 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root {
+  --st-panel: #101014;
+  --st-bg: #121316;
+  --st-raised: #1e1f22;
+  --st-border: #252830;
+  --st-accent: #2d81ff;
+  --st-chrome-h: 38px;
+}
+
 @layer base {
   html {
     color-scheme: dark;
     font-family: var(--font-sans);
     color: #f1f5f9;
-    background-color: #090d16;
+    background-color: var(--st-bg);
     letter-spacing: 0.005em;
     scroll-behavior: smooth;
-    scrollbar-color: #334155 #090d16;
+    scrollbar-color: #334155 #101014;
   }
 
   @media (prefers-reduced-motion: reduce) {

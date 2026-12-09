@@ -8,6 +8,7 @@ import {
   type StudioWorkspaceSnapshot,
 } from '../lib/saveSlotStore';
 import type { ProjectPack } from '../types/projectPack';
+import { parseJsonSafe } from '../utils/exportSafe';
 
 /**
  * Photoshop-style Undo/Redo + Rolling Auto-Save History Journal & Unexpected-Quit Crash Recovery
@@ -504,7 +505,7 @@ function createIndexedDbCraftHistoryDriver(): CraftHistoryPersistenceDriver {
         try {
           const raw = await nativeBridge.readSessionGuardJson();
           if (raw) {
-            return JSON.parse(raw) as CraftSessionGuardRecord;
+            return parseJsonSafe<CraftSessionGuardRecord>(raw);
           }
         } catch {
           // Fall back to IndexedDB guard
@@ -526,10 +527,12 @@ function createIndexedDbCraftHistoryDriver(): CraftHistoryPersistenceDriver {
     },
     readSyncExitBeacon() {
       try {
-        if (typeof window === 'undefined' || !window.sessionStorage) return null;
-        const raw = window.sessionStorage.getItem(CRAFT_QUIT_SYNC_BEACON_KEY);
+        if (typeof window === 'undefined') return null;
+        const storage = window.localStorage ?? window.sessionStorage;
+        if (!storage) return null;
+        const raw = storage.getItem(CRAFT_QUIT_SYNC_BEACON_KEY);
         if (!raw) return null;
-        const parsed = JSON.parse(raw) as { sessionId?: unknown; status?: unknown };
+        const parsed = parseJsonSafe<{ sessionId?: unknown; status?: unknown }>(raw);
         if (
           typeof parsed.sessionId === 'string' &&
           (parsed.status === 'active' || parsed.status === 'clean_exit')
@@ -543,8 +546,14 @@ function createIndexedDbCraftHistoryDriver(): CraftHistoryPersistenceDriver {
     },
     writeSyncExitBeacon(beacon) {
       try {
-        if (typeof window === 'undefined' || !window.sessionStorage) return;
-        window.sessionStorage.setItem(CRAFT_QUIT_SYNC_BEACON_KEY, JSON.stringify(beacon));
+        if (typeof window === 'undefined') return;
+        const payload = JSON.stringify(beacon);
+        if (window.localStorage) {
+          window.localStorage.setItem(CRAFT_QUIT_SYNC_BEACON_KEY, payload);
+        }
+        if (window.sessionStorage) {
+          window.sessionStorage.setItem(CRAFT_QUIT_SYNC_BEACON_KEY, payload);
+        }
       } catch {
         // Ignore restricted storage environments
       }
@@ -577,7 +586,7 @@ export async function loadPersistedHistoryJournal(
   const tryParse = (raw: string | null): CraftHistoryJournalState | null => {
     if (!raw || !raw.trim()) return null;
     try {
-      const parsed: unknown = JSON.parse(raw);
+      const parsed = parseJsonSafe<unknown>(raw);
       if (!isValidHistoryJournal(parsed)) return null;
       const clampedCursor = Math.max(
         0,
@@ -618,7 +627,7 @@ export async function savePersistedHistoryJournal(
   const currentPrimary = await driver.readJournalPrimary();
   if (currentPrimary && currentPrimary.trim()) {
     try {
-      const parsed: unknown = JSON.parse(currentPrimary);
+      const parsed = parseJsonSafe<unknown>(currentPrimary);
       if (isValidHistoryJournal(parsed)) {
         await driver.writeJournalBak(currentPrimary);
       }
@@ -717,6 +726,7 @@ export function stampSyncCleanExitBeacon(
 export async function evaluateStartupSessionRecovery(params: {
   primaryAutoSave: StudioWorkspaceSnapshot | null;
   driver?: CraftHistoryPersistenceDriver;
+  currentSessionId?: string;
 }): Promise<CraftCrashRecoveryReport> {
   const driver = params.driver ?? getDefaultCraftHistoryDriver();
   const [priorGuard, loadedJournalResult] = await Promise.all([
@@ -726,6 +736,10 @@ export async function evaluateStartupSessionRecovery(params: {
   const syncBeacon = driver.readSyncExitBeacon();
   const journal = loadedJournalResult.journal;
 
+  const isSameLiveSession = Boolean(
+    priorGuard && params.currentSessionId && priorGuard.sessionId === params.currentSessionId,
+  );
+
   const hadCleanBeaconForGuard = Boolean(
     priorGuard &&
       syncBeacon &&
@@ -734,7 +748,10 @@ export async function evaluateStartupSessionRecovery(params: {
   );
 
   const wasUnexpectedExit = Boolean(
-    priorGuard && priorGuard.status === 'active' && !hadCleanBeaconForGuard,
+    priorGuard &&
+      priorGuard.status === 'active' &&
+      !isSameLiveSession &&
+      !hadCleanBeaconForGuard,
   );
 
   let restoredSnapshot: StudioWorkspaceSnapshot | null = null;

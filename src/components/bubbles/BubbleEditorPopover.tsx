@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: Apache-2.0
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Bookmark,
+  BookmarkCheck,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  BubbleAuthorityMode,
+  BubbleCategoryId,
+  PromptBubble,
+} from '../../types/promptBubbles';
+import { BUBBLE_CATEGORIES_META } from '../../services/bubbleCatalog';
+import { polishBubbleDescriptionWithGemini } from '../../services/dualPromptCompiler';
+
+export type BubbleEditScope = 'shot' | 'scene';
+
+export interface BubbleAnchorRect {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  width: number;
+  height: number;
+}
+
+export interface BubbleEditorPopoverProps {
+  isOpen: boolean;
+  bubble: PromptBubble | null;
+  isNewCustom?: boolean;
+  defaultScope: BubbleEditScope;
+  allowScopeSwitch?: boolean;
+  anchorRect: BubbleAnchorRect | null;
+  projectTitle: string;
+  sceneContext: string;
+  aiModelsEnabled: boolean;
+  isSavedPreset?: boolean;
+  onSavePreset: (bubble: PromptBubble) => void;
+  onApply: (updated: PromptBubble, scope: BubbleEditScope) => void;
+  onDelete?: (bubbleId: string, scope: BubbleEditScope) => void;
+  onClose: () => void;
+}
+
+const POPOVER_WIDTH = 368;
+const VIEWPORT_PADDING = 12;
+
+export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
+  isOpen,
+  bubble,
+  isNewCustom = false,
+  defaultScope,
+  allowScopeSwitch = true,
+  anchorRect,
+  projectTitle,
+  sceneContext,
+  aiModelsEnabled,
+  isSavedPreset = false,
+  onSavePreset,
+  onApply,
+  onDelete,
+  onClose,
+}) => {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [title, setTitle] = useState<string>('');
+  const [promptClause, setPromptClause] = useState<string>('');
+  const [artistDescription, setArtistDescription] = useState<string>('');
+  const [blenderClause, setBlenderClause] = useState<string>('');
+  const [authorityMode, setAuthorityMode] = useState<BubbleAuthorityMode>('blend_both');
+  const [isContinuityLock, setIsContinuityLock] = useState<boolean>(false);
+  const [scope, setScope] = useState<BubbleEditScope>(defaultScope);
+  const [show3dNote, setShow3dNote] = useState<boolean>(false);
+  const [isPolishing, setIsPolishing] = useState<boolean>(false);
+  const [polishNotice, setPolishNotice] = useState<string | null>(null);
+  const [presetSaved, setPresetSaved] = useState<boolean>(isSavedPreset);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({
+    top: 80,
+    left: 80,
+  });
+
+  useEffect(() => {
+    if (!isOpen || !bubble) return;
+    setTitle(bubble.customTitle ?? bubble.label);
+    setPromptClause(bubble.promptClause);
+    setArtistDescription(bubble.artistDescription);
+    setBlenderClause(bubble.blenderClause ?? '');
+    setAuthorityMode(bubble.authorityMode ?? 'blend_both');
+    setIsContinuityLock(Boolean(bubble.isNegativeOrContinuityLock));
+    setScope(defaultScope);
+    setShow3dNote(Boolean(bubble.blenderClause && bubble.isCustomOther));
+    setPolishNotice(null);
+    setPresetSaved(isSavedPreset);
+  }, [isOpen, bubble, defaultScope, isSavedPreset]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !anchorRect || typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const panelH = popoverRef.current?.offsetHeight ?? 470;
+    const width = Math.min(POPOVER_WIDTH, vw - VIEWPORT_PADDING * 2);
+
+    const clampedLeft = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(anchorRect.left, vw - width - VIEWPORT_PADDING),
+    );
+    const fitsBelow = anchorRect.bottom + 8 + panelH <= vh - VIEWPORT_PADDING;
+    const rawTop = fitsBelow
+      ? anchorRect.bottom + 8
+      : Math.max(VIEWPORT_PADDING, anchorRect.top - panelH - 8);
+    const clampedTop = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(rawTop, vh - Math.min(panelH, vh - VIEWPORT_PADDING * 2) - VIEWPORT_PADDING),
+    );
+    setCoords({ top: clampedTop, left: clampedLeft });
+  }, [isOpen, anchorRect, show3dNote, polishNotice]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen || !bubble || typeof document === 'undefined') {
+    return null;
+  }
+
+  const categoryMeta = BUBBLE_CATEGORIES_META.find(
+    (c) => c.id === (bubble.category as BubbleCategoryId),
+  );
+
+  const buildEditedBubble = (): PromptBubble => {
+    const cleanTitle = title.trim() || bubble.label;
+    return {
+      ...bubble,
+      label: cleanTitle,
+      customTitle: bubble.isCustomOther ? cleanTitle : bubble.customTitle,
+      promptClause: promptClause.trim() || bubble.promptClause,
+      artistDescription: artistDescription.trim(),
+      blenderClause: blenderClause.trim() || undefined,
+      authorityMode,
+      isNegativeOrContinuityLock: isContinuityLock,
+    };
+  };
+
+  const handleGeminiPolish = async () => {
+    setIsPolishing(true);
+    setPolishNotice(null);
+    try {
+      const result = await polishBubbleDescriptionWithGemini({
+        bubble: buildEditedBubble(),
+        projectTitle,
+        sceneContext,
+        aiModelsEnabled,
+      });
+      setPromptClause(result.bubble.promptClause);
+      setArtistDescription(result.bubble.artistDescription);
+      if (result.bubble.blenderClause) {
+        setBlenderClause(result.bubble.blenderClause);
+      }
+      setPolishNotice(result.message);
+    } finally {
+      setIsPolishing(false);
+    }
+  };
+
+  const handleSavePreset = () => {
+    const nextBubble = buildEditedBubble();
+    onSavePreset(nextBubble);
+    setPresetSaved(true);
+    setPolishNotice('Saved to Menu Presets for 1-click reuse.');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onApply(buildEditedBubble(), scope);
+  };
+
+  const portalContent = (
+    <div
+      ref={popoverRef}
+      role="dialog"
+      aria-label={`Edit prompt bubble ${bubble.label}`}
+      data-testid="bubble-editor-popover"
+      style={{ top: `${coords.top}px`, left: `${coords.left}px`, width: `${POPOVER_WIDTH}px` }}
+      className="fixed z-[120] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto bg-[#1e1f22] border border-[#2a2c32] rounded-[6px] shadow-2xl text-slate-100 font-sans"
+    >
+      <form onSubmit={handleSubmit} className="p-3.5 space-y-3">
+        {/* Popover Header */}
+        <div className="flex items-start justify-between gap-2 border-b border-[#2a2c32] pb-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-[#60a5fa] truncate">
+              {categoryMeta?.shortLabel ?? 'Prompt Bubble'}
+              {bubble.subCategory ? ` · ${bubble.subCategory}` : ''}
+            </div>
+            <h3 className="text-[13px] font-semibold text-slate-100 truncate">
+              {isNewCustom ? '+ Other / Custom Bubble' : bubble.label}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close bubble editor"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] text-slate-400 hover:text-white hover:bg-[#2a2c32] transition-colors shrink-0"
+          >
+            <X aria-hidden="true" className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Chip Title */}
+        <div className="space-y-1">
+          <label
+            htmlFor="bubble-editor-title"
+            className="block text-[11px] font-medium text-slate-300"
+          >
+            Chip Title
+          </label>
+          <input
+            id="bubble-editor-title"
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Short artist chip label..."
+            className="h-7 w-full px-2.5 text-xs text-slate-100 bg-[#121316] border border-[#2a2c32] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+          />
+        </div>
+
+        {/* Field 1: Prompt Clause */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="bubble-editor-prompt"
+              className="block text-[11px] font-medium text-slate-300"
+            >
+              Prompt Clause (Sent to 2D Flow)
+            </label>
+            {authorityMode === 'lock_exact_prompt' && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-300">
+                <Lock aria-hidden="true" className="w-2.5 h-2.5" />
+                Exact Lock
+              </span>
+            )}
+          </div>
+          <textarea
+            id="bubble-editor-prompt"
+            rows={2}
+            value={promptClause}
+            onChange={(e) => setPromptClause(e.target.value)}
+            placeholder="Write exact Flow / Reference prompt phrase or @Handle token..."
+            className="w-full px-2.5 py-1.5 text-xs font-mono leading-relaxed text-slate-100 bg-[#121316] border border-[#2a2c32] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+          />
+        </div>
+
+        {/* Field 2: Plain-English Artist Description */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="bubble-editor-description"
+              className="block text-[11px] font-medium text-slate-300"
+            >
+              Artist Description (Plain-English Notes)
+            </label>
+            <button
+              type="button"
+              disabled={isPolishing}
+              onClick={() => void handleGeminiPolish()}
+              className="inline-flex h-6 items-center gap-1 px-2 text-[11px] font-medium text-[#93c5fd] bg-[#121316] hover:bg-[#252830] border border-[#2a2c32] disabled:opacity-50 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sparkles aria-hidden="true" className="w-3 h-3" />
+              <span>{isPolishing ? 'Polishing…' : 'Polish with Gemini'}</span>
+            </button>
+          </div>
+          <textarea
+            id="bubble-editor-description"
+            rows={3}
+            value={artistDescription}
+            onChange={(e) => setArtistDescription(e.target.value)}
+            placeholder="Describe the visual look, feel, lighting, motion, or continuity rule..."
+            className="w-full px-2.5 py-1.5 text-xs leading-relaxed text-slate-100 bg-[#121316] border border-[#2a2c32] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+          />
+          {polishNotice && (
+            <p className="text-[11px] text-amber-300/95 leading-snug">{polishNotice}</p>
+          )}
+        </div>
+
+        {/* 3-Way Authority Toggle */}
+        <div className="space-y-1">
+          <span className="block text-[11px] font-medium text-slate-300">
+            Compiler Authority
+          </span>
+          <div
+            role="group"
+            aria-label="Prompt authority mode"
+            className="grid grid-cols-3 gap-1 bg-[#121316] border border-[#2a2c32] p-0.5 rounded-[4px]"
+          >
+            {(
+              [
+                { id: 'blend_both', label: 'Blend Both' },
+                { id: 'lock_exact_prompt', label: '🔒 Lock Exact' },
+                { id: 'description_guides_ai', label: '✨ Expand Notes' },
+              ] as const
+            ).map((opt) => {
+              const active = authorityMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAuthorityMode(opt.id)}
+                  className={`h-7 px-1.5 text-[11px] font-medium rounded-[3px] transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#2d81ff] text-white'
+                      : 'text-slate-300 hover:bg-[#252830] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Continuity Lock + Collapsible Custom 3D / Blender Note */}
+        <div className="space-y-2 pt-0.5">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isContinuityLock}
+              onChange={(e) => setIsContinuityLock(e.target.checked)}
+              className="w-3.5 h-3.5 rounded border-[#2a2c32] bg-[#121316] text-[#2d81ff] focus:ring-[#2d81ff]"
+            />
+            <ShieldCheck aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Continuity / Negative Lock</span>
+          </label>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => setShow3dNote((v) => !v)}
+              aria-expanded={show3dNote}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-slate-200 transition-colors"
+            >
+              {show3dNote ? (
+                <ChevronDown aria-hidden="true" className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
+              )}
+              <span>+ Custom 3D / Blender Note</span>
+            </button>
+
+            {show3dNote && (
+              <div className="mt-1.5">
+                <label htmlFor="bubble-editor-blender" className="sr-only">
+                  Custom 3D / Blender Note
+                </label>
+                <textarea
+                  id="bubble-editor-blender"
+                  rows={2}
+                  value={blenderClause}
+                  onChange={(e) => setBlenderClause(e.target.value)}
+                  placeholder="Low-poly greybox room, rig socket, or Higgsfield phone tracking instruction..."
+                  className="w-full px-2.5 py-1.5 text-xs font-mono leading-relaxed text-slate-100 bg-[#121316] border border-[#2a2c32] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Scope Switch + Save Preset Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2a2c32] pt-2.5">
+          {allowScopeSwitch ? (
+            <div
+              role="group"
+              aria-label="Apply edit scope"
+              className="inline-flex items-center bg-[#121316] border border-[#2a2c32] rounded-full p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setScope('shot')}
+                className={`h-6 px-2.5 text-[11px] font-medium rounded-full transition-colors whitespace-nowrap ${
+                  scope === 'shot'
+                    ? 'bg-[#2d81ff] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                This Shot
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('scene')}
+                className={`h-6 px-2.5 text-[11px] font-medium rounded-full transition-colors whitespace-nowrap ${
+                  scope === 'scene'
+                    ? 'bg-[#2d81ff] text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Whole Scene
+              </button>
+            </div>
+          ) : (
+            <span className="text-[11px] text-slate-400">Applies to Whole Scene</span>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSavePreset}
+            className={`inline-flex h-7 items-center gap-1 px-2 text-[11px] font-medium rounded-[3px] border transition-colors whitespace-nowrap ${
+              presetSaved
+                ? 'text-amber-300 bg-amber-500/15 border-amber-400/40'
+                : 'text-slate-300 bg-[#121316] border-[#2a2c32] hover:text-white hover:bg-[#252830]'
+            }`}
+          >
+            {presetSaved ? (
+              <BookmarkCheck aria-hidden="true" className="w-3.5 h-3.5" />
+            ) : (
+              <Bookmark aria-hidden="true" className="w-3.5 h-3.5" />
+            )}
+            <span>{presetSaved ? 'Saved Preset' : 'Save to Menu Presets'}</span>
+          </button>
+        </div>
+
+        {/* Footer Buttons */}
+        <div className="flex items-center justify-between gap-2 pt-1">
+          {!isNewCustom && onDelete ? (
+            <button
+              type="button"
+              onClick={() => onDelete(bubble.id, scope)}
+              className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-rose-300 bg-[#121316] hover:bg-rose-950/60 border border-[#2a2c32] hover:border-rose-500/40 rounded-[3px] transition-colors whitespace-nowrap"
+            >
+              <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+              <span>Remove</span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-7 px-3 text-xs font-medium text-slate-300 hover:text-white bg-[#121316] hover:bg-[#252830] border border-[#2a2c32] rounded-[3px] transition-colors whitespace-nowrap"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="h-7 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors whitespace-nowrap"
+            >
+              {isNewCustom ? 'Add Custom Bubble' : 'Save & Apply'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+
+  return createPortal(portalContent, document.body);
+};

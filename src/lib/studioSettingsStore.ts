@@ -13,6 +13,7 @@ import {
   saveAutoSaveSnapshot,
 } from './saveSlotStore';
 import type { ProjectPack } from '../types/projectPack';
+import { parseJsonSafe, stripSensitiveExportKeys } from '../utils/exportSafe';
 
 export const STUDIO_PREFERENCES_KEY = 'studio_preferences_v2_2';
 
@@ -349,7 +350,7 @@ export async function exportFullStudioBackupJson(params: {
     ),
   };
 
-  return JSON.stringify(payload, null, 2);
+  return JSON.stringify(stripSensitiveExportKeys(payload), null, 2);
 }
 
 export async function restoreFullStudioBackupJson(
@@ -359,7 +360,7 @@ export async function restoreFullStudioBackupJson(
   restoredWorkspace: StudioWorkspaceSnapshot;
   restoredSlotsCount: number;
 }> {
-  const parsed: unknown = JSON.parse(rawJson);
+  const parsed = parseJsonSafe<unknown>(rawJson);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Invalid Studio Backup JSON file.');
   }

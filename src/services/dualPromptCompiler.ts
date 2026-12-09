@@ -1,0 +1,1732 @@
+// SPDX-License-Identifier: Apache-2.0
+import type {
+  BlenderCameraRigMode,
+  BlenderPrevizSections,
+  BubbleAuthorityMode,
+  ChunkedDualCompileProgress,
+  DualCompiledScenePrompts,
+  DualCompiledShotPrompts,
+  PromptBubble,
+  RenderSafetyIssue,
+  RenderSafetyReport,
+} from '../types/promptBubbles';
+import {
+  ALL_CATALOG_BUBBLES,
+  FILM_DISCIPLINE_REGISTRY,
+  filmDisciplineToBubble,
+  findFilmDiscipline,
+  matchFilmDisciplinesForScene,
+} from './bubbleCatalog';
+import { resolveActiveGeminiApiKey } from '../lib/studioSettingsStore';
+import {
+  pyLiteral,
+  sanitizeBlenderIdent,
+  sanitizePyDocComment,
+} from '../utils/exportSafe';
+import { secondsToFrames24 } from '../utils/rationalTime';
+
+export type DualFlowGenerationMode = 'OMNI_FLASH_15S_720P' | 'VEO_31_8S_EXTEND';
+
+export type DualSpeechMode = 'none' | 'onscreen_lip_sync' | 'offscreen_voiceover';
+
+export interface DualCompileShotInput {
+  shotId: string;
+  sceneNumber: number;
+  shotNumber: number;
+  title: string;
+  slugline: string;
+  era: string;
+  locationName?: string;
+  visualStylePreset?: string;
+  cameraLockPreset?: string;
+  customStyleNotes?: string;
+  flowMode?: DualFlowGenerationMode;
+  durationSec?: number;
+  lensMm: string;
+  shotScaleLabel: string;
+  compositionLabel: string;
+  trackRole?: 'V1_PRIMARY' | 'V2_CUTAWAY';
+  characterHandle?: `@${string}` | null;
+  characterLabel?: string | null;
+  characterVisualDescriptor?: string | null;
+  sceneHandles?: `@${string}`[];
+  sceneLabels?: string[];
+  ensembleCastLabels?: string[];
+  settleBeat0to2s: string;
+  coreActionBeat2to13s: string;
+  landingHold13to15s: string;
+  speechMode: DualSpeechMode | string;
+  speakerDisplayName?: string | null;
+  spokenDialogue?: string | null;
+  dialogueTone?: string | null;
+  closedMouthOnVoiceover: boolean;
+  voiceoverEditorialLine?: string | null;
+  isChairFreePov?: boolean;
+  painterlyNonGibberishPrintLock?: boolean;
+  eyelineLock?: 'looking screen-left' | 'looking screen-right' | null;
+  freddieWatchAllowed?: boolean;
+  hasFreddieInShot?: boolean;
+  isNocturnal?: boolean;
+  pacingMode?: string;
+  bubbles?: PromptBubble[];
+  hasArtistEdits?: boolean;
+}
+
+export interface DualCompileSceneInput {
+  sceneNumber: number;
+  sceneCode: string;
+  slugline: string;
+  title: string;
+  era: string;
+  pacingMode?: string;
+  flowMode?: DualFlowGenerationMode;
+  sceneBubbles?: PromptBubble[];
+  shots: DualCompileShotInput[];
+}
+
+const CONTRACTION_RULES: Array<[RegExp, string]> = [
+  [/\bhe's\s+got\b/gi, 'he has got'],
+  [/\bshe's\s+got\b/gi, 'she has got'],
+  [/\bit's\s+got\b/gi, 'it has got'],
+  [/\bwon't\b/gi, 'will not'],
+  [/\bcan't\b/gi, 'cannot'],
+  [/\bshan't\b/gi, 'shall not'],
+  [/\bain't\b/gi, 'is not'],
+  [/\blet's\b/gi, 'let us'],
+  [/\bit's\b/gi, 'it is'],
+  [/\bthat's\b/gi, 'that is'],
+  [/\bthere's\b/gi, 'there is'],
+  [/\bhere's\b/gi, 'here is'],
+  [/\bwhat's\b/gi, 'what is'],
+  [/\bwho's\b/gi, 'who is'],
+  [/\bI'm\b/g, 'I am'],
+  [/\bi'm\b/g, 'I am'],
+  [/(\b[A-Za-z]+)n't\b/g, '$1 not'],
+  [/(\b[A-Za-z]+)'re\b/g, '$1 are'],
+  [/(\b[A-Za-z]+)'ve\b/g, '$1 have'],
+  [/(\b[A-Za-z]+)'ll\b/g, '$1 will'],
+  [/(\b[A-Za-z]+)'d\b/g, '$1 would'],
+];
+
+const SINGLE_COMMON_WORD_TITLES = new Set(['blow', 'casino', 'juno', 'memento']);
+
+const COPYRIGHTED_FILM_TITLE_REGEXES: ReadonlyArray<RegExp> = FILM_DISCIPLINE_REGISTRY.map(
+  (spec) => {
+    const baseTitle = spec.filmTitleYear.replace(/\s*\(\d{4}\)\s*$/, '').trim();
+    const escaped = baseTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (SINGLE_COMMON_WORD_TITLES.has(baseTitle.toLowerCase())) {
+      return new RegExp(
+        `(?:\\b${escaped}\\s*\\(\\d{4}\\)|\\b(?:like|style\\s+of|film|movie)\\s+${escaped}\\b)`,
+        'gi',
+      );
+    }
+    return new RegExp(`\\b${escaped}(?:\\s*\\(\\d{4}\\))?`, 'gi');
+  },
+);
+
+export const BLENDER_3D_LEAK_REGEX =
+  /(?:\b(?:blender|higgsfield|greybox|graybox|low-poly|low\s+poly|armature|bone[- ]rig|bone\s+socket|jaw\s+bone|fbx|glb|gltf|uv\s+bounding|mesh\s+collider|viewport|mannequin\s+rig|primitive\s+box|3d\s+blockout|f(?:0\d{2}|1\d{2}|2\d{2}|3\d{2}))\b[\s,]*)+/gi;
+
+export const PAINT_2D_LEAK_REGEX =
+  /\b(?:watercolor[- ]gouache|poster[- ]color|watercolor|gouache|cel[- ]shaded|cel\s+ink|dry[- ]brush|brushwork|2d\s+multiplane|2d\s+cel|hand[- ]drawn\s+2d|hand[- ]painted|ink\s+linework|tonal\s+charcoal\s+washes)\b/gi;
+
+const MULTI_CAMERA_OR_SPEED_REGEX =
+  /\b(?:cut\s+to\s+close[- ]?up|cut\s+to\s+wide|camera\s+jumps|whip[- ]?pan|slow[- ]?motion|0\.5x|0\.25x|2x\s+speed|4x\s+speed|timelapse|time[- ]lapse|split[- ]?screen|dolly\s+zoom)\b/gi;
+
+const NEGATIVE_PHRASE_REWRITES: Array<[RegExp, string]> = [
+  [
+    /\b(?:no|without\s+a?|zero)\s+(?:wrist)?watch(?:es)?(?:\s+on\s+(?:his|her|the)?\s*wrist)?\b/gi,
+    'bare watchless left wrist',
+  ],
+  [
+    /\bdo(?:n't| not)\s+wear\s+a?\s*(?:wrist)?watch\b/gi,
+    'bare watchless left wrist',
+  ],
+  [
+    /\b(?:zero|no)\s+(?:legible\s+)?(?:printed\s+)?(?:text|words|letters|gibberish)(?:\s+on\s+(?:desk|paper|signs?))?\b/gi,
+    'blank painterly tonal surfaces',
+  ],
+  [/\bdo(?:n't| not)\s+write\s+(?:words|text|letters)\b/gi, 'keep paper surfaces painterly and blank'],
+  [/\b(?:do not|don't|never)\s+move\b/gi, 'poised in calm composed stillness'],
+  [/\bwithout\s+smiling\b|\bno\s+smile\b|\bdo not\s+smile\b/gi, 'neutral serene facial expression'],
+  [/\bno\s+crying\b|\bdo not\s+cry\b/gi, 'steady dry eyes in quiet composure'],
+  [/\bno\s+slow[- ]?motion(?:\s+stretching)?\b|\bzero\s+slow[- ]?motion(?:\s+stretching)?\b/gi, 'steady 1.0x real-time motion'],
+  [/\bno\s+(?:camera\s+)?pan\b|\bzero\s+pan\b/gi, 'locked horizon stand'],
+  [/\bno\s+zoom\b|\bzero\s+zoom\b/gi, 'fixed prime focal length'],
+  [/\bzero\s+(?:3d\s+)?parallax\b|\bzero\s+tilt\b|\bzero\s+rack\s+focus\b|\bzero\s+pixel\s+drift\b/gi, 'steady spatial alignment'],
+  [/\bzero\s+background\s+(?:musical\s+)?score\b|\bno\s+background\s+musical\s+score\b/gi, 'pure diegetic room tone only'],
+  [/\bzero\s+spoken\s+dialogue\b|\bno\s+spoken\s+dialogue\b/gi, 'silent closed-lip repose'],
+  [/\bzero\s+human\s+(?:figures|characters)\s+in\s+frame\b/gi, 'empty architectural plate'],
+  [/\bzero\s+empty[- ]chair\s+continuity\s+mismatch\b/gi, 'clear unobstructed sightline'],
+  [/\bzero\s+frantic\s+scribbling\b|\bzero\s+prop\s+snap[- ]?back\b/gi, 'deliberate resting hand follow-through'],
+  [/\bzero\s+unprompted\s+vocal\s+sighs\b/gi, 'relaxed silent breath'],
+];
+
+const CLOSED_LIP_CONFLICT_REGEX =
+  /\b(?:mouth\s+opens?\s+to\s+speak|lips\s+part(?:ing)?\s+to\s+speak|speaking\s+aloud|speaks\s+aloud)\b/gi;
+
+function findCatalogBubble(id: string): PromptBubble | undefined {
+  return ALL_CATALOG_BUBBLES.find((b) => b.id === id);
+}
+
+export function countWords(text: string): number {
+  const clean = text.trim();
+  if (!clean) return 0;
+  return clean.split(/\s+/).filter(Boolean).length;
+}
+
+export function extractEraYear(era: string): string {
+  const m = /\b(18\d{2}|19\d{2}|20\d{2})\b/.exec(era);
+  return m ? m[1] : '1981';
+}
+
+/**
+ * Strips quotation marks and contractions cleanly so Google Flow never renders burned-in subtitle cards.
+ */
+export function sanitizeQuoteFreeDialogue(rawDialogue: string): {
+  cleaned: string;
+  hadQuotes: boolean;
+} {
+  const hadQuotes = /["'“”‘’]/.test(rawDialogue);
+  let text = rawDialogue
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .trim();
+
+  for (const [pat, rep] of CONTRACTION_RULES) {
+    text = text.replace(pat, rep);
+  }
+  text = text
+    .replace(/["'“”‘’{}\[\]`]/g, '')
+    .replace(/\s+--\s+/g, ', ')
+    .replace(/--/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return { cleaned: text, hadQuotes };
+}
+
+/**
+ * Splits over-length spoken dialogue into natural clause/sentence chunks capped at `maxWords`.
+ */
+export function splitSpokenDialogueForWordCap(
+  cleanedDialogue: string,
+  maxWords: number,
+): string[] {
+  const totalWords = countWords(cleanedDialogue);
+  if (totalWords === 0) return [];
+  if (totalWords <= maxWords) return [cleanedDialogue];
+
+  const clauses =
+    cleanedDialogue
+      .match(/[^.!?;,]+[.!?;,]?(?:\s+|$)/g)
+      ?.map((s) => s.trim())
+      .filter(Boolean) ?? [cleanedDialogue];
+
+  const segments: string[] = [];
+  let bucket: string[] = [];
+  let bucketCount = 0;
+
+  for (const clause of clauses) {
+    const cw = countWords(clause);
+    if (cw > maxWords) {
+      if (bucket.length > 0) {
+        segments.push(bucket.join(' ').trim());
+        bucket = [];
+        bucketCount = 0;
+      }
+      const words = clause.split(/\s+/);
+      for (let i = 0; i < words.length; i += maxWords) {
+        segments.push(words.slice(i, i + maxWords).join(' '));
+      }
+      continue;
+    }
+
+    if (bucketCount + cw > maxWords && bucket.length > 0) {
+      segments.push(bucket.join(' ').trim());
+      bucket = [clause];
+      bucketCount = cw;
+    } else {
+      bucket.push(clause);
+      bucketCount += cw;
+    }
+  }
+  if (bucket.length > 0) {
+    segments.push(bucket.join(' ').trim());
+  }
+  return segments;
+}
+
+export function stripFlowForbiddenTokens(raw: string): {
+  text: string;
+  removedTitle: boolean;
+  removed3d: boolean;
+} {
+  let out = raw.replace(/[{}\[\]`]/g, '');
+  let removedTitle = false;
+  let removed3d = false;
+
+  for (const titleRx of COPYRIGHTED_FILM_TITLE_REGEXES) {
+    titleRx.lastIndex = 0;
+    if (titleRx.test(out)) {
+      removedTitle = true;
+      titleRx.lastIndex = 0;
+      out = out.replace(titleRx, 'theatrical cinema discipline');
+    }
+  }
+
+  BLENDER_3D_LEAK_REGEX.lastIndex = 0;
+  if (BLENDER_3D_LEAK_REGEX.test(out)) {
+    removed3d = true;
+    BLENDER_3D_LEAK_REGEX.lastIndex = 0;
+    out = out.replace(BLENDER_3D_LEAK_REGEX, 'architectural spatial blocking ');
+  }
+
+  return {
+    text: out.replace(/\s+/g, ' ').trim(),
+    removedTitle,
+    removed3d,
+  };
+}
+
+export function strip2DPaintForBlender(raw: string): string {
+  PAINT_2D_LEAK_REGEX.lastIndex = 0;
+  return raw
+    .replace(PAINT_2D_LEAK_REGEX, 'clean matte primitive surface')
+    .replace(/[{}\[\]`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function rewriteNegativeTokensAffirmatively(raw: string): {
+  text: string;
+  rewroteNegative: boolean;
+} {
+  let out = raw;
+  let rewroteNegative = false;
+  for (const [rx, rep] of NEGATIVE_PHRASE_REWRITES) {
+    rx.lastIndex = 0;
+    if (rx.test(out)) {
+      rewroteNegative = true;
+      rx.lastIndex = 0;
+      out = out.replace(rx, rep);
+    }
+  }
+  return { text: out.replace(/\s+/g, ' ').trim(), rewroteNegative };
+}
+
+function sanitizeSingleCameraAndSpeed(raw: string): {
+  text: string;
+  fixedDrift: boolean;
+} {
+  let out = raw;
+  MULTI_CAMERA_OR_SPEED_REGEX.lastIndex = 0;
+  const fixedDrift = MULTI_CAMERA_OR_SPEED_REGEX.test(out);
+  if (fixedDrift) {
+    MULTI_CAMERA_OR_SPEED_REGEX.lastIndex = 0;
+    out = out.replace(MULTI_CAMERA_OR_SPEED_REGEX, 'steady single-setup 1.0x real-time motion');
+  }
+  return { text: out.replace(/\s+/g, ' ').trim(), fixedDrift };
+}
+
+function resolveBubbleContributionForFlow(bubble: PromptBubble): string {
+  const mode: BubbleAuthorityMode = bubble.authorityMode ?? 'blend_both';
+  if (mode === 'lock_exact_prompt') {
+    return bubble.promptClause.trim();
+  }
+  if (mode === 'description_guides_ai') {
+    const desc = bubble.artistDescription.trim();
+    if (bubble.handleRef && !desc.includes(bubble.handleRef)) {
+      return `${bubble.handleRef} (${desc})`;
+    }
+    return desc || bubble.promptClause.trim();
+  }
+  // blend_both
+  const p = bubble.promptClause.trim();
+  const d = bubble.artistDescription.trim();
+  if (!d || p.length > 110) return p;
+  const shortDesc = d.split(/[.!?]/)[0]?.trim();
+  if (!shortDesc || p.toLowerCase().includes(shortDesc.toLowerCase().slice(0, 18))) {
+    return p;
+  }
+  return `${p}; ${shortDesc}`;
+}
+
+function resolveBubbleContributionForBlender(bubble: PromptBubble): string {
+  const raw =
+    bubble.blenderClause?.trim() ||
+    (bubble.authorityMode === 'description_guides_ai'
+      ? bubble.artistDescription.trim()
+      : bubble.promptClause.trim());
+  PAINT_2D_LEAK_REGEX.lastIndex = 0;
+  return raw
+    .replace(PAINT_2D_LEAK_REGEX, 'clean matte surface')
+    .replace(/[{}\[\]`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function trimSentenceToWords(text: string, maxWords: number): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return text.trim();
+  return `${words.slice(0, maxWords).join(' ').replace(/[,;:\-]+$/, '')}.`;
+}
+
+/**
+ * Seeds baseline PromptBubble[] for any scene & shot across The Me Inside of Me (1..135)
+ * or custom ProjectPack screenplays using era, location lighting, Freddie watch chronology,
+ * Flores Cat / character handles, audio mode, and matched entries from the 24-Film Registry.
+ */
+export function resolveBubblesWithEditProtection(params: {
+  editedBubbles?: PromptBubble[];
+  hasArtistEdits?: boolean;
+  baselineBubbles: PromptBubble[];
+}): { bubbles: PromptBubble[]; hasArtistEdits: boolean } {
+  if (params.hasArtistEdits && Array.isArray(params.editedBubbles)) {
+    return {
+      bubbles: params.editedBubbles,
+      hasArtistEdits: true,
+    };
+  }
+  if (params.editedBubbles && params.editedBubbles.length > 0) {
+    return {
+      bubbles: params.editedBubbles,
+      hasArtistEdits: Boolean(params.hasArtistEdits),
+    };
+  }
+  return {
+    bubbles: params.baselineBubbles,
+    hasArtistEdits: false,
+  };
+}
+
+function handleTokenToPlainDescription(handle: string): string {
+  const clean = handle
+    .replace(/^@+/, '')
+    .replace(/_\d+[a-z]?$/i, '')
+    .replace(/_/g, ' ')
+    .trim();
+  return clean || 'background figure';
+}
+
+export function buildBaselineBubblesForShot(input: {
+  sceneNumber: number;
+  slugline: string;
+  era: string;
+  visualStylePreset?: string;
+  cameraLockPreset?: string;
+  pacingMode?: string;
+  lensMm: string;
+  speechMode: DualSpeechMode | string;
+  closedMouthOnVoiceover: boolean;
+  isChairFreePov?: boolean;
+  painterlyNonGibberishPrintLock?: boolean;
+  freddieWatchAllowed?: boolean;
+  hasFreddieInShot?: boolean;
+  characterHandle?: `@${string}` | null;
+  sceneHandles?: `@${string}`[];
+  combinedSceneText?: string;
+  isNocturnal?: boolean;
+  existingBubbles?: PromptBubble[];
+  hasArtistEdits?: boolean;
+}): PromptBubble[] {
+  if (input.hasArtistEdits && Array.isArray(input.existingBubbles)) {
+    return input.existingBubbles;
+  }
+  if (input.existingBubbles && input.existingBubbles.length > 0) {
+    return input.existingBubbles;
+  }
+
+  const bubbles: PromptBubble[] = [];
+  const pushBubble = (b: PromptBubble | undefined) => {
+    if (b && !bubbles.some((existing) => existing.id === b.id)) {
+      bubbles.push(b);
+    }
+  };
+
+  // 1. Visual Style
+  if (input.visualStylePreset === 'CUSTOM_LIVE_ACTION_STYLE') {
+    pushBubble(findCatalogBubble('style_live_action_35mm'));
+  } else if (input.visualStylePreset === 'MODERN_2D_ANIME') {
+    pushBubble(findCatalogBubble('style_modern_2d_anime'));
+  } else if (input.visualStylePreset === 'PAINTERLY_CINEMA') {
+    pushBubble(findCatalogBubble('style_painterly_cinema'));
+  } else {
+    pushBubble(findCatalogBubble('style_ghibli_1980s_cel_gouache'));
+  }
+
+  // 2. Cutting Rhythm
+  if (input.pacingMode === 'CONTEMPLATIVE_HOLD') {
+    pushBubble(findCatalogBubble('rhythm_ma_stillness'));
+  } else if (
+    input.pacingMode === 'CRISIS_MONTAGE' ||
+    input.pacingMode === 'SPREE_MONTAGE'
+  ) {
+    pushBubble(findCatalogBubble('rhythm_montage_acceleration'));
+  } else {
+    pushBubble(findCatalogBubble('rhythm_conversational_1x'));
+  }
+
+  // 3. Story Beat & Camera Motion
+  if (input.lensMm === '24mm') {
+    pushBubble(findCatalogBubble('beat_establishing_geography'));
+  } else if (input.lensMm === '85mm') {
+    pushBubble(findCatalogBubble('beat_tactile_say_dog_see_dog'));
+  } else if (input.closedMouthOnVoiceover || input.speechMode === 'none') {
+    pushBubble(findCatalogBubble('beat_listener_reaction_ma'));
+  }
+
+  if (input.isChairFreePov) {
+    pushBubble(findCatalogBubble('cam_chair_free_pov'));
+  } else if (
+    input.cameraLockPreset === 'LOCKED_TRIPOD_CINEMA' ||
+    input.cameraLockPreset === 'MOTIVATED_CINEMA_PRIME'
+  ) {
+    pushBubble(findCatalogBubble('cam_locked_cinema_tripod'));
+  } else {
+    pushBubble(findCatalogBubble('cam_locked_2d_multiplane'));
+  }
+
+  // 4. Matched Film Discipline(s) from the 24-Film Registry
+  const matchedFilms = matchFilmDisciplinesForScene({
+    sceneNumber: input.sceneNumber,
+    slugline: input.slugline,
+    era: input.era,
+    combinedText: input.combinedSceneText ?? '',
+    pacingMode: input.pacingMode,
+  });
+  if (matchedFilms[0]) {
+    pushBubble(filmDisciplineToBubble(matchedFilms[0]));
+  }
+
+  // 5. Chronological Character / Cat Locks
+  const isFreddieShot =
+    Boolean(input.hasFreddieInShot) ||
+    Boolean(input.characterHandle?.startsWith('@Freddie_'));
+  if (isFreddieShot) {
+    if (input.freddieWatchAllowed === false || input.sceneNumber < 28) {
+      pushBubble(findCatalogBubble('char_freddie_watchless_pre28'));
+    } else {
+      pushBubble(findCatalogBubble('char_freddie_scratched_watch_28plus'));
+    }
+  }
+  if (input.characterHandle?.startsWith('@Flores_Cat')) {
+    pushBubble(findCatalogBubble('char_flores_cat_day_or_night'));
+  }
+
+  // 6. Location Lighting Clock
+  const nocturnalFlag =
+    Boolean(input.isNocturnal) ||
+    /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(input.slugline);
+  if (nocturnalFlag) {
+    pushBubble(findCatalogBubble('loc_nocturnal_indigo_1228am'));
+  } else if (/\b(?:VALVERDE|STUDIO|PALOS VERDES|COAST|SIERRA|RIDGE|NYC|VILLAGE)\b/i.test(input.slugline)) {
+    pushBubble(findCatalogBubble('loc_neon_or_northlight'));
+  } else {
+    pushBubble(findCatalogBubble('loc_1981_warm_july_afternoon'));
+  }
+
+  // 7. Props & Print Lock
+  if (input.painterlyNonGibberishPrintLock) {
+    pushBubble(findCatalogBubble('prop_painterly_nongibberish_print'));
+  }
+
+  // 8. Audio / Lip State
+  if (input.closedMouthOnVoiceover || input.speechMode === 'offscreen_voiceover') {
+    pushBubble(findCatalogBubble('audio_vo_closed_lip_repose'));
+  } else if (input.speechMode === 'onscreen_lip_sync') {
+    pushBubble(findCatalogBubble('audio_onscreen_quote_free'));
+  } else {
+    pushBubble(findCatalogBubble('audio_silent_foley_only'));
+  }
+
+  // 9. Default Blender + Higgsfield 3D Previz Rig
+  pushBubble(findCatalogBubble('previz_greybox_mannequin_default'));
+  if (matchedFilms[0]?.blenderRigMode === 'handheld_phone_track') {
+    pushBubble(findCatalogBubble('previz_higgsfield_phone_track'));
+  } else {
+    pushBubble(findCatalogBubble('previz_tripod_prime_grid'));
+  }
+
+  return bubbles;
+}
+
+export function buildBaselineBubblesForScene(input: {
+  sceneNumber: number;
+  slugline: string;
+  era: string;
+  pacingMode?: string;
+  combinedSceneText?: string;
+  freddieWatchAllowed?: boolean;
+  isNocturnal?: boolean;
+}): PromptBubble[] {
+  const matchedFilms = matchFilmDisciplinesForScene({
+    sceneNumber: input.sceneNumber,
+    slugline: input.slugline,
+    era: input.era,
+    combinedText: input.combinedSceneText ?? '',
+    pacingMode: input.pacingMode,
+  });
+
+  const out: PromptBubble[] = [
+    findCatalogBubble('style_ghibli_1980s_cel_gouache')!,
+    ...matchedFilms.map(filmDisciplineToBubble),
+    findCatalogBubble(
+      input.freddieWatchAllowed === false || input.sceneNumber < 28
+        ? 'char_freddie_watchless_pre28'
+        : 'char_freddie_scratched_watch_28plus',
+    )!,
+    findCatalogBubble(
+      input.isNocturnal || /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(input.slugline)
+        ? 'loc_nocturnal_indigo_1228am'
+        : 'loc_1981_warm_july_afternoon',
+    )!,
+    findCatalogBubble('previz_greybox_mannequin_default')!,
+  ].filter(Boolean);
+
+  return out;
+}
+
+/**
+ * Compiles a Render-Safe Google Flow 2D Video Prompt + full RenderSafetyReport
+ * enforcing all 7 Render-Safety Rules and the ~75–145 word sweet spot.
+ */
+export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
+  compiledFlowPrompt: string;
+  renderSafetyReport: RenderSafetyReport;
+  resolvedBubbles: PromptBubble[];
+} {
+  const flowMode: DualFlowGenerationMode = rawInput.flowMode ?? 'OMNI_FLASH_15S_720P';
+  const durationLabel = flowMode === 'VEO_31_8S_EXTEND' ? '8.0s' : '15.0s';
+  const spokenWordCap = flowMode === 'VEO_31_8S_EXTEND' ? 18 : 34;
+  const eraYear = extractEraYear(rawInput.era);
+
+  const resolvedBubbles = buildBaselineBubblesForShot({
+    sceneNumber: rawInput.sceneNumber,
+    slugline: rawInput.slugline,
+    era: rawInput.era,
+    visualStylePreset: rawInput.visualStylePreset,
+    cameraLockPreset: rawInput.cameraLockPreset,
+    pacingMode: rawInput.pacingMode,
+    lensMm: rawInput.lensMm,
+    speechMode: rawInput.speechMode,
+    closedMouthOnVoiceover: rawInput.closedMouthOnVoiceover,
+    isChairFreePov: rawInput.isChairFreePov,
+    painterlyNonGibberishPrintLock: rawInput.painterlyNonGibberishPrintLock,
+    freddieWatchAllowed: rawInput.freddieWatchAllowed,
+    hasFreddieInShot: rawInput.hasFreddieInShot,
+    characterHandle: rawInput.characterHandle,
+    sceneHandles: rawInput.sceneHandles,
+    combinedSceneText: `${rawInput.title} ${rawInput.settleBeat0to2s} ${rawInput.coreActionBeat2to13s}`,
+    isNocturnal: rawInput.isNocturnal,
+    existingBubbles: rawInput.bubbles,
+    hasArtistEdits: rawInput.hasArtistEdits,
+  });
+
+  const issues: RenderSafetyIssue[] = [];
+  const autoFixedRules: string[] = [];
+  const registerFix = (
+    code: RenderSafetyIssue['code'],
+    message: string,
+    target: RenderSafetyIssue['target'] = 'flow',
+  ) => {
+    autoFixedRules.push(message);
+    if (!issues.some((i) => i.code === code && i.message === message)) {
+      issues.push({ code, severity: 'fixed', target, message });
+    }
+  };
+
+  // Partition custom/user locked exact prompt bubbles vs. blendable bubbles
+  const lockedBubbles = resolvedBubbles.filter(
+    (b) => b.authorityMode === 'lock_exact_prompt',
+  );
+  const flexibleBubbles = resolvedBubbles.filter(
+    (b) => b.authorityMode !== 'lock_exact_prompt',
+  );
+
+  // Rule 4: Enforce <= 3 active @Handles per clip + Ensemble #4+ plain-text silhouette fallback
+  const rawHandles: string[] = [];
+  const pushHandle = (h?: string | null) => {
+    if (!h) return;
+    const norm = h.startsWith('@') ? h : `@${h}`;
+    if (!rawHandles.includes(norm)) rawHandles.push(norm);
+  };
+  pushHandle(rawInput.characterHandle);
+  for (const sh of rawInput.sceneHandles ?? []) pushHandle(sh);
+  for (const b of resolvedBubbles) {
+    if (b.handleRef) pushHandle(b.handleRef);
+    const inlineMatches = b.promptClause.match(/@[A-Za-z0-9_]+/g) ?? [];
+    for (const m of inlineMatches) pushHandle(m);
+  }
+  const activeHandles = rawHandles.slice(0, 3) as `@${string}`[];
+  const droppedHandles = rawHandles.slice(3);
+
+  const overflowPlainDescriptions: string[] = [];
+  for (const dropped of droppedHandles) {
+    const plain = handleTokenToPlainDescription(dropped);
+    if (plain && !overflowPlainDescriptions.includes(plain)) {
+      overflowPlainDescriptions.push(plain);
+    }
+  }
+  const primaryCharLower = (rawInput.characterLabel ?? '').toLowerCase();
+  for (const castLabel of rawInput.ensembleCastLabels ?? []) {
+    const trimmed = castLabel.replace(/@/g, '').trim();
+    if (!trimmed) continue;
+    const firstWord = trimmed.split(/[\s—-]+/)[0]?.toLowerCase() ?? '';
+    if (primaryCharLower && firstWord && primaryCharLower.includes(firstWord)) {
+      continue;
+    }
+    if (!overflowPlainDescriptions.includes(trimmed)) {
+      overflowPlainDescriptions.push(trimmed);
+    }
+  }
+
+  if (droppedHandles.length > 0) {
+    const dropped = droppedHandles.join(', ');
+    registerFix(
+      'TOO_MANY_HANDLES',
+      `Enforced <= 3 @Handles per clip (kept ${activeHandles.join(' ')}; converted overflow ${dropped} to non-@ depth descriptions).`,
+    );
+  }
+
+  // Helper to sanitize non-locked text
+  const cleanFlexibleText = (txt: string, allowNegativeRewrite = true): string => {
+    let working = txt;
+    for (const overflowHandle of droppedHandles) {
+      const esc = overflowHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      working = working.replace(new RegExp(esc, 'g'), '');
+    }
+    const step1 = stripFlowForbiddenTokens(working);
+    if (step1.removedTitle) {
+      registerFix(
+        'COPYRIGHTED_TITLE_LEAK',
+        'Replaced copyrighted movie title with pure visual & rhythmic discipline prose.',
+      );
+    }
+    if (step1.removed3d) {
+      registerFix(
+        'MESH_OR_3D_WORD_LEAK',
+        'Stripped 3D/Blender spatial rig terminology from Google Flow 2D video prompt.',
+      );
+    }
+    const step2 = sanitizeSingleCameraAndSpeed(step1.text);
+    if (step2.fixedDrift) {
+      registerFix(
+        'MULTI_CAMERA_OR_SPEED_DRIFT',
+        'Unified multi-camera or non-1.0x speed token into a single stationary 1.0x real-time setup.',
+      );
+    }
+    if (!allowNegativeRewrite) {
+      return step2.text;
+    }
+    const step3 = rewriteNegativeTokensAffirmatively(step2.text);
+    if (step3.rewroteNegative) {
+      registerFix(
+        'NEGATIVE_TOKEN_POISONING',
+        'Converted negative phrasing into affirmative physical state descriptions.',
+      );
+    }
+    return step3.text;
+  };
+
+  // Extract category-specific guidance
+  const styleBubble =
+    flexibleBubbles.find((b) => b.category === 'visual_style') ??
+    resolvedBubbles.find((b) => b.category === 'visual_style');
+  const camBubble = flexibleBubbles.find((b) => b.category === 'camera_motion');
+  const filmBubbles = flexibleBubbles.filter((b) => b.category === 'film_discipline');
+  const rhythmBubble = flexibleBubbles.find((b) => b.category === 'cutting_rhythm');
+  const charLookBubbles = flexibleBubbles.filter((b) => b.category === 'character_look');
+  const locLightBubble = flexibleBubbles.find((b) => b.category === 'location_lighting');
+  const propLockBubbles = flexibleBubbles.filter((b) => b.category === 'props_locks');
+  const storyBeatBubbles = flexibleBubbles.filter((b) => b.category === 'story_beat');
+  const primaryTakenIds = new Set(
+    [
+      styleBubble?.id,
+      camBubble?.id,
+      rhythmBubble?.id,
+      locLightBubble?.id,
+      filmBubbles[0]?.id,
+      charLookBubbles[0]?.id,
+      propLockBubbles[0]?.id,
+      storyBeatBubbles[0]?.id,
+    ].filter(Boolean),
+  );
+  const wildcardFlexible = flexibleBubbles.filter(
+    (b) =>
+      b.category === 'wildcard_custom' ||
+      b.isNegativeOrContinuityLock ||
+      (b.isCustomOther && !primaryTakenIds.has(b.id)),
+  );
+
+  // 1. CAMERA slot
+  const scaleShort = rawInput.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+  const eyelineText = rawInput.eyelineLock ? ` ${rawInput.eyelineLock}` : '';
+  const camBase = camBubble
+    ? cleanFlexibleText(camBubble.promptClause)
+    : 'on a locked 2D multiplane animation stand with level horizon and fixed focal length';
+  const cameraLine = `CAMERA: Locked ${rawInput.lensMm} ${scaleShort} (${rawInput.compositionLabel}${eyelineText}) ${camBase}.`;
+
+  // 2. INGREDIENTS slot
+  const charHandle = rawInput.characterHandle;
+  const charBrief = rawInput.characterVisualDescriptor
+    ? trimSentenceToWords(cleanFlexibleText(rawInput.characterVisualDescriptor), 9)
+    : '';
+  const roomHandle = activeHandles.find((h) => h !== charHandle) ?? activeHandles[0] ?? '@Scene_Plate_01';
+  const propHandle = activeHandles.find((h) => h !== charHandle && h !== roomHandle);
+  const ensembleSuffix =
+    overflowPlainDescriptions.length > 0
+      ? ` with additional ${overflowPlainDescriptions.slice(0, 3).join(', ')} softly visible in background depth`
+      : '';
+  const buildIngLine = (withBrief: boolean): string => {
+    const briefStr = withBrief && charBrief ? ` (${charBrief})` : '';
+    let ingBody = '';
+    if (charHandle && propHandle) {
+      ingBody = `${charHandle}${briefStr} staged inside ${roomHandle} with ${propHandle}${ensembleSuffix}.`;
+    } else if (charHandle) {
+      ingBody = `${charHandle}${briefStr} staged inside ${roomHandle}${ensembleSuffix}.`;
+    } else if (propHandle) {
+      ingBody = `Empty architectural plate inside ${roomHandle} spotlighting tactile ${propHandle}${ensembleSuffix}.`;
+    } else {
+      ingBody = `Architectural environment plate ${roomHandle} in clear natural light${ensembleSuffix}.`;
+    }
+    return `INGREDIENTS: ${cleanFlexibleText(ingBody)}`;
+  };
+  const ingredientsLine = buildIngLine(true);
+
+  // 3. ACTION slot (single continuous 1.0x real-time arc)
+  const isSilentOrVo =
+    rawInput.closedMouthOnVoiceover ||
+    rawInput.speechMode === 'offscreen_voiceover' ||
+    rawInput.speechMode === 'none';
+
+  let rawCore = rawInput.coreActionBeat2to13s;
+  if (isSilentOrVo && CLOSED_LIP_CONFLICT_REGEX.test(rawCore)) {
+    CLOSED_LIP_CONFLICT_REGEX.lastIndex = 0;
+    rawCore = rawCore.replace(
+      CLOSED_LIP_CONFLICT_REGEX,
+      'lips stay relaxed and gently closed',
+    );
+    registerFix(
+      'CLOSED_LIP_VO_VIOLATION',
+      'Removed lip-opening / speaking action from silent or (V.O.) shot to preserve closed-lip repose.',
+    );
+  }
+
+  const settleCleaned = trimSentenceToWords(cleanFlexibleText(rawInput.settleBeat0to2s), 11);
+  const coreCleaned = trimSentenceToWords(cleanFlexibleText(rawCore), 20);
+  const holdCleaned = trimSentenceToWords(cleanFlexibleText(rawInput.landingHold13to15s), 10);
+  const closedMouthActionNote = isSilentOrVo
+    ? ' Visible character keeps lips comfortably closed in silent repose.'
+    : '';
+  const rhythmClause = rhythmBubble
+    ? ` ${trimSentenceToWords(cleanFlexibleText(rhythmBubble.promptClause), 10)}`
+    : '';
+  const actionHeader =
+    flowMode === 'VEO_31_8S_EXTEND' ? 'ACTION (8s REAL-TIME 1.0x):' : 'ACTION (15s REAL-TIME 1.0x):';
+  const midWindow = flowMode === 'VEO_31_8S_EXTEND' ? '2.0s to 8.0s' : '2.0s to 13.0s';
+  const endClause =
+    flowMode === 'VEO_31_8S_EXTEND' ? '' : ` From 13.0s to 15.0s: ${holdCleaned}`;
+  const actionLine = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${settleCleaned} From ${midWindow}: ${coreCleaned}${closedMouthActionNote}${endClause}${rhythmClause}`;
+
+  // 4. STYLE & CONTINUITY LOCK slot (includes 24-film translation, era light, watch state, locked exact bubbles)
+  const styleCore = styleBubble
+    ? trimSentenceToWords(cleanFlexibleText(resolveBubbleContributionForFlow(styleBubble)), 16)
+    : '1980s hand-drawn 2D cel animation over poster-color gouache backgrounds';
+  const filmClause =
+    filmBubbles.length > 0
+      ? trimSentenceToWords(cleanFlexibleText(filmBubbles[0].promptClause), 14)
+      : '';
+  const locClause = locLightBubble
+    ? trimSentenceToWords(cleanFlexibleText(locLightBubble.promptClause), 12)
+    : `${eraYear} period practical daylight`;
+  const charStateClause =
+    charLookBubbles.length > 0
+      ? trimSentenceToWords(cleanFlexibleText(charLookBubbles[0].promptClause), 12)
+      : rawInput.hasFreddieInShot
+        ? rawInput.freddieWatchAllowed
+          ? 'Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist.'
+          : 'Freddie has a bare watchless left wrist.'
+        : '';
+  const printStateClause =
+    rawInput.painterlyNonGibberishPrintLock || propLockBubbles.length > 0
+      ? 'Paper, folders, and signs stay painterly and blank.'
+      : '';
+  const customNotesClause = rawInput.customStyleNotes?.trim()
+    ? trimSentenceToWords(cleanFlexibleText(rawInput.customStyleNotes), 10)
+    : '';
+  const storyBeatClause =
+    storyBeatBubbles.length > 0
+      ? trimSentenceToWords(cleanFlexibleText(resolveBubbleContributionForFlow(storyBeatBubbles[0])), 12)
+      : '';
+  const wildcardClause =
+    wildcardFlexible.length > 0
+      ? trimSentenceToWords(
+          cleanFlexibleText(
+            wildcardFlexible.map((w) => resolveBubbleContributionForFlow(w)).join(' '),
+          ),
+          12,
+        )
+      : '';
+  // Honor lock_exact_prompt verbatim (with code-bracket safety only)
+  const lockedExactParts = lockedBubbles.map((lb) =>
+    lb.promptClause.replace(/[{}\[\]`]/g, '').trim(),
+  );
+
+  const styleParts = [
+    styleCore,
+    filmClause,
+    storyBeatClause,
+    locClause,
+    charStateClause,
+    printStateClause,
+    customNotesClause,
+    wildcardClause,
+    ...lockedExactParts,
+  ]
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const styleLine = `STYLE & CONTINUITY LOCK: ${styleParts.join(' ')}`;
+
+  // 5. AUDIO slot (Rule 1, Rule 2, Rule 3)
+  let audioLine: string;
+  let spokenWordCount = 0;
+  let needsMultiClipSplit = false;
+  let splitSegments: string[] = [];
+
+  if (!isSilentOrVo && rawInput.spokenDialogue && rawInput.spokenDialogue.trim()) {
+    const { cleaned, hadQuotes } = sanitizeQuoteFreeDialogue(rawInput.spokenDialogue);
+    if (hadQuotes) {
+      registerFix(
+        'QUOTES_IN_DIALOGUE',
+        'Removed quotation marks and contractions from spoken dialogue to prevent burned-in Flow subtitles.',
+      );
+    }
+    const cleanDialogueSafe = cleanFlexibleText(cleaned, false);
+    spokenWordCount = countWords(cleanDialogueSafe);
+    if (spokenWordCount > spokenWordCap) {
+      needsMultiClipSplit = true;
+      splitSegments = splitSpokenDialogueForWordCap(cleanDialogueSafe, spokenWordCap);
+      issues.push({
+        code: 'WORD_RATE_EXCEEDED',
+        severity: 'warning',
+        target: 'flow',
+        message: `Spoken dialogue has ${spokenWordCount} words, exceeding the ${spokenWordCap}-word cap for ${durationLabel}; split into ${splitSegments.length} clips.`,
+        splitSuggestion: splitSegments,
+      });
+    } else {
+      splitSegments = [cleanDialogueSafe];
+    }
+    const speaker = sanitizeQuoteFreeDialogue(rawInput.speakerDisplayName || 'Character').cleaned;
+    const toneRaw = rawInput.dialogueTone?.trim() || 'calm natural';
+    const toneClean = sanitizeQuoteFreeDialogue(toneRaw).cleaned.toLowerCase();
+    const spokenForClip = needsMultiClipSplit ? splitSegments[0] : cleanDialogueSafe;
+    audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley only. ${speaker} says in a ${toneClean} voice: ${spokenForClip}`;
+  } else if (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover') {
+    audioLine = `AUDIO: Diegetic ${eraYear} room tone and subtle foley only in quiet silent repose, visible lips closed while off-screen voiceover plays on editorial A2.`;
+  } else {
+    audioLine = `AUDIO: Diegetic ${eraYear} room tone and subtle natural foley only, visible lips resting comfortably closed in silence.`;
+  }
+  audioLine = audioLine.replace(/["'“”‘’{}\[\]`]/g, '');
+
+  // Assemble and verify ~75-145 word sweet spot (without altering lockedExactParts!)
+  let lines = [cameraLine, ingredientsLine, actionLine, styleLine, audioLine];
+  let compiledFlowPrompt = lines.join('\n');
+  let flowWordCount = countWords(compiledFlowPrompt);
+
+  if (flowWordCount > 145 && lockedExactParts.length === 0) {
+    // Compact optional secondary clauses cleanly while keeping all 5 mandatory headers,
+    // custom/continuity bubbles, and full ensemble background note intact
+    const compactStyleParts = [
+      trimSentenceToWords(styleCore, 12),
+      filmClause ? trimSentenceToWords(filmClause, 10) : '',
+      charStateClause ? trimSentenceToWords(charStateClause, 10) : '',
+      printStateClause,
+      customNotesClause,
+      wildcardClause,
+    ].filter(Boolean);
+    const compactAction = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${trimSentenceToWords(settleCleaned, 8)} From ${midWindow}: ${trimSentenceToWords(coreCleaned, 14)}${closedMouthActionNote}`;
+    lines = [
+      trimSentenceToWords(cameraLine, 20),
+      countWords(ingredientsLine) > 22 ? buildIngLine(false) : ingredientsLine,
+      compactAction,
+      `STYLE & CONTINUITY LOCK: ${compactStyleParts.join(' ')}`,
+      audioLine,
+    ];
+    compiledFlowPrompt = lines.join('\n');
+    flowWordCount = countWords(compiledFlowPrompt);
+  }
+
+  if (flowWordCount < 75) {
+    const padAnchor = `Architectural walls, natural ${eraYear} lighting temperature, grounded gravity physics, and steady single-frame eyeline remain locked cleanly across every frame of this take.`;
+    lines[3] = `${lines[3]} ${padAnchor}`;
+    compiledFlowPrompt = lines.join('\n');
+    flowWordCount = countWords(compiledFlowPrompt);
+  }
+
+  if (flowWordCount < 70 || flowWordCount > 165) {
+    issues.push({
+      code: 'WORD_COUNT_OUT_OF_BAND',
+      severity: 'warning',
+      target: 'flow',
+      message: `Flow prompt is ${flowWordCount} words (recommended sweet spot: 75-145 words).`,
+    });
+  }
+
+  const hasBlockers = issues.some((i) => i.severity === 'blocker');
+  const renderSafetyReport: RenderSafetyReport = {
+    isRenderSafe: !hasBlockers && !needsMultiClipSplit,
+    flowWordCount,
+    spokenWordCount,
+    spokenWordCap,
+    activeHandleCount: activeHandles.length,
+    needsMultiClipSplit,
+    splitSegments,
+    autoFixedRules,
+    issues,
+  };
+
+  return {
+    compiledFlowPrompt,
+    renderSafetyReport,
+    resolvedBubbles,
+  };
+}
+
+/**
+ * Compiles structured Scene Builder, Character Rig (24fps dynamic keyframes), and Higgsfield Camera
+ * sections alongside the combined 3D Previz Prompt.
+ */
+export function compileBlenderHiggsfieldShotSections(
+  rawInput: DualCompileShotInput,
+  resolvedBubbles?: PromptBubble[],
+): {
+  compiledBlenderPrompt: string;
+  blenderSections: BlenderPrevizSections;
+} {
+  const bubbles =
+    resolvedBubbles ??
+    buildBaselineBubblesForShot({
+      sceneNumber: rawInput.sceneNumber,
+      slugline: rawInput.slugline,
+      era: rawInput.era,
+      visualStylePreset: rawInput.visualStylePreset,
+      cameraLockPreset: rawInput.cameraLockPreset,
+      pacingMode: rawInput.pacingMode,
+      lensMm: rawInput.lensMm,
+      speechMode: rawInput.speechMode,
+      closedMouthOnVoiceover: rawInput.closedMouthOnVoiceover,
+      isChairFreePov: rawInput.isChairFreePov,
+      painterlyNonGibberishPrintLock: rawInput.painterlyNonGibberishPrintLock,
+      freddieWatchAllowed: rawInput.freddieWatchAllowed,
+      hasFreddieInShot: rawInput.hasFreddieInShot,
+      characterHandle: rawInput.characterHandle,
+      sceneHandles: rawInput.sceneHandles,
+      combinedSceneText: `${rawInput.title} ${rawInput.settleBeat0to2s} ${rawInput.coreActionBeat2to13s}`,
+      isNocturnal: rawInput.isNocturnal,
+      existingBubbles: rawInput.bubbles,
+      hasArtistEdits: rawInput.hasArtistEdits,
+    });
+
+  const strip2DPaint = (txt: string): string => {
+    PAINT_2D_LEAK_REGEX.lastIndex = 0;
+    return txt
+      .replace(PAINT_2D_LEAK_REGEX, 'clean matte primitive surface')
+      .replace(/[{}\[\]`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  const flowMode: DualFlowGenerationMode = rawInput.flowMode ?? 'OMNI_FLASH_15S_720P';
+  const durSec =
+    typeof rawInput.durationSec === 'number' && rawInput.durationSec > 0
+      ? rawInput.durationSec
+      : flowMode === 'VEO_31_8S_EXTEND'
+        ? 8
+        : 15;
+  const totalFrames = Math.max(24, Math.round(durSec * 24));
+  const midFrame = Math.round(totalFrames / 2);
+  const midSecLabel = (durSec / 2).toFixed(1);
+  const endSecLabel = durSec.toFixed(1);
+
+  const roomName = rawInput.locationName || rawInput.slugline;
+  const roomHandle =
+    rawInput.sceneHandles?.[0] ?? '@Scene_Greybox_01';
+  const propHandles = (rawInput.sceneHandles ?? []).slice(1);
+  const eraYear = extractEraYear(rawInput.era);
+  const isNocturnal =
+    Boolean(rawInput.isNocturnal) || /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(rawInput.slugline);
+  const keyLampSpec = isNocturnal
+    ? 'Key Lamp: 2400K bedside/practical point light + 6500K cool window ambient fill'
+    : `Key Lamp: 3800K-5200K directional ${eraYear} daylight sun beam through window portal`;
+
+  const locBubble = bubbles.find((b) => b.category === 'location_lighting');
+  const previzBubbles = bubbles.filter((b) => b.category === 'previz_3d');
+  const custom3dNotes = bubbles.filter(
+    (b) => b.category !== 'previz_3d' && Boolean(b.blenderClause?.trim()) && b.isCustomOther,
+  );
+  const filmBubble = bubbles.find((b) => b.category === 'film_discipline');
+  const propBubbles = bubbles.filter((b) => b.category === 'props_locks');
+
+  const sceneBlockoutLines = [
+    `[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]`,
+    `- Environment Shell: Low-poly 4-wall greybox volume for ${strip2DPaint(roomName)} (${roomHandle}), floor plane on 1.0m metric grid, door/window opening cutouts, and primitive furniture bounding boxes.`,
+    `- Lighting & Prop Markers: ${keyLampSpec}. ${propHandles.length > 0 ? `Prop bounding boxes: ${propHandles.join(', ')}.` : 'Standard tabletop & hand-reach marker boxes.'}${locBubble ? ` Spatial Light Note: ${resolveBubbleContributionForBlender(locBubble)}` : ''}${propBubbles.length > 0 ? ` Continuity Box: ${resolveBubbleContributionForBlender(propBubbles[0])}` : ''}`,
+  ];
+
+  const isCatShot = Boolean(rawInput.characterHandle?.startsWith('@Flores_Cat'));
+  const charRigLabel = rawInput.characterHandle
+    ? isCatShot
+      ? `${rawInput.characterHandle} (14-inch quadruped feline armature)`
+      : `${rawInput.characterHandle} (1.72m humanoid biped mannequin armature)`
+    : 'Empty room / prop plate (zero character armature in frame)';
+
+  const wristStateRig =
+    rawInput.hasFreddieInShot || rawInput.characterHandle?.startsWith('@Freddie_')
+      ? rawInput.freddieWatchAllowed === false || rawInput.sceneNumber < 28
+        ? 'Left wrist bone: bare clean cylinder (zero watch socket)'
+        : 'Left wrist bone: wristwatch torus prop attached to wrist socket'
+      : 'Standard neutral limb sockets';
+
+  const isSilentOrVo =
+    rawInput.closedMouthOnVoiceover ||
+    rawInput.speechMode === 'offscreen_voiceover' ||
+    rawInput.speechMode === 'none';
+  const jawRigState = isSilentOrVo
+    ? 'Jaw bone locked closed at 0.0 deg (audio lane: A2_VO_OR_SILENT)'
+    : 'Jaw bone active across dialogue beat (audio lane: A1_LIPSYNC)';
+
+  const s0 = strip2DPaint(rawInput.settleBeat0to2s);
+  const s1 = strip2DPaint(rawInput.coreActionBeat2to13s);
+  const s2 = strip2DPaint(rawInput.landingHold13to15s);
+
+  const timelineMotionLine = `24fps Keyframes -> t=0.0s (F001): ${s0} | t=${midSecLabel}s (F${String(midFrame).padStart(3, '0')}): ${s1} | t=${endSecLabel}s (F${String(totalFrames).padStart(3, '0')}): ${s2}`;
+
+  const rigLines = [
+    `[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]`,
+    `- Active Rig: ${charRigLabel} · ${wristStateRig} · ${jawRigState}.`,
+    `- ${timelineMotionLine}`,
+    ...(previzBubbles.length > 0
+      ? [
+          `- Previz Constraint: ${previzBubbles.map((b) => resolveBubbleContributionForBlender(b)).join(' | ')}`,
+        ]
+      : []),
+    ...(custom3dNotes.length > 0
+      ? [
+          `- Artist 3D Note: ${custom3dNotes.map((b) => resolveBubbleContributionForBlender(b)).join(' | ')}`,
+        ]
+      : []),
+  ];
+
+  // Camera & Higgsfield tracking
+  const rigMode: BlenderCameraRigMode =
+    bubbles.find((b) => b.blenderCameraRig)?.blenderCameraRig ?? 'tripod_locked';
+  const rigLabel =
+    rigMode === 'handheld_phone_track'
+      ? 'Higgsfield Phone-Tracked Handheld Camera (natural subtle 2mm operator breathing on Z/pitch)'
+      : rigMode === 'dolly_pan_track'
+        ? 'Smooth Linear Dolly Track Rig (single continuous floor rail trajectory)'
+        : 'Locked Stationary Tripod Prime (zero translation, zero pan, level horizon)';
+
+  const filmSpec = filmBubble?.filmDisciplineId
+    ? findFilmDiscipline(filmBubble.filmDisciplineId)
+    : undefined;
+  const eyelineNote = rawInput.eyelineLock
+    ? `Subject eyeline axis locked ${rawInput.eyelineLock}.`
+    : 'Neutral centered subject eyeline axis.';
+  const povNote = rawInput.isChairFreePov
+    ? ' Camera placed cleanly ahead of chair collider at 48-inch eye height.'
+    : '';
+  const filmCamNote = filmSpec
+    ? ` Film-Discipline Rig Translation: ${strip2DPaint(filmSpec.blenderCameraTranslation)}`
+    : '';
+
+  const cameraLines = [
+    `[HIGGSFIELD CAMERA & PHONE TRACKING]`,
+    `- Camera Rig & Lens: ${rawInput.lensMm} prime (${rawInput.shotScaleLabel} · ${rawInput.compositionLabel}) mounted on ${rigLabel}.${povNote}`,
+    `- Tracking & Spatial Axis: 24.000 fps NDF sync (${rawInput.shotId} · ${totalFrames}f). ${eyelineNote}${filmCamNote}`,
+  ];
+
+  const blenderSections: BlenderPrevizSections = {
+    sceneBuilder: sceneBlockoutLines.join('\n'),
+    characterRig: rigLines.join('\n'),
+    cameraTrack: cameraLines.join('\n'),
+  };
+
+  return {
+    compiledBlenderPrompt: [
+      blenderSections.sceneBuilder,
+      blenderSections.characterRig,
+      blenderSections.cameraTrack,
+    ].join('\n'),
+    blenderSections,
+  };
+}
+
+/**
+ * Compiles the Default Side-by-Side Blender + Higgsfield 3D Previz Prompt automatically
+ * for every shot — producing low-poly greybox room geometry, 24fps rig timeline motion,
+ * and Higgsfield phone/tripod camera tracking with ZERO 2D paint vocabulary leakage.
+ */
+export function compileBlenderHiggsfieldShotPrompt(
+  rawInput: DualCompileShotInput,
+  resolvedBubbles?: PromptBubble[],
+): string {
+  return compileBlenderHiggsfieldShotSections(rawInput, resolvedBubbles).compiledBlenderPrompt;
+}
+
+export function compileDualShotPrompts(
+  rawInput: DualCompileShotInput,
+): DualCompiledShotPrompts {
+  const { compiledFlowPrompt, renderSafetyReport, resolvedBubbles } =
+    compileFlowShotPrompt(rawInput);
+  const { compiledBlenderPrompt, blenderSections } =
+    compileBlenderHiggsfieldShotSections(rawInput, resolvedBubbles);
+  return {
+    shotId: rawInput.shotId,
+    bubbles: resolvedBubbles,
+    compiledFlowPrompt,
+    compiledBlenderPrompt,
+    blenderSections,
+    renderSafetyReport,
+    hasArtistEdits: Boolean(rawInput.hasArtistEdits),
+  };
+}
+
+export function compileFlowScenePrompts(
+  sceneInput: DualCompileSceneInput,
+): {
+  combinedFlowScenePrompt: string;
+  shots: Array<{
+    shotId: string;
+    compiledFlowPrompt: string;
+    renderSafetyReport: RenderSafetyReport;
+    bubbles: PromptBubble[];
+  }>;
+} {
+  const compiledShots = sceneInput.shots.map((s) => {
+    const res = compileFlowShotPrompt(s);
+    return {
+      shotId: s.shotId,
+      compiledFlowPrompt: res.compiledFlowPrompt,
+      renderSafetyReport: res.renderSafetyReport,
+      bubbles: res.resolvedBubbles,
+    };
+  });
+
+  const header = [
+    `RENDER-SAFE GOOGLE FLOW SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
+    `Title: ${sceneInput.title} · Era: ${sceneInput.era} · Shots: ${compiledShots.length}`,
+    '',
+  ];
+  const body = compiledShots.flatMap((cs) => [
+    `=== ${cs.shotId} ===`,
+    cs.compiledFlowPrompt,
+    '',
+  ]);
+
+  return {
+    combinedFlowScenePrompt: [...header, ...body].join('\n'),
+    shots: compiledShots,
+  };
+}
+
+export function compileBlenderHiggsfieldScenePrompts(
+  sceneInput: DualCompileSceneInput,
+): {
+  combinedBlenderScenePrompt: string;
+  shots: Array<{
+    shotId: string;
+    compiledBlenderPrompt: string;
+    blenderSections: BlenderPrevizSections;
+  }>;
+} {
+  const compiledShots = sceneInput.shots.map((s) => {
+    const { compiledBlenderPrompt, blenderSections } =
+      compileBlenderHiggsfieldShotSections(s);
+    return {
+      shotId: s.shotId,
+      compiledBlenderPrompt,
+      blenderSections,
+    };
+  });
+
+  const header = [
+    `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
+    `FPS: 24.000 NDF · Shots: ${compiledShots.length} · Low-Poly Greybox + Mannequin Rigs`,
+    '',
+  ];
+  const body = compiledShots.flatMap((cs) => [
+    `=== ${cs.shotId} [3D PREVIZ] ===`,
+    cs.compiledBlenderPrompt,
+    '',
+  ]);
+
+  return {
+    combinedBlenderScenePrompt: [...header, ...body].join('\n'),
+    shots: compiledShots,
+  };
+}
+
+export function compileDualScenePrompts(
+  sceneInput: DualCompileSceneInput,
+): DualCompiledScenePrompts {
+  const sceneBubbles =
+    sceneInput.sceneBubbles && sceneInput.sceneBubbles.length > 0
+      ? sceneInput.sceneBubbles
+      : buildBaselineBubblesForScene({
+          sceneNumber: sceneInput.sceneNumber,
+          slugline: sceneInput.slugline,
+          era: sceneInput.era,
+          pacingMode: sceneInput.pacingMode,
+        });
+
+  const shots = sceneInput.shots.map((s) => compileDualShotPrompts(s));
+  const safeShots = shots.filter((s) => s.renderSafetyReport.isRenderSafe).length;
+  const splitWarningsCount = shots.filter(
+    (s) => s.renderSafetyReport.needsMultiClipSplit,
+  ).length;
+  const totalAutoFixes = shots.reduce(
+    (sum, s) => sum + s.renderSafetyReport.autoFixedRules.length,
+    0,
+  );
+  const hasBlockers = shots.some((s) =>
+    s.renderSafetyReport.issues.some((i) => i.severity === 'blocker'),
+  );
+
+  const combinedFlowScenePrompt = [
+    `RENDER-SAFE GOOGLE FLOW SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
+    `Title: ${sceneInput.title} · Era: ${sceneInput.era} · Shots: ${shots.length} · Safe: ${safeShots}/${shots.length}`,
+    '',
+    ...shots.flatMap((cs) => [`=== ${cs.shotId} ===`, cs.compiledFlowPrompt, '']),
+  ].join('\n');
+
+  const combinedBlenderScenePrompt = [
+    `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
+    `FPS: 24.000 NDF · Shots: ${shots.length} · Low-Poly Greybox + Mannequin Rigs`,
+    '',
+    ...shots.flatMap((cs) => [
+      `=== ${cs.shotId} [3D PREVIZ] ===`,
+      cs.compiledBlenderPrompt,
+      '',
+    ]),
+  ].join('\n');
+
+  return {
+    sceneNumber: sceneInput.sceneNumber,
+    sceneCode: sceneInput.sceneCode,
+    sceneBubbles,
+    combinedFlowScenePrompt,
+    combinedBlenderScenePrompt,
+    shots,
+    sceneSafetySummary: {
+      totalShots: shots.length,
+      safeShots,
+      splitWarningsCount,
+      totalAutoFixes,
+      hasBlockers,
+    },
+  };
+}
+
+export function yieldToIdleSlice(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const g = globalThis as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+    };
+    if (typeof g.requestIdleCallback === 'function') {
+      g.requestIdleCallback(() => resolve(), { timeout: 32 });
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+/**
+ * Non-blocking chunked batch compiler yielding via `requestIdleCallback` (with `setTimeout` fallback)
+ * between 15-scene slices so full-film checks (~135 scenes / ~1,914+ shots) never drop frames.
+ */
+export async function compileAllScenesChunked<TOut = DualCompiledScenePrompts>(
+  sceneInputs: readonly DualCompileSceneInput[],
+  options: {
+    chunkSize?: number;
+    signal?: AbortSignal;
+    onProgress?: (progress: ChunkedDualCompileProgress) => void;
+    transform?: (compiled: DualCompiledScenePrompts) => TOut;
+  } = {},
+): Promise<TOut[]> {
+  const chunkSize = Math.max(1, options.chunkSize ?? 15);
+  const totalScenes = sceneInputs.length;
+  const results: TOut[] = [];
+
+  for (let i = 0; i < totalScenes; i += chunkSize) {
+    if (options.signal?.aborted) {
+      break;
+    }
+    const batch = sceneInputs.slice(i, i + chunkSize);
+    for (const sc of batch) {
+      const compiled = compileDualScenePrompts(sc);
+      results.push(
+        options.transform
+          ? options.transform(compiled)
+          : (compiled as unknown as TOut),
+      );
+    }
+    const completedScenes = Math.min(totalScenes, i + batch.length);
+    options.onProgress?.({
+      completedScenes,
+      totalScenes,
+      percent: totalScenes === 0 ? 100 : Math.round((completedScenes / totalScenes) * 100),
+    });
+    if (completedScenes < totalScenes) {
+      await yieldToIdleSlice();
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Generates a clean, zero-dependency Blender Python (`bpy`) greybox blockout script
+ * (`SC<NNN>_Blender_Blockout.py`) with named Collections, room walls, props, mannequin rigs,
+ * 24.000 fps timeline markers, and per-shot focal-length cameras.
+ */
+export function buildSceneBlenderBlockoutPyScript(pkg: {
+  sceneCode: string;
+  slugline: string;
+  title: string;
+  era: string;
+  roadmap?: {
+    primarySceneIngredient?: { handle: string; label: string };
+    propIngredients?: Array<{ handle: string; label: string }>;
+    freddieWatchAllowed?: boolean;
+  };
+  shots: Array<{
+    shotId: string;
+    shotNumber: number;
+    title: string;
+    lensMm: string;
+    editorialDurationSec: number;
+    trackRole: string;
+    characterIngredient?: {
+      handle: string;
+      label: string;
+      characterKey?: string;
+    } | null;
+    sceneIngredients?: Array<{ handle: string; label: string; kind: string }>;
+    bubbles?: PromptBubble[];
+  }>;
+}): string {
+  const sceneCodeIdent = sanitizeBlenderIdent(pkg.sceneCode, 'SC001');
+  const roomLabel = sanitizePyDocComment(
+    pkg.roadmap?.primarySceneIngredient?.label ?? pkg.slugline,
+  );
+  const roomHandle = sanitizePyDocComment(
+    pkg.roadmap?.primarySceneIngredient?.handle ?? '@Scene_Greybox',
+  );
+
+  const uniqueProps = new Map<string, string>();
+  for (const s of pkg.shots) {
+    for (const ing of s.sceneIngredients ?? []) {
+      if (ing.kind === 'prop' && !uniqueProps.has(ing.handle)) {
+        uniqueProps.set(ing.handle, ing.label);
+      }
+    }
+  }
+  const uniqueChars = new Map<string, { label: string; isCat: boolean }>();
+  for (const s of pkg.shots) {
+    const ch = s.characterIngredient;
+    if (ch && !uniqueChars.has(ch.handle)) {
+      uniqueChars.set(ch.handle, {
+        label: ch.label,
+        isCat: Boolean(ch.handle.startsWith('@Flores_Cat') || ch.characterKey?.includes('cat')),
+      });
+    }
+  }
+
+  const shotsTuples: string[] = [];
+  let cursorFrame = 1;
+  for (const s of pkg.shots) {
+    const durFrames = secondsToFrames24(s.editorialDurationSec || 4.5, 24);
+    const lensNum = Number.parseFloat(s.lensMm.replace(/[^0-9.]/g, '')) || 35;
+    const isHandheld = s.bubbles?.some(
+      (b) => b.blenderCameraRig === 'handheld_phone_track',
+    );
+    const rigKind = isHandheld ? 'HANDHELD_PHONE' : 'TRIPOD_LOCKED';
+    shotsTuples.push(
+      `    (${pyLiteral(s.shotId)}, ${pyLiteral(s.title)}, ${lensNum.toFixed(1)}, ${cursorFrame}, ${durFrames}, ${pyLiteral(rigKind)})`,
+    );
+    cursorFrame += durFrames;
+  }
+
+  const charEntries = Array.from(uniqueChars.entries()).map(
+    ([h, info], idx) =>
+      `    (${pyLiteral(sanitizeBlenderIdent(h, 'Subject'))}, ${pyLiteral(info.label)}, ${info.isCat ? 'True' : 'False'}, ${(idx * 1.4 - 0.7).toFixed(2)})`,
+  );
+  const propEntries = Array.from(uniqueProps.entries()).map(
+    ([h, label], idx) =>
+      `    (${pyLiteral(sanitizeBlenderIdent(h, 'Prop'))}, ${pyLiteral(label)}, ${(idx * 0.65 - 0.3).toFixed(2)})`,
+  );
+
+  return `#!/usr/bin/env python3
+"""
+Blender + Higgsfield 3D Previz Greybox Blockout — ${sanitizePyDocComment(pkg.sceneCode)}
+Slugline: ${sanitizePyDocComment(pkg.slugline)}
+Title: ${sanitizePyDocComment(pkg.title)} (${sanitizePyDocComment(pkg.era)})
+FPS: 24.000 NDF | Total Frames: ${Math.max(24, cursorFrame - 1)}
+Usage inside Blender 3.6+/4.x: Scripting workspace -> Open -> Run Script
+"""
+import bpy
+import math
+
+
+def ensure_collection(name, parent):
+    if name in bpy.data.collections:
+        col = bpy.data.collections[name]
+    else:
+        col = bpy.data.collections.new(name)
+        parent.children.link(col)
+    return col
+
+
+def link_exclusively(obj, col):
+    for c in list(obj.users_collection):
+        c.objects.unlink(obj)
+    col.objects.link(obj)
+
+
+def build_greybox_scene():
+    scene = bpy.context.scene
+    scene.render.fps = 24
+    scene.render.fps_base = 1.0
+    scene.frame_start = 1
+    scene.frame_end = ${Math.max(24, cursorFrame - 1)}
+    scene.timeline_markers.clear()
+
+    root = ensure_collection(${pyLiteral(`${sceneCodeIdent}_Greybox_Previz`)}, scene.collection)
+    col_room = ensure_collection("01_Room_Shell", root)
+    col_props = ensure_collection("02_Props_And_Furniture", root)
+    col_chars = ensure_collection("03_Character_Mannequins", root)
+    col_cams = ensure_collection("04_Cameras_Higgsfield", root)
+    col_lights = ensure_collection("05_Lighting_Markers", root)
+
+    # 1. Room Shell (${roomHandle}: ${roomLabel})
+    bpy.ops.mesh.primitive_plane_add(size=6.0, location=(0.0, 0.0, 0.0))
+    floor = bpy.context.active_object
+    floor.name = ${pyLiteral(`Floor_Grid_${sceneCodeIdent}`)}
+    link_exclusively(floor, col_room)
+
+    walls = [
+        ("Wall_North_0deg", (0.0, 2.6, 1.4), (6.0, 0.16, 2.8)),
+        ("Wall_East_90deg", (3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
+        ("Wall_South_180deg", (0.0, -2.6, 1.4), (6.0, 0.16, 2.8)),
+        ("Wall_West_270deg", (-3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
+    ]
+    for w_name, loc, dims in walls:
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
+        w_obj = bpy.context.active_object
+        w_obj.name = w_name
+        w_obj.scale = dims
+        link_exclusively(w_obj, col_room)
+
+    # Window opening reference box & center table proxy
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.4, 0.38))
+    table = bpy.context.active_object
+    table.name = "Proxy_Table_Surface"
+    table.scale = (1.4, 0.85, 0.76)
+    link_exclusively(table, col_props)
+
+    # 2. Prop Bounding Boxes
+    props = [
+${propEntries.join(',\n')}
+    ]
+    for handle, label, x_off in props:
+        bpy.ops.mesh.primitive_cube_add(size=0.22, location=(x_off, 0.4, 0.87))
+        p_obj = bpy.context.active_object
+        p_obj.name = f"Prop_{handle.lstrip('@')}"
+        link_exclusively(p_obj, col_props)
+
+    # 3. Character / Pet Mannequin Rigs
+    subjects = [
+${charEntries.join(',\n')}
+    ]
+    for handle, label, is_cat, x_pos in subjects:
+        height = 0.36 if is_cat else 1.72
+        radius = 0.12 if is_cat else 0.24
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=16,
+            radius=radius,
+            depth=height,
+            location=(x_pos, 0.0, height / 2.0),
+        )
+        rig_obj = bpy.context.active_object
+        rig_obj.name = f"Rig_{handle.lstrip('@')}"
+        link_exclusively(rig_obj, col_chars)
+
+    # 4. Practical Key Lamp Marker
+    bpy.ops.object.light_add(type='AREA', location=(1.8, 1.8, 2.3))
+    key_light = bpy.context.active_object
+    key_light.name = ${pyLiteral(`Key_Window_Light_${sceneCodeIdent}`)}
+    key_light.data.energy = 240.0
+    key_light.rotation_euler = (math.radians(52.0), 0.0, math.radians(135.0))
+    link_exclusively(key_light, col_lights)
+
+    # 5. Per-Shot Cameras + 24fps Timeline Markers
+    shots = [
+${shotsTuples.join(',\n')}
+    ]
+    for idx, (shot_id, shot_title, lens_mm, start_f, dur_f, rig_kind) in enumerate(shots):
+        scene.timeline_markers.new(f"{shot_id}_{rig_kind}", frame=start_f)
+        angle = math.radians(-22.0 + idx * 14.0)
+        dist = 2.6
+        bpy.ops.object.camera_add(
+            location=(math.sin(angle) * dist, -math.cos(angle) * dist, 1.48),
+            rotation=(math.radians(84.0), 0.0, angle),
+        )
+        cam = bpy.context.active_object
+        cam.name = f"CAM_{shot_id}"
+        cam.data.lens = lens_mm
+        link_exclusively(cam, col_cams)
+        if idx == 0:
+            scene.camera = cam
+
+    print(${pyLiteral(`Built ${sceneCodeIdent} greybox scene`)} + f" with {len(shots)} shots at 24.000 fps.")
+
+
+if __name__ == "__main__":
+    build_greybox_scene()
+`;
+}
+
+/**
+ * Optional `@google/genai` (`'gemini-4-hydrogen'`) assistant for polishing an artist's plain-English
+ * bubble notes & 3D previz cues. Honors `lock_exact_prompt` by keeping exact prompt phrasing untouched,
+ * and falls back cleanly when offline or when AI models are disabled.
+ */
+export async function polishBubbleDescriptionWithGemini(params: {
+  bubble: PromptBubble;
+  sceneContext: string;
+  projectTitle: string;
+  aiModelsEnabled: boolean;
+  apiKey?: string | null;
+  customGenerator?: (prompt: string) => Promise<{
+    promptClause?: string;
+    artistDescription?: string;
+    blenderClause?: string;
+  }>;
+}): Promise<{ bubble: PromptBubble; usedGemini: boolean; message: string }> {
+  const { bubble } = params;
+  const isLockedPrompt = bubble.authorityMode === 'lock_exact_prompt';
+
+  if (params.customGenerator) {
+    try {
+      const patch = await params.customGenerator(
+        `Project: ${params.projectTitle}\nScene: ${params.sceneContext}\nBubble: ${bubble.label}\nPrompt: ${bubble.promptClause}\nDescription: ${bubble.artistDescription}`,
+      );
+      const nextPrompt = isLockedPrompt
+        ? bubble.promptClause
+        : stripFlowForbiddenTokens(
+            rewriteNegativeTokensAffirmatively(patch.promptClause ?? bubble.promptClause).text,
+          ).text;
+      return {
+        bubble: {
+          ...bubble,
+          promptClause: nextPrompt || bubble.promptClause,
+          artistDescription: (patch.artistDescription ?? bubble.artistDescription).trim(),
+          blenderClause: (patch.blenderClause ?? bubble.blenderClause ?? '').trim() || bubble.blenderClause,
+        },
+        usedGemini: true,
+        message: isLockedPrompt
+          ? 'Polished artist description & 3D note with Gemini (locked exact prompt preserved).'
+          : 'Polished prompt clause, description & 3D note with Gemini.',
+      };
+    } catch {
+      return {
+        bubble,
+        usedGemini: false,
+        message: 'Gemini polish failed; kept your current bubble text intact.',
+      };
+    }
+  }
+
+  const keyInfo = params.apiKey
+    ? { apiKey: params.apiKey }
+    : resolveActiveGeminiApiKey();
+
+  if (!params.aiModelsEnabled || !keyInfo.apiKey) {
+    return {
+      bubble,
+      usedGemini: false,
+      message: !params.aiModelsEnabled
+        ? 'AI features are disabled in Studio Settings — working 100% offline.'
+        : 'No active Gemini API key configured — editing works 100% offline.',
+    };
+  }
+
+  try {
+    const { GoogleGenAI, Type } = await import('@google/genai');
+    const ai = new GoogleGenAI({
+      apiKey: keyInfo.apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const resp = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Refine this creative production bubble for "${params.projectTitle}" (${params.sceneContext}).
+Bubble Label: ${bubble.label} (${bubble.category})
+Prompt Authority Mode: ${bubble.authorityMode}
+Current 2D Prompt Clause: ${bubble.promptClause}
+Current Plain-English Artist Description: ${bubble.artistDescription}
+Current 3D Blender / Higgsfield Note: ${bubble.blenderClause ?? ''}
+Rules:
+1. Convert any negative phrasing into clear affirmative visual phrasing.
+2. NEVER mention copyrighted film titles inside promptClause.
+3. Keep 2D paint vocabulary inside promptClause/artistDescription and 3D greybox/rig/camera vocabulary inside blenderClause.
+4. Keep promptClause concise (under 24 words) and artistDescription clear and plain-English.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            promptClause: { type: Type.STRING },
+            artistDescription: { type: Type.STRING },
+            blenderClause: { type: Type.STRING },
+          },
+        },
+      },
+    });
+
+    const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
+      promptClause?: string;
+      artistDescription?: string;
+      blenderClause?: string;
+    };
+
+    const nextPrompt = isLockedPrompt
+      ? bubble.promptClause
+      : stripFlowForbiddenTokens(
+          rewriteNegativeTokensAffirmatively(parsed.promptClause ?? bubble.promptClause).text,
+        ).text;
+
+    return {
+      bubble: {
+        ...bubble,
+        promptClause: nextPrompt || bubble.promptClause,
+        artistDescription: (parsed.artistDescription ?? bubble.artistDescription).trim(),
+        blenderClause: (parsed.blenderClause ?? bubble.blenderClause ?? '').trim() || bubble.blenderClause,
+      },
+      usedGemini: true,
+      message: isLockedPrompt
+        ? 'Polished artist description & 3D note with Gemini (locked exact prompt preserved).'
+        : 'Polished prompt clause, description & 3D note with Gemini.',
+    };
+  } catch {
+    return {
+      bubble,
+      usedGemini: false,
+      message: 'Unable to reach Gemini right now — kept your bubble text unchanged.',
+    };
+  }
+}

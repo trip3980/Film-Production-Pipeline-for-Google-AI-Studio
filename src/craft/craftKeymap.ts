@@ -21,6 +21,7 @@ export type CraftCommandId =
   | 'file.commitScript'
   | 'file.importFountainScene'
   | 'file.saveSlots'
+  | 'file.importPack'
   | 'file.exportBackup'
   | 'file.exportPremiereXml'
   | 'file.exportMasterAssemblyXml'
@@ -41,19 +42,27 @@ export type CraftCommandId =
   | 'scene.next'
   | 'scene.search'
   | 'scene.copyCombinedPrompt'
+  | 'scene.copyAllBlender'
+  | 'scene.downloadBlenderPy'
   | 'scene.addShot'
   | 'scene.exportMarkdown'
   | 'scene.exportJson'
   | 'ingredients.upload'
   | 'ingredients.charPromptCode'
   | 'ingredients.scenePromptCode'
+  | 'view.toggleSidebar'
+  | 'view.collapseRailToIcons'
   | 'view.toggleOmniVeo'
   | 'view.toggleRemainingShots'
   | 'view.toggleCompactRendered'
+  | 'app.stressTestAudit'
   | 'app.actionsPalette'
   | 'app.settings'
   | 'app.downloadsUpdates'
-  | 'app.help';
+  | 'app.help'
+  | 'app.helpShortcuts'
+  | 'app.helpStorage'
+  | 'app.helpAbout';
 
 export interface CraftChordSpec {
   /** Normalized chord key: e.g. `Mod+K`, `Mod+,`, `Mod+Z`, `Mod+Shift+Z`, `F1`, `[`, `]`, `/`, `Alt+Shift+C` */
@@ -165,15 +174,22 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
   {
     id: 'file.saveSlots',
     category: 'File',
-    title: 'Save / Load Studio Slots',
+    title: 'Save / Load Slots…',
     description: 'Manage Auto-Save and named IndexedDB workspace checkpoint slots.',
     chordSpec: { chord: 'Mod+S' },
     keywords: ['save', 'load', 'slot', 'checkpoint', 'indexeddb'],
   },
   {
+    id: 'file.importPack',
+    category: 'File',
+    title: 'Import Project Pack…',
+    description: 'Import a portable .json Project Pack or Full Studio Backup into the workspace.',
+    keywords: ['import', 'project', 'pack', 'json', 'restore', 'open'],
+  },
+  {
     id: 'file.exportBackup',
     category: 'File',
-    title: 'Export Full Studio Backup (.json)',
+    title: 'Export Studio Backup…',
     description: 'Download all projects, custom scene cuts, and Save Slots in one portable JSON file.',
     keywords: ['backup', 'export', 'json', 'portable', 'restore'],
   },
@@ -254,6 +270,20 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     description: 'Copy the complete numbered whole-scene Google Flow prompt packet to clipboard.',
     chordSpec: { chord: 'Alt+Shift+C' },
     keywords: ['copy', 'combined', 'whole', 'scene', 'prompt', 'flow'],
+  },
+  {
+    id: 'scene.copyAllBlender',
+    category: 'Scene',
+    title: 'Copy All Scene Blender + Higgsfield Prompts',
+    description: 'Copy all Blender greybox & Higgsfield 3D Previz prompts for the active scene.',
+    keywords: ['copy', 'blender', 'higgsfield', '3d', 'previz', 'scene'],
+  },
+  {
+    id: 'scene.downloadBlenderPy',
+    category: 'Scene',
+    title: 'Download Scene Blender Blockout (.py)',
+    description: 'Download 24.000 fps Blender greybox Python script (room, props, mannequins & cameras).',
+    keywords: ['download', 'blender', 'python', 'py', 'blockout', 'greybox', '24fps'],
   },
   {
     id: 'scene.addShot',
@@ -367,6 +397,21 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     keywords: ['zip', 'bundle', 'all', 'editorial', 'adobe', 'apple', 'otio', 'edl', 'ale'],
   },
   {
+    id: 'view.toggleSidebar',
+    category: 'View',
+    title: 'Toggle Left Sidebar',
+    description: 'Show or collapse the flush-left docked studio sidebar drawer.',
+    chordSpec: { chord: 'Mod+B' },
+    keywords: ['sidebar', 'panel', 'drawer', 'toggle', 'rail', 'collapse'],
+  },
+  {
+    id: 'view.collapseRailToIcons',
+    category: 'View',
+    title: 'Collapse Rail to Icons',
+    description: 'Collapse the docked sidebar drawer leaving only the 40px icon rail.',
+    keywords: ['collapse', 'icons', 'rail', 'sidebar', 'compact'],
+  },
+  {
     id: 'view.toggleOmniVeo',
     category: 'View',
     title: 'Switch Google Flow Mode (Omni Flash 1.2 / Veo 3.1)',
@@ -384,22 +429,30 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
   {
     id: 'view.toggleCompactRendered',
     category: 'View',
-    title: 'Toggle Collapse Rendered Shot Cards',
-    description: 'Collapse completed shot cards into compact 1-line summary rows.',
-    keywords: ['collapse', 'compact', 'rendered', 'view'],
+    title: 'Compact / Comfortable Shot Cards',
+    description: 'Toggle collapsed 1-line summary cards vs. full expanded shot cards for completed cuts.',
+    keywords: ['collapse', 'compact', 'comfortable', 'rendered', 'view'],
+  },
+  {
+    id: 'app.stressTestAudit',
+    category: 'View',
+    title: 'Run 135-Scene Stress-Test Audit',
+    description:
+      'Scan every scene in 15-scene async slices to verify all 7 Flow & Blender Render-Safety invariants.',
+    keywords: ['stress', 'audit', '135', 'render', 'safety', 'linter', '24fps', 'test'],
   },
   {
     id: 'app.actionsPalette',
     category: 'View',
-    title: 'Open Actions & Command Palette',
+    title: 'Actions Palette…',
     description: 'Search and invoke any studio command by name or dotted key.',
     chordSpec: { chord: 'Mod+K' },
     keywords: ['palette', 'commands', 'actions', 'search', 'keymap'],
   },
   {
     id: 'app.settings',
-    category: 'File',
-    title: 'Studio Settings & Memory Vault',
+    category: 'Edit',
+    title: 'Settings…',
     description: 'Configure startup, Flow defaults, AI-MODELS flags, PDF memory scale, and backups.',
     chordSpec: { chord: 'Mod+,' },
     keywords: ['settings', 'preferences', 'config', 'toml', 'memory', 'shortcuts'],
@@ -407,7 +460,7 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
   {
     id: 'app.downloadsUpdates',
     category: 'Help',
-    title: 'Desktop Downloads & Check for Updates (macOS · Windows · Linux)',
+    title: 'Desktop Downloads & Updates…',
     description: 'Download portable macOS, Windows, and Linux builds or check GitHub Releases for updates.',
     chordSpec: { chord: 'Alt+D' },
     keywords: ['download', 'update', 'macos', 'windows', 'linux', 'dmg', 'exe', 'appimage', 'github'],
@@ -415,10 +468,31 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
   {
     id: 'app.help',
     category: 'Help',
-    title: 'Open Craft Help Center & Attribution',
-    description: 'View the 5-step Google Flow pipeline guide, Reference Sheet Flywheel, and credits.',
+    title: 'Studio Guide & Workflow',
+    description: 'View the 5-step Google Flow pipeline guide and Reference Sheet Flywheel.',
     chordSpec: { chord: 'F1' },
-    keywords: ['help', 'documentation', 'guide', 'about', 'attribution', 'craft-libs'],
+    keywords: ['help', 'documentation', 'guide', 'workflow', 'quick start'],
+  },
+  {
+    id: 'app.helpShortcuts',
+    category: 'Help',
+    title: 'Keyboard Shortcuts',
+    description: 'Browse and filter all platform-aware craft-keymap keyboard shortcuts.',
+    keywords: ['shortcuts', 'keymap', 'hotkeys', 'chords', 'help'],
+  },
+  {
+    id: 'app.helpStorage',
+    category: 'Help',
+    title: 'Storage & Recovery',
+    description: 'Inspect IndexedDB persistence, Auto-Save History, crash recovery, and atomic .bak backups.',
+    keywords: ['storage', 'recovery', 'indexeddb', 'backup', 'history', 'bak'],
+  },
+  {
+    id: 'app.helpAbout',
+    category: 'Help',
+    title: 'About & Craft-Libs Attribution',
+    description: 'View Google Flow Feature-Film Studio version info and storytold/craft-libs open-source notices.',
+    keywords: ['about', 'attribution', 'license', 'craft-libs', 'artcraft', 'credits'],
   },
 ] as const;
 
@@ -492,7 +566,7 @@ export function matchKeyboardEventToCraftCommand(
   const shiftPressed = Boolean(event.shiftKey);
   const rawKey = event.key;
 
-  // Global chords allowed even when focused inside inputs (`Mod+K`, `Mod+,`, `Mod+S`, `F1`)
+  // Global chords allowed even when focused inside inputs (`Mod+K`, `Mod+,`, `Mod+S`, `Mod+B`, `F1`)
   if (rawKey === 'F1' && !modPressed && !altPressed && !shiftPressed) {
     return 'app.help';
   }
@@ -500,6 +574,7 @@ export function matchKeyboardEventToCraftCommand(
     if (rawKey.toLowerCase() === 'k') return 'app.actionsPalette';
     if (rawKey === ',') return 'app.settings';
     if (rawKey.toLowerCase() === 's') return 'file.saveSlots';
+    if (rawKey.toLowerCase() === 'b') return 'view.toggleSidebar';
     if (options?.isNativeDesktopHost && rawKey.toLowerCase() === 'n') {
       return 'file.newProject';
     }

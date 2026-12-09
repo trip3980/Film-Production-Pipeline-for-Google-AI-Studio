@@ -6,6 +6,7 @@ import {
 } from './projectOnboarder';
 import { compileProjectFlowSummary } from './googleFlowCompiler';
 import type { ProjectPack } from '../types/projectPack';
+import { parseJsonSafe, stripSensitiveExportKeys } from '../utils/exportSafe';
 
 export const SAVE_SLOT_DB_NAME = 'google_flow_film_studio_v2_2';
 export const SAVE_SLOT_DB_VERSION = 2;
@@ -303,18 +304,72 @@ export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[
         visualStylePreset: rawProj.visualStylePreset,
         cameraLockPreset: rawProj.cameraLockPreset,
       });
-      // Preserve any hot-swapped or user-added manifest entries on Gold-Standard too
+      // Preserve any hot-swapped, bubble-edited, or user-added manifest/prop/scene deltas on Gold-Standard
+      if (rawProj.bubbleConfigs) {
+        baseGold.bubbleConfigs = deepCloneJson(rawProj.bubbleConfigs);
+      }
+      if (rawProj.scenePromptBubblesByScene && typeof rawProj.scenePromptBubblesByScene === 'object') {
+        baseGold.scenePromptBubblesByScene = deepCloneJson(rawProj.scenePromptBubblesByScene);
+      }
+      if (rawProj.shotPromptBubblesByShotId && typeof rawProj.shotPromptBubblesByShotId === 'object') {
+        baseGold.shotPromptBubblesByShotId = deepCloneJson(rawProj.shotPromptBubblesByShotId);
+      }
+      if (Array.isArray(rawProj.customBubblePresets) && rawProj.customBubblePresets.length > 0) {
+        baseGold.customBubblePresets = deepCloneJson(rawProj.customBubblePresets);
+      }
+      if (rawProj.sceneBubbleDirtyByScene && typeof rawProj.sceneBubbleDirtyByScene === 'object') {
+        baseGold.sceneBubbleDirtyByScene = deepCloneJson(rawProj.sceneBubbleDirtyByScene);
+      }
+      if (rawProj.shotBubbleDirtyByShotId && typeof rawProj.shotBubbleDirtyByShotId === 'object') {
+        baseGold.shotBubbleDirtyByShotId = deepCloneJson(rawProj.shotBubbleDirtyByShotId);
+      }
+      if (Array.isArray(rawProj.customTriggerProps) && rawProj.customTriggerProps.length > 0) {
+        baseGold.customTriggerProps = deepCloneJson(rawProj.customTriggerProps);
+      }
+      if (rawProj.charactersByKey && typeof rawProj.charactersByKey === 'object') {
+        for (const [ck, cv] of Object.entries(rawProj.charactersByKey)) {
+          if (!baseGold.charactersByKey[ck] || rawProj.bubbleConfigs?.characters?.[ck]) {
+            baseGold.charactersByKey[ck] = deepCloneJson(cv);
+          }
+        }
+      }
+      if (rawProj.locationsByKey && typeof rawProj.locationsByKey === 'object') {
+        for (const [lk, lv] of Object.entries(rawProj.locationsByKey)) {
+          if (!baseGold.locationsByKey[lk] || rawProj.bubbleConfigs?.scenes?.[lk]) {
+            baseGold.locationsByKey[lk] = deepCloneJson(lv);
+          }
+        }
+      }
       if (
         Array.isArray(rawProj.characterManifest) &&
-        rawProj.characterManifest.length > baseGold.characterManifest.length
+        (Boolean(rawProj.bubbleConfigs?.characters) ||
+          rawProj.characterManifest.length > baseGold.characterManifest.length)
       ) {
         baseGold.characterManifest = deepCloneJson(rawProj.characterManifest);
       }
       if (
         Array.isArray(rawProj.sceneSheetManifest) &&
-        rawProj.sceneSheetManifest.length > baseGold.sceneSheetManifest.length
+        (Boolean(rawProj.bubbleConfigs) ||
+          rawProj.sceneSheetManifest.length > baseGold.sceneSheetManifest.length)
       ) {
         baseGold.sceneSheetManifest = deepCloneJson(rawProj.sceneSheetManifest);
+      }
+      if (rawProj.bubbleConfigs && Array.isArray(rawProj.scenes)) {
+        const rawSceneByNum = new Map(rawProj.scenes.map((s) => [s.sceneNumber, s]));
+        baseGold.scenes = baseGold.scenes.map((baseScene) => {
+          const savedScene = rawSceneByNum.get(baseScene.sceneNumber);
+          if (!savedScene) return baseScene;
+          return {
+            ...baseScene,
+            characterKeys: Array.isArray(savedScene.characterKeys)
+              ? [...savedScene.characterKeys]
+              : baseScene.characterKeys,
+            locationKey:
+              typeof savedScene.locationKey === 'string' && savedScene.locationKey
+                ? savedScene.locationKey
+                : baseScene.locationKey,
+          };
+        });
       }
       result.push(baseGold);
     } else if (
@@ -550,7 +605,7 @@ export function exportSaveSlotToJson(record: SaveSlotRecord): string {
     };
   });
 
-  const payload = {
+  const payload = stripSensitiveExportKeys({
     format: 'GOOGLE_FLOW_STUDIO_SAVE_SLOT_V2_2',
     exportedAtIso: new Date().toISOString(),
     slotLabel: record.slotLabel,
@@ -559,7 +614,7 @@ export function exportSaveSlotToJson(record: SaveSlotRecord): string {
       ...record.snapshot,
       projects: compactProjects,
     },
-  };
+  });
   return JSON.stringify(payload, null, 2);
 }
 
@@ -567,7 +622,7 @@ export function parseImportedSaveSlotJson(rawJson: string): {
   saveName: string;
   snapshot: StudioWorkspaceSnapshot;
 } {
-  const parsed: unknown = JSON.parse(rawJson);
+  const parsed = parseJsonSafe<unknown>(rawJson);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Invalid Save File JSON object.');
   }

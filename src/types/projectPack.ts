@@ -8,6 +8,7 @@ import type {
 } from '../lib/movieBibleData';
 import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
+import type { PromptBubble } from './promptBubbles';
 
 export type VisualStylePresetId =
   | 'GHIBLI_1980S_2D_CEL_GOUACHE'
@@ -142,6 +143,126 @@ export interface CustomTriggerPropSpec {
   sceneNumbers?: number[];
 }
 
+export type ReferenceSubjectType = 'human' | 'animal' | 'prop';
+
+export type CharacterLookArchetype =
+  | 'eight_arm_sleeve_study'
+  | 'turnaround_2x2_faces'
+  | 'ten_pose_behavior_sheet'
+  | 'nocturnal_closeup_study'
+  | 'framed_portrait_insert';
+
+export type BubbleWallDirection =
+  | 'North (0°)'
+  | 'East (90°)'
+  | 'South (180°)'
+  | 'West (270°)';
+
+export interface CharacterBubbleLookItem {
+  lookId: string;
+  handle: `@${string}`;
+  label: string;
+  archetype: CharacterLookArchetype;
+  visualDescriptor: string;
+  expressions: string[];
+  negativeSurfaceLock: string;
+  sceneNumbers: number[];
+  watchAllowed?: boolean;
+  isNocturnalCounterpart?: boolean;
+  pdfName: string;
+  pdfPage: number;
+}
+
+export interface BubbleBundledPropItem {
+  refId: string;
+  handle: `@${string}`;
+  label: string;
+  visualDescriptor: string;
+  negativeSurfaceLock: string;
+  sceneNumbers: number[];
+  pdfName: string;
+  pdfPage: number;
+  sourceCategory?: 'Character Prop' | 'Prop';
+}
+
+export interface CharacterBubbleDraftState {
+  mode: 'existing' | 'create';
+  subjectType: ReferenceSubjectType;
+  characterKey: string;
+  characterName: string;
+  handle: `@${string}`;
+  identitySummary: string;
+  sceneNumbers: number[];
+  eras: string[];
+  timesOfDay: string[];
+  locationAnchors: string[];
+  looks: CharacterBubbleLookItem[];
+  bundledProps: BubbleBundledPropItem[];
+  whyRoles: string[];
+  seedNote: string;
+  keyActionHighlights: string[];
+  promptBubbles?: PromptBubble[];
+  hasBubbleEdits?: boolean;
+  updatedAtIso?: string;
+}
+
+export interface BubbleWallArtBinding {
+  artId: string;
+  handle: `@${string}`;
+  label: string;
+  boundWall: BubbleWallDirection;
+  visualDescriptor: string;
+}
+
+export interface BubbleRoomPlateItem {
+  refId: string;
+  handle: `@${string}`;
+  label: string;
+  plateRole: 'Primary Cutaway' | 'Lighting Variant' | 'Chair-Free POV';
+  visualDescriptor: string;
+  negativeSurfaceLock: string;
+  sceneNumbers: number[];
+  pdfName: string;
+  pdfPage: number;
+}
+
+export interface SceneBubbleDraftState {
+  mode: 'existing' | 'create';
+  locationKey: string;
+  locationName: string;
+  handle: `@${string}`;
+  intExt: 'INT.' | 'EXT.' | 'INT./EXT.';
+  sceneNumbers: number[];
+  eras: string[];
+  timesOfDay: string[];
+  architecturalLightingNotes: string;
+  foregroundAnchor: string;
+  backgroundAnchor: string;
+  room360Walls: {
+    north0: string;
+    east90: string;
+    south180: string;
+    west270: string;
+    doorCount: number;
+    windowCount: number;
+  };
+  wallArtBindings: BubbleWallArtBinding[];
+  chairFreePovNotes: string[];
+  roomPlates: BubbleRoomPlateItem[];
+  isolatedProps: BubbleBundledPropItem[];
+  whyRoles: string[];
+  seedNote: string;
+  assignAsPrimaryLocation?: boolean;
+  promptBubbles?: PromptBubble[];
+  hasBubbleEdits?: boolean;
+  updatedAtIso?: string;
+}
+
+export interface ProjectBubbleConfigs {
+  characters?: Record<string, CharacterBubbleDraftState>;
+  scenes?: Record<string, SceneBubbleDraftState>;
+}
+
 export interface ProjectPack {
   projectId: string;
   projectTitle: string;
@@ -162,6 +283,12 @@ export interface ProjectPack {
   customFountainBeatsByScene: Record<number, ScriptBeatSpec[]>;
   fountainNoticeByScene: Record<number, string>;
   completedShotIds: Record<string, boolean>;
+  bubbleConfigs?: ProjectBubbleConfigs;
+  scenePromptBubblesByScene?: Record<number, PromptBubble[]>;
+  shotPromptBubblesByShotId?: Record<string, PromptBubble[]>;
+  customBubblePresets?: PromptBubble[];
+  sceneBubbleDirtyByScene?: Record<number, boolean>;
+  shotBubbleDirtyByShotId?: Record<string, boolean>;
 }
 
 export function manifestCharacterToIngredient(

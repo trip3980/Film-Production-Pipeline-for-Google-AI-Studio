@@ -12,6 +12,7 @@ import {
   markSessionCleanShutdown,
   pushHistorySnapshot,
   savePersistedHistoryJournal,
+  stampSyncCleanExitBeacon,
   stepHistoryRedo,
   stepHistoryUndo,
 } from './craftHistoryStore';
@@ -54,16 +55,17 @@ import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
 describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
-  it('registers all 38 dotted commands including cross-suite Export, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(38);
+  it('registers all 45 dotted commands including sidebar/rail, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(45);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(38);
+    expect(uniqueIds.size).toBe(45);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
       expect(isWebSafeChord(forbidden)).toBe(false);
     }
     expect(isWebSafeChord('Mod+K')).toBe(true);
+    expect(isWebSafeChord('Mod+B')).toBe(true);
     expect(isWebSafeChord('Mod+,')).toBe(true);
     expect(isWebSafeChord('Mod+Z')).toBe(true);
     expect(isWebSafeChord('Mod+Shift+Z')).toBe(true);
@@ -73,6 +75,9 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     const webNewProj = webResolved.find((c) => c.id === 'file.newProject');
     expect(webNewProj?.activeChord).toBe('Alt+N');
     expect(webNewProj?.displayChord).toBe('Alt+N');
+    const toggleSidebarCmd = webResolved.find((c) => c.id === 'view.toggleSidebar');
+    expect(toggleSidebarCmd?.activeChord).toBe('Mod+B');
+    expect(toggleSidebarCmd?.displayChord).toBe('Ctrl+B');
 
     const nativeMacResolved = resolveCraftCommands({ isNativeDesktopHost: true, isMac: true });
     const nativeNewProj = nativeMacResolved.find((c) => c.id === 'file.newProject');
@@ -169,6 +174,13 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       ),
     ).toBe('scene.next');
 
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'b', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('view.toggleSidebar');
+
     // Search filters by dotted ID and keyword
     const xmlMatches = searchCraftCommands('premiere 24fps');
     expect(xmlMatches.some((c) => c.id === 'file.exportPremiereXml')).toBe(true);
@@ -180,6 +192,11 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(bundleMatches.some((c) => c.id === 'export.allBundle')).toBe(true);
     const historyMatches = searchCraftCommands('photoshop undo');
     expect(historyMatches.some((c) => c.id === 'edit.history')).toBe(true);
+    const sidebarMatches = searchCraftCommands('sidebar');
+    expect(sidebarMatches.some((c) => c.id === 'view.toggleSidebar')).toBe(true);
+    expect(sidebarMatches.some((c) => c.id === 'view.collapseRailToIcons')).toBe(true);
+    const stressAuditMatches = searchCraftCommands('135 stress audit');
+    expect(stressAuditMatches.some((c) => c.id === 'app.stressTestAudit')).toBe(true);
   });
 
   it('parses ?host=parent, ?chrome=none|notitlebar|nofiletab, and executes commands + quit.prepare via window.flowcraft API', async () => {
@@ -237,13 +254,15 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       },
     });
 
-    expect(api.commands().length).toBe(38);
+    expect(api.commands().length).toBe(45);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
     const okExec = await api.execute('scene.copyCombinedPrompt');
     expect(okExec.ok).toBe(true);
-    expect(executedCommands).toEqual(['scene.copyCombinedPrompt']);
+    const auditExec = await api.execute('app.stressTestAudit');
+    expect(auditExec.ok).toBe(true);
+    expect(executedCommands).toEqual(['scene.copyCombinedPrompt', 'app.stressTestAudit']);
 
     const badExec = await api.execute('nonexistent.command');
     expect(badExec.ok).toBe(false);
@@ -446,6 +465,31 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(cleanReport.wasUnexpectedExit).toBe(false);
     expect(cleanReport.recoveredSource).toBe('primary_autosave');
     expect(cleanReport.restoredSnapshot?.selectedSceneNumber).toBe(2);
+
+    // Session 3 marks active heartbeat; same-session StrictMode remount OR synchronous clean beacon avoids false alerts
+    await markSessionActiveHeartbeat(
+      {
+        sessionId: 'sess_sync_beacon_3',
+        startedAtIso: '2026-12-08T14:40:00.000Z',
+        snapshot: activeSnap,
+        lastActionLabel: 'Edited Scene 002',
+      },
+      driver,
+    );
+    const sameSessionReport = await evaluateStartupSessionRecovery({
+      primaryAutoSave: activeSnap,
+      driver,
+      currentSessionId: 'sess_sync_beacon_3',
+    });
+    expect(sameSessionReport.wasUnexpectedExit).toBe(false);
+
+    stampSyncCleanExitBeacon('sess_sync_beacon_3', driver);
+    const syncCleanReport = await evaluateStartupSessionRecovery({
+      primaryAutoSave: activeSnap,
+      driver,
+      currentSessionId: 'sess_new_session_4',
+    });
+    expect(syncCleanReport.wasUnexpectedExit).toBe(false);
   });
 
   it('verifies craft-update semver comparison, macOS/Windows/Linux release descriptors, and portable launcher scripts', async () => {

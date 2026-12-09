@@ -1015,15 +1015,245 @@ export function buildProjectPackFromScreenplayAndPdfs(
 }
 
 /**
+ * Returns true if saved Reference Sheet Bubble edits (`bubbleConfigs`, custom trigger props,
+ * or per-scene character/location links) touch `sceneNumber`.
+ */
+export function hasBubbleCustomizationForScene(
+  project: ProjectPack,
+  sceneNumber: number,
+): boolean {
+  const charConfigs = Object.values(project.bubbleConfigs?.characters ?? {});
+  if (
+    charConfigs.some(
+      (c) =>
+        c.sceneNumbers.includes(sceneNumber) ||
+        c.looks.some((l) => l.sceneNumbers.includes(sceneNumber)) ||
+        c.bundledProps.some((p) => p.sceneNumbers.includes(sceneNumber)),
+    )
+  ) {
+    return true;
+  }
+
+  const sceneConfigs = Object.values(project.bubbleConfigs?.scenes ?? {});
+  if (
+    sceneConfigs.some(
+      (s) =>
+        s.sceneNumbers.includes(sceneNumber) ||
+        s.roomPlates.some((p) => p.sceneNumbers.includes(sceneNumber)) ||
+        s.isolatedProps.some((p) => p.sceneNumbers.includes(sceneNumber)),
+    )
+  ) {
+    return true;
+  }
+
+  if (project.customTriggerProps.some((p) => p.sceneNumbers?.includes(sceneNumber))) {
+    return true;
+  }
+
+  const isGold =
+    project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
+  if (isGold && project.bubbleConfigs) {
+    const baseScene = SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === sceneNumber);
+    const curScene = project.scenes.find((s) => s.sceneNumber === sceneNumber);
+    if (baseScene && curScene) {
+      if (baseScene.locationKey !== curScene.locationKey) return true;
+      if (
+        baseScene.characterKeys.length !== curScene.characterKeys.length ||
+        baseScene.characterKeys.some((k, idx) => curScene.characterKeys[idx] !== k)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function dedupeFlowIngredients(items: FlowIngredientSpec[]): FlowIngredientSpec[] {
+  const seen = new Set<string>();
+  const out: FlowIngredientSpec[] = [];
+  for (const item of items) {
+    if (!seen.has(item.handle)) {
+      seen.add(item.handle);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/**
  * Resolves the active `@Ingredient` roadmap for any scene in a `ProjectPack`.
- * Delegates 100% unchanged to `resolveChronologicalSceneRoadmap` on the built-in Gold-Standard project.
+ * Delegates 100% unchanged to `resolveChronologicalSceneRoadmap` on untouched scenes of the built-in Gold-Standard project,
+ * while seamlessly merging saved Reference Sheet Bubble additions, edits, and scene removals.
  */
 export function resolveProjectSceneRoadmap(
   project: ProjectPack,
   sceneNumber: number,
 ): ChronologicalSceneRoadmap {
-  if (project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID) {
-    return resolveChronologicalSceneRoadmap(sceneNumber);
+  const isGold =
+    project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
+
+  if (isGold) {
+    const base = resolveChronologicalSceneRoadmap(sceneNumber);
+    if (!hasBubbleCustomizationForScene(project, sceneNumber)) {
+      return base;
+    }
+
+    const scene = project.scenes.find((s) => s.sceneNumber === sceneNumber);
+    const configuredChars = project.bubbleConfigs?.characters ?? {};
+    const configuredScenes = project.bubbleConfigs?.scenes ?? {};
+
+    // 1. Merge Characters (preserving untouched canonical entries, applying edited/new ones, honoring subtractions)
+    const characterIngredients: FlowIngredientSpec[] = [];
+    const seenCharHandles = new Set<string>();
+    const seenCharKeys = new Set<string>();
+
+    for (const baseChar of base.characterIngredients) {
+      const ck = baseChar.characterKey;
+      const charDraft = ck ? configuredChars[ck] : undefined;
+      if (ck && charDraft) {
+        const linkedToScene =
+          charDraft.sceneNumbers.includes(sceneNumber) ||
+          charDraft.looks.some((l) => l.sceneNumbers.includes(sceneNumber));
+        if (!linkedToScene) {
+          continue;
+        }
+        const manifestMatches = project.characterManifest.filter(
+          (m) => m.characterKey === ck,
+        );
+        const picked =
+          manifestMatches.find((m) => m.sceneNumbers.includes(sceneNumber)) ??
+          manifestMatches[0];
+        const ing = picked ? manifestCharacterToIngredient(picked) : baseChar;
+        if (!seenCharHandles.has(ing.handle)) {
+          seenCharHandles.add(ing.handle);
+          seenCharKeys.add(ck);
+          characterIngredients.push(ing);
+        }
+      } else {
+        if (!seenCharHandles.has(baseChar.handle)) {
+          seenCharHandles.add(baseChar.handle);
+          if (ck) seenCharKeys.add(ck);
+          characterIngredients.push(baseChar);
+        }
+      }
+    }
+
+    // Append newly created/linked character or pet looks for this scene
+    for (const m of project.characterManifest) {
+      const charDraft = configuredChars[m.characterKey];
+      const linked =
+        m.sceneNumbers.includes(sceneNumber) &&
+        (!charDraft ||
+          charDraft.sceneNumbers.includes(sceneNumber) ||
+          charDraft.looks.some((l) => l.sceneNumbers.includes(sceneNumber)));
+      if (linked && !seenCharHandles.has(m.handle) && !seenCharKeys.has(m.characterKey)) {
+        seenCharHandles.add(m.handle);
+        seenCharKeys.add(m.characterKey);
+        characterIngredients.push(manifestCharacterToIngredient(m));
+      }
+    }
+
+    // 2. Merge Primary Scene & Sub-Room / 360° Plates
+    const activeLocKey = scene?.locationKey ?? base.locationKey;
+    const locDraft = configuredScenes[activeLocKey];
+    let primarySceneIngredient = base.primarySceneIngredient;
+    if (activeLocKey !== base.locationKey || locDraft) {
+      const locPlate =
+        project.sceneSheetManifest.find(
+          (s) =>
+            s.kind === 'scene' &&
+            s.locationKey === activeLocKey &&
+            s.sceneNumbers.includes(sceneNumber),
+        ) ??
+        project.sceneSheetManifest.find(
+          (s) => s.kind === 'scene' && s.locationKey === activeLocKey,
+        );
+      if (locPlate) {
+        primarySceneIngredient = manifestSceneSheetToIngredient(locPlate);
+      }
+    }
+
+    const subRoomSceneIngredients: FlowIngredientSpec[] = base.subRoomSceneIngredients.map(
+      (sub) => {
+        const updated = project.sceneSheetManifest.find(
+          (s) => s.kind === 'scene' && s.refId === sub.refId,
+        );
+        return updated ? manifestSceneSheetToIngredient(updated) : sub;
+      },
+    );
+
+    for (const sEntry of project.sceneSheetManifest) {
+      if (sEntry.kind !== 'scene') continue;
+      if (sEntry.handle === primarySceneIngredient.handle) continue;
+      const entryLocDraft = sEntry.locationKey
+        ? configuredScenes[sEntry.locationKey]
+        : undefined;
+      if (entryLocDraft && !entryLocDraft.sceneNumbers.includes(sceneNumber)) {
+        continue;
+      }
+      const matchesScene =
+        sEntry.sceneNumbers.includes(sceneNumber) || sEntry.locationKey === activeLocKey;
+      if (
+        matchesScene &&
+        !subRoomSceneIngredients.some((x) => x.handle === sEntry.handle)
+      ) {
+        subRoomSceneIngredients.push(manifestSceneSheetToIngredient(sEntry));
+      }
+    }
+
+    // 3. Merge Props (canonical + bubble props + custom trigger props)
+    const propIngredients: FlowIngredientSpec[] = base.propIngredients.map((p) => {
+      const updated = project.sceneSheetManifest.find(
+        (s) => s.kind === 'prop' && s.refId === p.refId,
+      );
+      return updated ? manifestSceneSheetToIngredient(updated) : p;
+    });
+
+    for (const pEntry of project.sceneSheetManifest) {
+      if (
+        pEntry.kind === 'prop' &&
+        pEntry.sceneNumbers.includes(sceneNumber) &&
+        !propIngredients.some((p) => p.handle === pEntry.handle)
+      ) {
+        propIngredients.push(manifestSceneSheetToIngredient(pEntry));
+      }
+    }
+    for (const tProp of project.customTriggerProps) {
+      if (
+        tProp.sceneNumbers?.includes(sceneNumber) &&
+        !propIngredients.some((p) => p.handle === tProp.handle)
+      ) {
+        propIngredients.push({
+          handle: tProp.handle,
+          refId: tProp.propId,
+          kind: 'prop',
+          label: tProp.label,
+          pdfName: tProp.pdfName,
+          pdfPage: tProp.pdfPage,
+          filePath: `public/references/props/${tProp.propId}.png`,
+          visualDescriptor: tProp.visualDescriptor,
+          negativeSurfaceLock: tProp.negativeSurfaceLock,
+        });
+      }
+    }
+
+    const allSceneIngredients = dedupeFlowIngredients([
+      primarySceneIngredient,
+      ...subRoomSceneIngredients,
+      ...characterIngredients,
+      ...propIngredients,
+    ]);
+
+    return {
+      ...base,
+      locationKey: activeLocKey,
+      primarySceneIngredient,
+      subRoomSceneIngredients: dedupeFlowIngredients(subRoomSceneIngredients),
+      characterIngredients,
+      propIngredients: dedupeFlowIngredients(propIngredients),
+      allSceneIngredients,
+    };
   }
 
   const scene =
@@ -1036,6 +1266,12 @@ export function resolveProjectSceneRoadmap(
 
   // 1. Primary Scene Room Ingredient
   const matchedSceneEntry =
+    project.sceneSheetManifest.find(
+      (s) =>
+        s.kind === 'scene' &&
+        s.locationKey === scene.locationKey &&
+        s.sceneNumbers.includes(scene.sceneNumber),
+    ) ??
     project.sceneSheetManifest.find(
       (s) => s.kind === 'scene' && s.locationKey === scene.locationKey,
     ) ??
@@ -1057,6 +1293,14 @@ export function resolveProjectSceneRoadmap(
         visualDescriptor: `${scene.slugline} environment plate rendered in ${styleSpec.shortTag} style`,
         negativeSurfaceLock: styleSpec.defaultNegativeLock,
       };
+
+  const subRoomSceneIngredients: FlowIngredientSpec[] = [];
+  for (const sEntry of project.sceneSheetManifest) {
+    if (sEntry.kind !== 'scene' || sEntry.handle === primarySceneIngredient.handle) continue;
+    if (sEntry.locationKey === scene.locationKey || sEntry.sceneNumbers.includes(scene.sceneNumber)) {
+      subRoomSceneIngredients.push(manifestSceneSheetToIngredient(sEntry));
+    }
+  }
 
   // 2. Character Ingredients strictly isolated to this scene
   const characterIngredients: FlowIngredientSpec[] = [];
@@ -1104,6 +1348,25 @@ export function resolveProjectSceneRoadmap(
       propIngredients.push(manifestSceneSheetToIngredient(pSheet));
     }
   }
+  for (const trigProp of project.customTriggerProps) {
+    if (
+      trigProp.sceneNumbers?.includes(scene.sceneNumber) &&
+      !seenPropHandles.has(trigProp.handle)
+    ) {
+      seenPropHandles.add(trigProp.handle);
+      propIngredients.push({
+        handle: trigProp.handle,
+        refId: trigProp.propId,
+        kind: 'prop',
+        label: trigProp.label,
+        pdfName: trigProp.pdfName,
+        pdfPage: trigProp.pdfPage,
+        filePath: `public/references/props/${trigProp.propId}.png`,
+        visualDescriptor: trigProp.visualDescriptor,
+        negativeSurfaceLock: trigProp.negativeSurfaceLock,
+      });
+    }
+  }
 
   const isNight = /\b(?:NIGHT|MIDNIGHT|DUSK|EVENING)\b/i.test(scene.slugline);
 
@@ -1119,14 +1382,15 @@ export function resolveProjectSceneRoadmap(
     isNocturnalFloresHouse: isNight,
     isDaytimeFloresHouse: !isNight,
     primarySceneIngredient,
-    subRoomSceneIngredients: [],
+    subRoomSceneIngredients: dedupeFlowIngredients(subRoomSceneIngredients),
     characterIngredients,
     propIngredients,
-    allSceneIngredients: [
+    allSceneIngredients: dedupeFlowIngredients([
       primarySceneIngredient,
+      ...subRoomSceneIngredients,
       ...characterIngredients,
       ...propIngredients,
-    ],
+    ]),
   };
 }
 

@@ -4,11 +4,14 @@ import type {
   BlenderPrevizSections,
   BubbleAuthorityMode,
   ChunkedDualCompileProgress,
+  DialogueDeliveryType,
   DualCompiledScenePrompts,
   DualCompiledShotPrompts,
   PromptBubble,
   RenderSafetyIssue,
   RenderSafetyReport,
+  ShotDialogueLine,
+  VoiceoverFlowMode,
 } from '../types/promptBubbles';
 import {
   ALL_CATALOG_BUBBLES,
@@ -56,11 +59,16 @@ export interface DualCompileShotInput {
   coreActionBeat2to13s: string;
   landingHold13to15s: string;
   speechMode: DualSpeechMode | string;
+  deliveryType?: DialogueDeliveryType;
+  voFlowMode?: VoiceoverFlowMode;
+  dialogueLines?: ShotDialogueLine[];
+  speakerHandle?: `@${string}` | null;
   speakerDisplayName?: string | null;
   spokenDialogue?: string | null;
   dialogueTone?: string | null;
   closedMouthOnVoiceover: boolean;
   voiceoverEditorialLine?: string | null;
+  voiceoverSpeakerName?: string | null;
   isChairFreePov?: boolean;
   painterlyNonGibberishPrintLock?: boolean;
   eyelineLock?: 'looking screen-left' | 'looking screen-right' | null;
@@ -70,6 +78,75 @@ export interface DualCompileShotInput {
   pacingMode?: string;
   bubbles?: PromptBubble[];
   hasArtistEdits?: boolean;
+}
+
+export interface SixShotBatchRange {
+  batchIndex: number;
+  startShotNumber: number; // 1-indexed inclusive
+  endShotNumber: number;   // 1-indexed inclusive
+  label: string;           // e.g. "Batch 1 (1–6)"
+}
+
+/**
+ * Computes 6-shot continuity batches whenever a scene has > 7 shots.
+ * Scenes with <= 7 shots fit cleanly in a single scene packet and return `[]`.
+ */
+export function computeSixShotBatchRanges(totalShots: number): SixShotBatchRange[] {
+  if (totalShots <= 7) return [];
+  const batches: SixShotBatchRange[] = [];
+  let batchIndex = 1;
+  for (let start = 1; start <= totalShots; start += 6) {
+    const end = Math.min(totalShots, start + 5);
+    batches.push({
+      batchIndex,
+      startShotNumber: start,
+      endShotNumber: end,
+      label: `Batch ${batchIndex} (${start}–${end})`,
+    });
+    batchIndex += 1;
+  }
+  return batches;
+}
+
+/**
+ * Formats an `@Handle` into its canonical Google Flow Image Plate filename (`.png` / `.jpg` / `.webp`).
+ * Google Flow strictly accepts image files as Ingredients — never `.pdf` documents.
+ */
+export function handleToImagePlateFilename(
+  handle: string,
+  ext: 'png' | 'jpg' | 'webp' = 'png',
+): string {
+  const stem = handle.replace(/^@+/, '').replace(/[^A-Za-z0-9_-]/g, '').trim() || 'Reference_Plate_01';
+  return `${stem}.${ext}`;
+}
+
+/**
+ * Derives concrete, action-grounded diegetic foley for pure silent beats (never vague "ambient noise").
+ */
+export function deriveConcreteActionFoley(actionText: string): string {
+  const lower = actionText.toLowerCase();
+  if (/\b(?:charcoal|sketch|pencil|draw|paper|pad|notebook|portfolio|letter)\b/.test(lower)) {
+    return 'Soft charcoal stroke on heavy cotton paper and quiet sleeve rustle';
+  }
+  if (/\b(?:coffee|mug|cup|kettle|spoon|plate|toast|kitchen|sink|pour)\b/.test(lower)) {
+    return 'Gentle ceramic mug contact on wood tabletop and quiet kitchen room foley';
+  }
+  if (/\b(?:suitcase|zipper|pack|bag|duffel|closet|drawer|shirt|snoopy)\b/.test(lower)) {
+    return 'Crisp cotton fabric fold, soft zipper pull, and quiet wood floor settle';
+  }
+  if (/\b(?:car|impala|corvette|engine|door|seat|steering|highway|road|bus|train|subway)\b/.test(lower)) {
+    return 'Low cushioned vehicle cabin hum, vinyl seat settle, and muted tire road contact';
+  }
+  if (/\b(?:ocean|bluff|cliff|coast|wave|surf|wind|ridge|breeze|tree)\b/.test(lower)) {
+    return 'Soft coastal breeze through dry grass and distant measured surf wash';
+  }
+  if (/\b(?:cat|paw|whisker|purr|tail)\b/.test(lower)) {
+    return 'Feather-light feline paw steps on wood floor and soft quiet breathing';
+  }
+  if (/\b(?:walk|step|hall|door|threshold|stairs|sit|chair|bed)\b/.test(lower)) {
+    return 'Soft measured footsteps on wood floor, fabric rustle, and quiet room settle';
+  }
+  return 'Subtle cotton sleeve movement, gentle breath settle, and tactile room surface contact';
 }
 
 export interface DualCompileSceneInput {
@@ -367,10 +444,20 @@ function resolveBubbleContributionForBlender(bubble: PromptBubble): string {
     .trim();
 }
 
+const DANGLING_TRAILING_WORD_RE =
+  /^(?:with|in|on|at|to|for|of|by|from|into|onto|toward|towards|under|over|across|through|between|against|without|within|and|or|but|as|while|when|a|an|the|his|her|their|its|my|your|our)$/i;
+
 function trimSentenceToWords(text: string, maxWords: number): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length <= maxWords) return text.trim();
-  return `${words.slice(0, maxWords).join(' ').replace(/[,;:\-]+$/, '')}.`;
+  const sliced = words.slice(0, maxWords);
+  while (
+    sliced.length > 4 &&
+    DANGLING_TRAILING_WORD_RE.test(sliced[sliced.length - 1].replace(/[^A-Za-z]/g, ''))
+  ) {
+    sliced.pop();
+  }
+  return `${sliced.join(' ').replace(/[,;:\-]+$/, '')}.`;
 }
 
 /**
@@ -599,8 +686,9 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
 } {
   const flowMode: DualFlowGenerationMode = rawInput.flowMode ?? 'OMNI_FLASH_15S_720P';
   const durationLabel = flowMode === 'VEO_31_8S_EXTEND' ? '8.0s' : '15.0s';
-  const spokenWordCap = flowMode === 'VEO_31_8S_EXTEND' ? 18 : 34;
+  const spokenWordCap = flowMode === 'VEO_31_8S_EXTEND' ? 14 : 30;
   const eraYear = extractEraYear(rawInput.era);
+  const voFlowMode: VoiceoverFlowMode = rawInput.voFlowMode ?? 'nle_track';
 
   const resolvedBubbles = buildBaselineBubblesForShot({
     sceneNumber: rawInput.sceneNumber,
@@ -780,6 +868,9 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       ? ` with additional ${overflowPlainDescriptions.slice(0, 3).join(', ')} softly visible in background depth`
       : '';
   const buildIngLine = (withBrief: boolean): string => {
+    const plateList = (activeHandles.length > 0 ? activeHandles : [roomHandle])
+      .map((h) => handleToImagePlateFilename(h, 'png'))
+      .join(', ');
     const briefStr = withBrief && charBrief ? ` (${charBrief})` : '';
     let ingBody = '';
     if (charHandle && propHandle) {
@@ -791,12 +882,25 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     } else {
       ingBody = `Architectural environment plate ${roomHandle} in clear natural light${ensembleSuffix}.`;
     }
-    return `INGREDIENTS: ${cleanFlexibleText(ingBody)}`;
+    return `INGREDIENTS: Attach Image Plates (${plateList}): ${cleanFlexibleText(ingBody)}`;
   };
   const ingredientsLine = buildIngLine(true);
 
+  const primaryLine = rawInput.dialogueLines?.[0];
+  const effectiveDelivery: DialogueDeliveryType =
+    rawInput.deliveryType ??
+    primaryLine?.deliveryType ??
+    (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover'
+      ? 'voiceover_vo'
+      : rawInput.speechMode === 'onscreen_lip_sync' && rawInput.spokenDialogue?.trim()
+        ? 'onscreen'
+        : 'silent');
+
   // 3. ACTION slot (single continuous 1.0x real-time arc)
   const isSilentOrVo =
+    effectiveDelivery === 'silent' ||
+    effectiveDelivery === 'voiceover_vo' ||
+    effectiveDelivery === 'offscreen_os' ||
     rawInput.closedMouthOnVoiceover ||
     rawInput.speechMode === 'offscreen_voiceover' ||
     rawInput.speechMode === 'none';
@@ -890,14 +994,26 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
 
   const styleLine = `STYLE & CONTINUITY LOCK: ${styleParts.join(' ')}`;
 
-  // 5. AUDIO slot (Rule 1, Rule 2, Rule 3)
+  // 5. AUDIO slot (4 distinct delivery states: onscreen, offscreen_os, voiceover_vo, silent)
   let audioLine: string;
   let spokenWordCount = 0;
   let needsMultiClipSplit = false;
   let splitSegments: string[] = [];
 
-  if (!isSilentOrVo && rawInput.spokenDialogue && rawInput.spokenDialogue.trim()) {
-    const { cleaned, hadQuotes } = sanitizeQuoteFreeDialogue(rawInput.spokenDialogue);
+  const combinedLineText =
+    rawInput.dialogueLines && rawInput.dialogueLines.length > 0
+      ? rawInput.dialogueLines.map((l) => l.text).join(' ')
+      : '';
+  const rawSpokenCandidate =
+    effectiveDelivery === 'voiceover_vo'
+      ? (rawInput.voiceoverEditorialLine || combinedLineText || rawInput.spokenDialogue || '')
+      : (combinedLineText || rawInput.spokenDialogue || '');
+
+  if (
+    (effectiveDelivery === 'onscreen' || effectiveDelivery === 'offscreen_os') &&
+    rawSpokenCandidate.trim()
+  ) {
+    const { cleaned, hadQuotes } = sanitizeQuoteFreeDialogue(rawSpokenCandidate);
     if (hadQuotes) {
       registerFix(
         'QUOTES_IN_DIALOGUE',
@@ -919,15 +1035,72 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     } else {
       splitSegments = [cleanDialogueSafe];
     }
-    const speaker = sanitizeQuoteFreeDialogue(rawInput.speakerDisplayName || 'Character').cleaned;
-    const toneRaw = rawInput.dialogueTone?.trim() || 'calm natural';
-    const toneClean = sanitizeQuoteFreeDialogue(toneRaw).cleaned.toLowerCase();
+    const speaker = sanitizeQuoteFreeDialogue(
+      primaryLine?.speaker || rawInput.speakerDisplayName || 'Character',
+    ).cleaned;
+    const candidateHandle =
+      primaryLine?.speakerHandle ??
+      rawInput.speakerHandle ??
+      (effectiveDelivery === 'onscreen' ? rawInput.characterHandle : null);
+    const speakerWithHandle =
+      candidateHandle && activeHandles.includes(candidateHandle)
+        ? `${candidateHandle} ${speaker}`
+        : speaker;
+    const toneRaw =
+      primaryLine?.parenthetical?.trim() || rawInput.dialogueTone?.trim() || 'calm natural';
+    const toneClean = sanitizeQuoteFreeDialogue(toneRaw).cleaned.toLowerCase() || 'calm natural';
     const spokenForClip = needsMultiClipSplit ? splitSegments[0] : cleanDialogueSafe;
-    audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley only. ${speaker} says in a ${toneClean} voice: ${spokenForClip}`;
-  } else if (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover') {
-    audioLine = `AUDIO: Diegetic ${eraYear} room tone and subtle foley only in quiet silent repose, visible lips closed while off-screen voiceover plays on editorial A2.`;
+
+    if (effectiveDelivery === 'offscreen_os') {
+      audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley. From off-screen, ${speakerWithHandle} calls out in a ${toneClean} voice: ${spokenForClip}, while onscreen character listens with closed silent lips, no background music.`;
+    } else {
+      audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley. ${speakerWithHandle} says in a ${toneClean} voice: ${spokenForClip}, clean uncaptioned anime frame, no background music.`;
+    }
+  } else if (effectiveDelivery === 'voiceover_vo') {
+    const { cleaned: voCleaned, hadQuotes: voHadQuotes } =
+      sanitizeQuoteFreeDialogue(rawSpokenCandidate);
+    if (voHadQuotes) {
+      registerFix(
+        'QUOTES_IN_DIALOGUE',
+        'Removed quotation marks and contractions from voiceover line.',
+      );
+    }
+    const voSafe = voCleaned ? cleanFlexibleText(voCleaned, false) : '';
+    const voSpeaker = sanitizeQuoteFreeDialogue(
+      primaryLine?.speaker ||
+        rawInput.voiceoverSpeakerName ||
+        rawInput.speakerDisplayName ||
+        'Narrator',
+    ).cleaned;
+
+    if (voFlowMode === 'scratch_flow' && voSafe) {
+      spokenWordCount = countWords(voSafe);
+      if (spokenWordCount > spokenWordCap) {
+        needsMultiClipSplit = true;
+        splitSegments = splitSpokenDialogueForWordCap(voSafe, spokenWordCap);
+        issues.push({
+          code: 'WORD_RATE_EXCEEDED',
+          severity: 'warning',
+          target: 'flow',
+          message: `Scratch voiceover has ${spokenWordCount} words, exceeding the ${spokenWordCap}-word cap for ${durationLabel}; split into ${splitSegments.length} clips.`,
+          splitSuggestion: splitSegments,
+        });
+      } else {
+        splitSegments = [voSafe];
+      }
+      const voForClip = needsMultiClipSplit ? splitSegments[0] : voSafe;
+      audioLine = `AUDIO: Natural closed silent lips with subtle breathing and ${eraYear} room foley onscreen. Unseen off-camera narrator voiceover ${voSpeaker} says steadily: ${voForClip}, no background music.`;
+    } else {
+      const guideSuffix = voSafe
+        ? ` NLE V.O. GUIDE TRACK — ${voSpeaker.toUpperCase()} (V.O.): ${voSafe}`
+        : '';
+      audioLine = `AUDIO: Natural closed silent lips with subtle breathing, ${eraYear} room foley only, zero onscreen lip-sync, no background music.${guideSuffix}`;
+    }
   } else {
-    audioLine = `AUDIO: Diegetic ${eraYear} room tone and subtle natural foley only, visible lips resting comfortably closed in silence.`;
+    const concreteFoley = deriveConcreteActionFoley(
+      `${rawInput.settleBeat0to2s} ${rawInput.coreActionBeat2to13s}`,
+    );
+    audioLine = `AUDIO: ${concreteFoley}, natural closed silent lips with subtle breathing, ${eraYear} room tone only, no background music.`;
   }
   audioLine = audioLine.replace(/["'“”‘’{}\[\]`]/g, '');
 
@@ -1090,13 +1263,31 @@ export function compileBlenderHiggsfieldShotSections(
         : 'Left wrist bone: wristwatch torus prop attached to wrist socket'
       : 'Standard neutral limb sockets';
 
+  const primaryLine3d = rawInput.dialogueLines?.[0];
+  const effectiveDelivery3d: DialogueDeliveryType =
+    rawInput.deliveryType ??
+    primaryLine3d?.deliveryType ??
+    (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover'
+      ? 'voiceover_vo'
+      : rawInput.speechMode === 'onscreen_lip_sync' && rawInput.spokenDialogue?.trim()
+        ? 'onscreen'
+        : 'silent');
+
   const isSilentOrVo =
+    effectiveDelivery3d === 'silent' ||
+    effectiveDelivery3d === 'voiceover_vo' ||
+    effectiveDelivery3d === 'offscreen_os' ||
     rawInput.closedMouthOnVoiceover ||
     rawInput.speechMode === 'offscreen_voiceover' ||
     rawInput.speechMode === 'none';
-  const jawRigState = isSilentOrVo
-    ? 'Jaw bone locked closed at 0.0 deg (audio lane: A2_VO_OR_SILENT)'
-    : 'Jaw bone active across dialogue beat (audio lane: A1_LIPSYNC)';
+  const jawRigState =
+    effectiveDelivery3d === 'onscreen' && !isSilentOrVo
+      ? 'Jaw bone active across 1.0x dialogue phonemes (audio lane: A1_LIPSYNC)'
+      : effectiveDelivery3d === 'offscreen_os'
+        ? 'Jaw bone locked closed at 0.0 deg on onscreen listener (audio lane: A1_OFFSCREEN_OS)'
+        : effectiveDelivery3d === 'voiceover_vo'
+          ? `Jaw bone locked closed at 0.0 deg (audio lane: ${rawInput.voFlowMode === 'scratch_flow' ? 'A2_SCRATCH_VO' : 'A2_NLE_VO_GUIDE'})`
+          : 'Jaw bone locked closed at 0.0 deg (audio lane: SILENT_DIEGETIC_FOLEY)';
 
   const s0 = strip2DPaint(rawInput.settleBeat0to2s);
   const s1 = strip2DPaint(rawInput.coreActionBeat2to13s);

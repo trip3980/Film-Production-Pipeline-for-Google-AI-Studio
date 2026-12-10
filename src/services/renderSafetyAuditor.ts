@@ -97,8 +97,17 @@ function extractAudioLine(flowPrompt: string): string {
 }
 
 function extractSpokenClauseFromAudioLine(audioLine: string): string {
-  const m = /\bsays(?:\s+in\s+[^:]+)?:\s*(.+)$/i.exec(audioLine);
-  return m ? m[1].trim() : '';
+  const withoutGuide = audioLine.split(/\bNLE V\.O\. GUIDE TRACK\b/i)[0] ?? audioLine;
+  const m =
+    /\b(?:says(?:\s+steadily|\s+in\s+[^:]+)?|calls\s+out(?:\s+in\s+[^:]+)?):\s*(.+)$/i.exec(
+      withoutGuide,
+    );
+  if (!m) return '';
+  return m[1]
+    .replace(/,\s*while\s+onscreen\s+character\s+listens[^.]*\.?$/i, '')
+    .replace(/,\s*clean\s+uncaptioned\s+anime\s+frame[^.]*\.?$/i, '')
+    .replace(/,\s*no\s+background\s+music\.?$/i, '')
+    .trim();
 }
 
 /**
@@ -155,7 +164,7 @@ export function auditCompiledSceneRenderSafety(
     }
 
     // 2. WORD_RATE_FIT
-    const wordCap = shot.flowMode === 'VEO_31_8S_EXTEND' ? 18 : 34;
+    const wordCap = shot.flowMode === 'VEO_31_8S_EXTEND' ? 14 : 30;
     const spokenClause = extractSpokenClauseFromAudioLine(audioLine);
     const spokenWordsInPrompt = countWords(spokenClause);
     if (spokenWordsInPrompt > wordCap) {
@@ -181,6 +190,9 @@ export function auditCompiledSceneRenderSafety(
 
     // 4. SILENT_VO_CLOSED_LIPS
     const isSilentOrVo =
+      shot.deliveryType === 'silent' ||
+      shot.deliveryType === 'voiceover_vo' ||
+      shot.deliveryType === 'offscreen_os' ||
       shot.closedMouthOnVoiceover ||
       shot.speechMode === SpeechMode.NONE ||
       shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;

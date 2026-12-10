@@ -25,6 +25,8 @@ import {
   resolveScenePacingMode,
   sanitizeScreenplayTextForLocked2D,
 } from './shotDecisionEngine';
+import { sanitizeQuoteFreeDialogue } from '../services/dualPromptCompiler';
+import type { DialogueDeliveryType, ShotDialogueLine } from '../types/promptBubbles';
 
 export type FilmLanguageTriggerId =
   | 'STD_1_VO_ACTION_EXPANSION'
@@ -309,74 +311,163 @@ function splitProseSentences(raw: string): string[] {
  * - Medium speeches (28..54 words): 2 balanced dramatic halves so a 50mm SILENT_LISTENER_REACTION bridges Part 1 -> Part 2
  * - Long monologues (>= 55 words): 3 balanced dramatic parts with interleaved listener reactions & tactile prop beat
  */
-export function splitDialogueBy12SecondRule(rawLine: string): {
+export function countCleanSpokenWords(text: string): number {
+  const clean = sanitizeQuoteFreeDialogue(text).cleaned;
+  if (!clean) return 0;
+  return clean.split(/\s+/).filter(Boolean).length;
+}
+
+export function splitSpeechAtClauseBoundaries(
+  rawLine: string,
+  maxWordsPerClip = 30,
+  minTargetParts?: number,
+): string[] {
+  const trimmed = rawLine.replace(/\s+/g, ' ').trim();
+  const safeCap = Math.max(4, Math.floor(maxWordsPerClip));
+  const totalWords = countCleanSpokenWords(trimmed);
+  if (!trimmed || totalWords === 0) return [];
+  const desiredMinParts = Math.max(1, minTargetParts ?? 1);
+  if (totalWords <= safeCap && desiredMinParts <= 1) return [trimmed];
+
+  const hardCapTokens = (chunk: string): string[] => {
+    if (countCleanSpokenWords(chunk) <= safeCap) return [chunk];
+    const tokens = chunk.split(/\s+/).filter(Boolean);
+    const out: string[] = [];
+    let curTokens: string[] = [];
+    for (const tok of tokens) {
+      const candidate = curTokens.length > 0 ? `${curTokens.join(' ')} ${tok}` : tok;
+      if (curTokens.length > 0 && countCleanSpokenWords(candidate) > safeCap) {
+        out.push(curTokens.join(' '));
+        curTokens = [tok];
+      } else {
+        curTokens.push(tok);
+      }
+    }
+    if (curTokens.length > 0) out.push(curTokens.join(' '));
+    return out;
+  };
+
+  const breakOversizedUnit = (unit: string): string[] => {
+    if (countCleanSpokenWords(unit) <= safeCap) return [unit];
+    const subClauses =
+      unit
+        .split(/(?<=,|;|:|--|—)\s+|\s+(?=(?:and|but|while|because|before|after|when|though|until)\b)/i)
+        .map((s) => s.trim())
+        .filter(Boolean) ?? [unit];
+    if (subClauses.length > 1) {
+      const merged: string[] = [];
+      let cur = '';
+      for (const sc of subClauses) {
+        const scWords = countCleanSpokenWords(sc);
+        if (scWords > safeCap) {
+          if (cur) {
+            merged.push(cur);
+            cur = '';
+          }
+          merged.push(...hardCapTokens(sc));
+        } else if (!cur) {
+          cur = sc;
+        } else if (countCleanSpokenWords(`${cur} ${sc}`) <= safeCap) {
+          cur = `${cur} ${sc}`;
+        } else {
+          merged.push(cur);
+          cur = sc;
+        }
+      }
+      if (cur) merged.push(cur);
+      return merged;
+    }
+    return hardCapTokens(unit);
+  };
+
+  const protectedTrimmed = trimmed.replace(/\b(Mr|Mrs|Ms|Dr|St)\.\s+/g, '$1__DOT__ ');
+  const rawSentences =
+    protectedTrimmed
+      .match(/[^.!?;]+[.!?;]+(?:\s+|$)|[^.!?;]+$/g)
+      ?.map((s) => s.replace(/__DOT__/g, '.').trim())
+      .filter(Boolean) ?? [trimmed];
+
+  const targetCount = Math.max(desiredMinParts, 2, Math.ceil(totalWords / safeCap));
+
+  if (
+    rawSentences.length === targetCount &&
+    rawSentences.every((s) => countCleanSpokenWords(s) <= safeCap)
+  ) {
+    return rawSentences;
+  }
+
+  const atomicUnits = rawSentences.flatMap(breakOversizedUnit);
+  const idealTarget = Math.min(safeCap, Math.ceil(totalWords / targetCount) + 3);
+
+  const parts: string[] = [];
+  let bucket: string[] = [];
+  let bucketWords = 0;
+  for (let i = 0; i < atomicUnits.length; i += 1) {
+    const unit = atomicUnits[i];
+    const uw = countCleanSpokenWords(unit);
+    const remainingUnits = atomicUnits.length - i;
+    const neededBucketsAfterCurrent = targetCount - (parts.length + 1);
+    const mustFlushForMinParts =
+      bucket.length > 0 && remainingUnits <= neededBucketsAfterCurrent;
+    if (
+      bucket.length > 0 &&
+      (mustFlushForMinParts ||
+        bucketWords + uw > safeCap ||
+        (bucketWords + uw > idealTarget && parts.length + 1 < targetCount))
+    ) {
+      parts.push(bucket.join(' '));
+      bucket = [unit];
+      bucketWords = uw;
+    } else {
+      bucket.push(unit);
+      bucketWords += uw;
+    }
+  }
+  if (bucket.length > 0) {
+    parts.push(bucket.join(' '));
+  }
+  return parts.flatMap(hardCapTokens);
+}
+
+export function splitDialogueBy12SecondRule(
+  rawLine: string,
+  maxWordsPerPart = 30,
+): {
   parts: string[];
   totalWords: number;
   splitTier: 'SINGLE_TURN' | 'TWO_PART_OVER_12S' | 'THREE_PART_MONOLOGUE';
 } {
   const trimmed = rawLine.replace(/\s+/g, ' ').trim();
-  const totalWords = countSpokenWords(trimmed);
-  if (!trimmed || totalWords === 0) {
+  const rawTotalWords = countSpokenWords(trimmed);
+  const cleanTotalWords = countCleanSpokenWords(trimmed);
+  if (!trimmed || cleanTotalWords === 0) {
     return { parts: [], totalWords: 0, splitTier: 'SINGLE_TURN' };
   }
 
-  const targetPartCount = totalWords >= 55 ? 3 : totalWords >= 28 ? 2 : 1;
-  if (targetPartCount === 1) {
-    return { parts: [trimmed], totalWords, splitTier: 'SINGLE_TURN' };
+  const minTargetParts =
+    maxWordsPerPart >= 28
+      ? rawTotalWords >= 55
+        ? 3
+        : rawTotalWords >= 28 || cleanTotalWords > maxWordsPerPart
+          ? 2
+          : 1
+      : Math.max(1, Math.ceil(cleanTotalWords / Math.max(4, maxWordsPerPart)));
+
+  if (minTargetParts === 1 && cleanTotalWords <= maxWordsPerPart) {
+    return { parts: [trimmed], totalWords: rawTotalWords, splitTier: 'SINGLE_TURN' };
   }
 
-  const clauses =
-    trimmed
-      .match(/[^.!?;]+[.!?;]+(?:\s+|$)|[^.!?;]+$/g)
-      ?.map((s) => s.trim())
-      .filter(Boolean) ?? [trimmed];
+  const parts = splitSpeechAtClauseBoundaries(trimmed, maxWordsPerPart, minTargetParts);
 
-  if (clauses.length >= targetPartCount) {
-    const parts: string[] = [];
-    const targetWordsPerPart = Math.ceil(totalWords / targetPartCount);
-    let bucket: string[] = [];
-    let bucketWords = 0;
-
-    for (let i = 0; i < clauses.length; i += 1) {
-      const cl = clauses[i];
-      const cw = countSpokenWords(cl);
-      const remainingClauses = clauses.length - i;
-      const remainingBuckets = targetPartCount - parts.length - 1;
-
-      if (
-        bucket.length > 0 &&
-        remainingBuckets > 0 &&
-        (bucketWords + cw > targetWordsPerPart || remainingClauses <= remainingBuckets)
-      ) {
-        parts.push(bucket.join(' '));
-        bucket = [cl];
-        bucketWords = cw;
-      } else {
-        bucket.push(cl);
-        bucketWords += cw;
-      }
-    }
-    if (bucket.length > 0) {
-      parts.push(bucket.join(' '));
-    }
-    return {
-      parts,
-      totalWords,
-      splitTier: targetPartCount === 3 ? 'THREE_PART_MONOLOGUE' : 'TWO_PART_OVER_12S',
-    };
-  }
-
-  // Fallback word-level split at natural comma or midpoint
-  const words = trimmed.split(/\s+/);
-  const chunkSize = Math.ceil(words.length / targetPartCount);
-  const parts: string[] = [];
-  for (let i = 0; i < words.length; i += chunkSize) {
-    parts.push(words.slice(i, i + chunkSize).join(' '));
-  }
   return {
     parts,
-    totalWords,
-    splitTier: targetPartCount === 3 ? 'THREE_PART_MONOLOGUE' : 'TWO_PART_OVER_12S',
+    totalWords: rawTotalWords,
+    splitTier:
+      parts.length >= 3
+        ? 'THREE_PART_MONOLOGUE'
+        : parts.length === 2
+          ? 'TWO_PART_OVER_12S'
+          : 'SINGLE_TURN',
   };
 }
 
@@ -392,6 +483,7 @@ export interface DecomposeSceneTriggerOptions {
   customLocation?: MasterLocationSpec;
   customCharactersByKey?: Record<string, CharacterReferenceSpec>;
   customSaySeeProps?: CustomSaySeePropEntry[];
+  maxSpokenWordsPerClip?: number;
 }
 
 function detectSayDogSeeDogMatch(
@@ -900,10 +992,37 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
     const tb2 = cut.timedBeats[2]?.instruction ?? 'Hold composed resting stillness through frame 360.';
     const dur = snapToFrame24(DURATIONS_BY_CUT[cut.cutId] ?? 5.0);
 
+    const cutId = `SC001_SHOT${String(shotNumber).padStart(2, '0')}`;
+    const isLip = cut.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && Boolean(cut.spokenLine);
+    const resolvedDeliveryType: DialogueDeliveryType = isVo
+      ? 'voiceover_vo'
+      : isLip
+        ? 'onscreen'
+        : 'silent';
+    const speakerKey = isVo
+      ? cut.voiceProfileId || 'freddie'
+      : primarySpeakerId || 'freddie';
+    const speakerNameMap: Record<string, string> = {
+      freddie: 'Freddie Flores',
+      irene: 'Irene Flores',
+      lorene: 'Lorene Flores',
+    };
+    const dialogueLines: ShotDialogueLine[] =
+      resolvedDeliveryType !== 'silent' && cut.spokenLine?.trim()
+        ? [
+            {
+              id: `${cutId}_DLG01`,
+              speaker: speakerNameMap[speakerKey] ?? 'Freddie Flores',
+              text: cut.spokenLine.trim(),
+              deliveryType: resolvedDeliveryType,
+            },
+          ]
+        : [];
+
     return {
       sceneNumber: 1,
       shotNumber,
-      cutId: `SC001_SHOT${String(shotNumber).padStart(2, '0')}`,
+      cutId,
       legacyCutCode: cut.cutId,
       title: cut.title,
       role,
@@ -927,6 +1046,8 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
       landingHold13to15s: sanitizeScreenplayTextForLocked2D(tb2),
       spokenLine: cut.spokenLine,
       speechMode: cut.speechMode,
+      deliveryType: resolvedDeliveryType,
+      dialogueLines,
       screenplayBeatRef: cut.title,
       triggerId: trig.triggerId,
       shotPurpose: trig.shotPurpose,
@@ -1433,23 +1554,93 @@ export function decomposeSceneWith12Triggers(
     });
   };
 
+  const clipWordCap = Math.max(8, Math.floor(options?.maxSpokenWordsPerClip ?? 30));
+
+  const extractSpeechTagsAndCleanText = (
+    rawLine: string,
+    explicitDelivery?: Exclude<DialogueDeliveryType, 'silent'>,
+    explicitParenthetical?: string | null,
+    isVoMode = false,
+  ): {
+    cleanText: string;
+    deliveryType: Exclude<DialogueDeliveryType, 'silent'>;
+    parenthetical: string | null;
+  } => {
+    let working = rawLine.trim();
+    let detectedOs = explicitDelivery === 'offscreen_os';
+    let detectedVo = explicitDelivery === 'voiceover_vo' || isVoMode;
+
+    // Strip leading SPEAKER (O.S.): or (O.S.) / (V.O.) prefixes if embedded in dialogueLine
+    if (/^[A-Z][A-Z0-9 .'-]{1,28}\s*\(\s*O\.?S\.?\s*\)\s*:/i.test(working)) {
+      detectedOs = true;
+      detectedVo = false;
+      working = working.replace(/^[A-Z][A-Z0-9 .'-]{1,28}\s*\(\s*O\.?S\.?\s*\)\s*:\s*/i, '');
+    } else if (/^[A-Z][A-Z0-9 .'-]{1,28}\s*\(\s*V\.?O\.?\s*\)\s*:/i.test(working)) {
+      detectedVo = true;
+      working = working.replace(/^[A-Z][A-Z0-9 .'-]{1,28}\s*\(\s*V\.?O\.?\s*\)\s*:\s*/i, '');
+    }
+    if (/\(\s*(?:O\.?S\.?|OFF)\s*\)/i.test(working)) {
+      detectedOs = true;
+      detectedVo = false;
+      working = working.replace(/\(\s*(?:O\.?S\.?|OFF)\s*\)/gi, ' ');
+    }
+    if (/\(\s*V\.?O\.?\s*\)/i.test(working)) {
+      if (!detectedOs) detectedVo = true;
+      working = working.replace(/\(\s*V\.?O\.?\s*\)/gi, ' ');
+    }
+
+    let paren = explicitParenthetical?.trim() || null;
+    const leadingParen = working.match(/^\(\s*([^)]{2,48})\s*\)\s*/);
+    if (leadingParen) {
+      if (!paren) paren = leadingParen[1].trim();
+      working = working.slice(leadingParen[0].length);
+    }
+
+    const deliveryType: Exclude<DialogueDeliveryType, 'silent'> = detectedOs
+      ? 'offscreen_os'
+      : detectedVo
+        ? 'voiceover_vo'
+        : 'onscreen';
+
+    return {
+      cleanText: working.replace(/\s+/g, ' ').trim(),
+      deliveryType,
+      parenthetical: paren,
+    };
+  };
+
   const emitSpokenOrVoSequence = (params: {
     codePrefix: string;
     speakerId: string;
     listenerId: string | null;
     rawLine: string;
     speechMode: SpeechMode;
+    deliveryType?: Exclude<DialogueDeliveryType, 'silent'>;
+    parenthetical?: string | null;
     actionContext: string;
     propHint: string | null;
     stageHint: 'early' | 'mid' | 'late';
   }) => {
-    const isVo = params.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
+    const parsedSpeech = extractSpeechTagsAndCleanText(
+      params.rawLine,
+      params.deliveryType,
+      params.parenthetical,
+      params.speechMode === SpeechMode.OFFSCREEN_VOICEOVER,
+    );
+    const isOffscreenOsDelivery = parsedSpeech.deliveryType === 'offscreen_os';
+    const isVo = parsedSpeech.deliveryType === 'voiceover_vo';
+    const cleanSpokenSource = parsedSpeech.cleanText || params.rawLine.trim();
+    const extractedParenthetical = parsedSpeech.parenthetical;
+
     const osCueRegex =
       /\(O\.S\.\)|\b(?:calls\s+(?:from|briskly\s+out)|calling\s+to|ringing\s+(?:wall\s+|hall\s+|rotary\s+)?phone|bell\s+shrieks|knocks?\b|intercom|from\s+off-screen|voice\s+from)\b/i;
-    const isOsCue = osCueRegex.test(params.rawLine) || osCueRegex.test(params.actionContext);
+    const isOsCue =
+      isOffscreenOsDelivery ||
+      osCueRegex.test(params.rawLine) ||
+      osCueRegex.test(params.actionContext);
     const osReactor = params.listenerId ?? params.speakerId ?? leadSpeaker;
 
-    if (isOsCue && osReactor) {
+    if (isOsCue && osReactor && !isOffscreenOsDelivery) {
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `${params.codePrefix}-OS`,
@@ -1488,12 +1679,14 @@ export function decomposeSceneWith12Triggers(
     }
 
     if (isVo) {
-      // Standard Trigger 1: `(V.O.)` lines NEVER lip-sync onscreen — split into closed-mouth visual action shots
-      const voClauses =
-        params.rawLine
+      // Standard Trigger 1: `(V.O.)` lines NEVER lip-sync onscreen — split into closed-mouth visual action shots per sentence
+      const protectedVo = cleanSpokenSource.replace(/\b(Mr|Mrs|Ms|Dr|St)\.\s+/g, '$1__DOT__ ');
+      const rawVoSentences =
+        protectedVo
           .match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)
-          ?.map((s) => s.trim())
-          .filter(Boolean) ?? [params.rawLine];
+          ?.map((s) => s.replace(/__DOT__/g, '.').trim())
+          .filter((s) => s.length >= 5) ?? [cleanSpokenSource];
+      const voClauses = rawVoSentences.length > 0 ? rawVoSentences : [cleanSpokenSource];
       const actionSlices = splitProseSentences(params.actionContext);
 
       for (let vIdx = 0; vIdx < voClauses.length; vIdx += 1) {
@@ -1529,6 +1722,9 @@ export function decomposeSceneWith12Triggers(
           landingHold13to15s: `Unbroken closed-mouth observational hold through frame 360.`,
           spokenLine: voClause,
           speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
+          deliveryType: 'voiceover_vo',
+          dialogueParenthetical: extractedParenthetical,
+          dialogueTone: extractedParenthetical,
           screenplayBeatRef: voClause,
           triggerId: 'STD_1_VO_ACTION_EXPANSION',
           shotPurpose: `CLOSED_MOUTH_VO_ACTION (${vIdx + 1}/${voClauses.length} -> Premiere A2)`,
@@ -1546,19 +1742,19 @@ export function decomposeSceneWith12Triggers(
       return;
     }
 
-    // Standard Trigger 2: Onscreen Lip-Sync Conversational Grammar & 12-Second Speech Splitter
-    const split = splitDialogueBy12SecondRule(params.rawLine);
+    // Standard Trigger 2: Onscreen Lip-Sync or Off-Screen (O.S.) Conversational Grammar & Speech Splitter
+    const split = splitDialogueBy12SecondRule(cleanSpokenSource, clipWordCap);
     for (let pIdx = 0; pIdx < split.parts.length; pIdx += 1) {
       const partText = split.parts[pIdx];
       const wc = countSpokenWords(partText);
       const dur = snapToFrame24(
         Math.min(11.5, Math.max(isFastMontage ? 1.875 : 3.25, wc * 0.38 + 0.85)),
       );
-      // Relaxed conversational grammar: 35mm Medium on Part 1, stepping into 50mm MCU on emotional turn Part 2/3
       const scale: ShotScale =
         pIdx === 0 ? ShotScale.MEDIUM : ShotScale.MEDIUM_CLOSE;
-      const purposeTag =
-        split.splitTier === 'THREE_PART_MONOLOGUE'
+      const purposeTag = isOffscreenOsDelivery
+        ? `OFFSCREEN_OS_CALLOUT_ON_LISTENER (${pIdx + 1}/${split.parts.length})`
+        : split.splitTier === 'THREE_PART_MONOLOGUE'
           ? pIdx === 0
             ? 'MONOLOGUE_SPLIT_PART_1_35MM'
             : pIdx === 1
@@ -1572,10 +1768,16 @@ export function decomposeSceneWith12Triggers(
               ? 'DIALOGUE_MEDIUM_35MM_SINGLE'
               : 'DIALOGUE_TURN_50MM_MCU_SINGLE';
 
+      const onscreenVisualSubject = isOffscreenOsDelivery
+        ? params.listenerId ?? osReactor ?? params.speakerId
+        : params.speakerId;
+
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `${params.codePrefix}-T${pIdx + 1}`,
-        title: `${scene.title} — ${params.speakerId.toUpperCase()} Spoken Single (${pIdx + 1}/${split.parts.length})`,
+        title: isOffscreenOsDelivery
+          ? `${scene.title} — ${params.speakerId.toUpperCase()} (O.S.) Over ${(onscreenVisualSubject ?? 'Room').toUpperCase()} (${pIdx + 1}/${split.parts.length})`
+          : `${scene.title} — ${params.speakerId.toUpperCase()} Spoken Single (${pIdx + 1}/${split.parts.length})`,
         role: 'SPOKEN_SINGLE',
         trackRole: 'V1_PRIMARY',
         shotSize: scale,
@@ -1584,26 +1786,35 @@ export function decomposeSceneWith12Triggers(
         editorialLens,
         scenePacingMode: pacingMode,
         editorialDurationSec: dur,
-        primarySpeakerId: params.speakerId,
+        primarySpeakerId: onscreenVisualSubject,
         includeCharacterInFrame: hasHumanCast,
         isChairFreePov: false,
         isDrawingOrHandInsert: false,
         roomRefOverride: null,
         propRefHint: params.propHint,
-        settleBeat0to2s: `12-frame listening breath and steady ${eyelineForSpeaker(params.speakerId, 0) ?? 'axis'} lock inside ${locName}.`,
-        coreActionBeat2to13s: params.actionContext,
-        landingHold13to15s: `Speaker closes lips cleanly after final syllable and holds subtext gaze.`,
+        settleBeat0to2s: isOffscreenOsDelivery
+          ? `Onscreen listener holds attentive frame inside ${locName} with closed silent lips as off-screen voice carries in.`
+          : `12-frame listening breath and steady ${eyelineForSpeaker(params.speakerId, 0) ?? 'axis'} lock inside ${locName}.`,
+        coreActionBeat2to13s: isOffscreenOsDelivery
+          ? `${params.actionContext} Onscreen listener turns toward the off-screen voice with closed silent lips.`
+          : params.actionContext,
+        landingHold13to15s: isOffscreenOsDelivery
+          ? `Listener holds composed silent reaction as off-screen line finishes.`
+          : `Speaker closes lips cleanly after final syllable and holds subtext gaze.`,
         spokenLine: partText,
         speechMode: SpeechMode.ONSCREEN_LIP_SYNC,
+        deliveryType: isOffscreenOsDelivery ? 'offscreen_os' : 'onscreen',
+        dialogueParenthetical: extractedParenthetical,
+        dialogueTone: extractedParenthetical,
+        voiceoverSpeakerId: isOffscreenOsDelivery ? params.speakerId : null,
         screenplayBeatRef: partText,
         triggerId: 'STD_2_CONVERSATIONAL_GRAMMAR_SPLITTER',
         shotPurpose: purposeTag,
         closedMouthOnVoiceover: false,
         voiceoverEditorialLine: null,
-        voiceoverSpeakerId: null,
         painterlyNonGibberishPrintLock: PRINTED_DOCUMENT_REGEX.test(partText + ' ' + params.actionContext),
-        eyelineLock: eyelineForSpeaker(params.speakerId, 0),
-        characterHandleOverride: wardrobeHandleAtStage(params.speakerId, params.stageHint),
+        eyelineLock: eyelineForSpeaker(onscreenVisualSubject, 0),
+        characterHandleOverride: wardrobeHandleAtStage(onscreenVisualSubject, params.stageHint),
         transitionLockNote: null,
       });
       cutsSinceLastEnsembleReanchor += 1;
@@ -1756,6 +1967,8 @@ export function decomposeSceneWith12Triggers(
           listenerId: listener,
           rawLine: beat.line,
           speechMode: beat.speechMode,
+          deliveryType: beat.deliveryType,
+          parenthetical: beat.parenthetical ?? null,
           actionContext: cleanBeatAction,
           propHint: beat.referenceHighlightRef ?? null,
           stageHint,
@@ -1860,6 +2073,75 @@ export function decomposeSceneWith12Triggers(
           });
           cutsSinceLastEnsembleReanchor += 1;
           maybeInsertEnsembleReanchor(sent);
+        }
+      }
+    }
+    // Ensure scene.dialogueLine is NEVER dropped when both scriptBeats and an extra scene.dialogueLine exist (e.g., SC006, SC060)
+    if (
+      !hasCustomBeats &&
+      scene.dialogueLine?.trim() &&
+      scene.dialogueMode !== SpeechMode.NONE
+    ) {
+      const normDlg = scene.dialogueLine.replace(/\s+/g, ' ').trim().toLowerCase();
+      const dlgWords = normDlg
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4);
+      const alreadyInBeats = effectiveBeats.some((b) => {
+        const bl = (b.line ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (!bl) return false;
+        if (bl.includes(normDlg) || normDlg.includes(bl)) return true;
+        if (dlgWords.length === 0) return false;
+        const matchedWords = dlgWords.filter((w) => bl.includes(w)).length;
+        return matchedWords / dlgWords.length >= 0.45;
+      });
+      if (!alreadyInBeats) {
+        const spk =
+          scene.dialogueSpeakerId && scene.dialogueSpeakerId !== 'ensemble'
+            ? scene.dialogueSpeakerId
+            : leadSpeaker ?? 'freddie';
+        const cleanExtra = sanitizeQuoteFreeDialogue(scene.dialogueLine).cleaned;
+        let attachedToExistingSilentCut = false;
+        for (let dIdx = drafts.length - 1; dIdx >= 0; dIdx -= 1) {
+          const cand = drafts[dIdx];
+          if (
+            !cand.spokenLine &&
+            !cand.voiceoverEditorialLine &&
+            cand.includeCharacterInFrame &&
+            cand.primarySpeakerId !== 'cat' &&
+            !cand.isChairFreePov
+          ) {
+            const isExtraVo = scene.dialogueMode === SpeechMode.OFFSCREEN_VOICEOVER;
+            drafts[dIdx] = {
+              ...cand,
+              role: isExtraVo ? cand.role : 'SPOKEN_SINGLE',
+              primarySpeakerId: spk,
+              characterHandleOverride: wardrobeHandleAtStage(spk, 'late') ?? cand.characterHandleOverride,
+              speechMode: isExtraVo
+                ? SpeechMode.OFFSCREEN_VOICEOVER
+                : SpeechMode.ONSCREEN_LIP_SYNC,
+              deliveryType: isExtraVo ? 'voiceover_vo' : 'onscreen',
+              closedMouthOnVoiceover: isExtraVo,
+              spokenLine: isExtraVo ? null : cleanExtra,
+              voiceoverEditorialLine: isExtraVo ? cleanExtra : null,
+              voiceoverSpeakerId: isExtraVo ? spk : null,
+            };
+            attachedToExistingSilentCut = true;
+            break;
+          }
+        }
+        if (!attachedToExistingSilentCut) {
+          const listener = castSpeakers.find((id) => id !== spk) ?? counterSpeaker;
+          emitSpokenOrVoSequence({
+            codePrefix: 'DLG-EXTRA',
+            speakerId: spk,
+            listenerId: listener,
+            rawLine: scene.dialogueLine,
+            speechMode: scene.dialogueMode,
+            actionContext: sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat),
+            propHint: canonicalProps[0] ?? null,
+            stageHint: 'late',
+          });
         }
       }
     }
@@ -2710,7 +2992,9 @@ export function decomposeSceneWith12Triggers(
         d.speechMode !== SpeechMode.NONE ||
         d.triggerId === 'SPEC_1_HARD_SCRIPTED_TRANSITION' ||
         d.triggerId === 'SPEC_2_FRAMED_PORTRAIT_MEMORY_TRIAD' ||
-        d.characterHandleOverride !== null;
+        d.triggerId === 'STD_6_ARTIST_EYE_AND_MIRROR_IDENTITY' ||
+        d.triggerId === 'SPEC_4_ENSEMBLE_GEOGRAPHY_REANCHOR' ||
+        d.triggerId === 'SPEC_5_WARDROBE_TRANSFORMATION_AND_JOURNEY';
       if (!isProtected) {
         trimmableIndices.push(idx);
       }
@@ -2829,12 +3113,63 @@ export function decomposeSceneWith12Triggers(
     });
   }
 
+  const charDict = options?.customCharactersByKey ?? CHARACTER_REFERENCE_BIBLE;
+  const resolveDisplaySpeakerName = (spkId: string | null): string => {
+    if (!spkId) return 'Speaker';
+    for (const spec of Object.values(charDict)) {
+      if (spec.voiceProfileId === spkId || spec.key === spkId) {
+        return spec.characterName;
+      }
+    }
+    return spkId
+      .split('_')
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+      .join(' ');
+  };
+
   return drafts.map((draft, idx) => {
     const shotNumber = idx + 1;
+    const cutId = `SC${pad3}_SHOT${String(shotNumber).padStart(2, '0')}`;
+    const resolvedDeliveryType: DialogueDeliveryType =
+      draft.deliveryType ??
+      (draft.speechMode === SpeechMode.OFFSCREEN_VOICEOVER &&
+      (draft.voiceoverEditorialLine || draft.spokenLine)
+        ? 'voiceover_vo'
+        : draft.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && draft.spokenLine
+          ? 'onscreen'
+          : 'silent');
+    const rawDialogueText =
+      resolvedDeliveryType === 'voiceover_vo'
+        ? (draft.voiceoverEditorialLine ?? draft.spokenLine ?? '').trim()
+        : (draft.spokenLine ?? '').trim();
+    const audioSpeakerId =
+      resolvedDeliveryType === 'voiceover_vo' || resolvedDeliveryType === 'offscreen_os'
+        ? draft.voiceoverSpeakerId ?? draft.primarySpeakerId
+        : draft.primarySpeakerId;
+
+    const dialogueLines: ShotDialogueLine[] =
+      draft.dialogueLines ??
+      (resolvedDeliveryType !== 'silent' && rawDialogueText
+        ? [
+            {
+              id: `${cutId}_DLG01`,
+              speaker: resolveDisplaySpeakerName(audioSpeakerId),
+              ...(draft.characterHandleOverride && resolvedDeliveryType === 'onscreen'
+                ? { speakerHandle: draft.characterHandleOverride }
+                : {}),
+              ...(draft.dialogueParenthetical ? { parenthetical: draft.dialogueParenthetical } : {}),
+              text: rawDialogueText,
+              deliveryType: resolvedDeliveryType,
+            },
+          ]
+        : []);
+
     return {
       ...draft,
       shotNumber,
-      cutId: `SC${pad3}_SHOT${String(shotNumber).padStart(2, '0')}`,
+      cutId,
+      deliveryType: resolvedDeliveryType,
+      dialogueLines,
     };
   });
 }

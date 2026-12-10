@@ -211,7 +211,11 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         ];
       case 'Scene':
         return [
-          { type: 'command', id: 'scene.copyCombinedPrompt', label: 'Copy Entire Scene as One Prompt' },
+          {
+            type: 'command',
+            id: 'scene.copyCombinedPrompt',
+            label: 'Copy Scene Flow Packet (Master + Deltas)',
+          },
           { type: 'command', id: 'scene.copyAllBlender', label: 'Copy All Scene Blender + Higgsfield' },
           { type: 'command', id: 'scene.downloadBlenderPy', label: 'Download Scene .py Blockout' },
           { type: 'command', id: 'scene.addShot', label: '+ Add Shot / Prompt' },
@@ -223,7 +227,11 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         ];
       case 'Ingredients':
         return [
-          { type: 'command', id: 'ingredients.upload', label: '+ Upload Ingredients (Single/Batch)…' },
+          {
+            type: 'command',
+            id: 'ingredients.upload',
+            label: '+ Upload Image Plates (.png / .jpg / .webp)…',
+          },
           { type: 'command', id: 'ingredients.charPromptCode', label: 'Character Sheet Prompt + Code…' },
           { type: 'command', id: 'ingredients.scenePromptCode', label: 'Scene & 360° Sheet Prompt + Code…' },
         ];

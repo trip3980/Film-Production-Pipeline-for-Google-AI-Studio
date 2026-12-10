@@ -59,9 +59,21 @@ const CHARACTER_CUE_TO_SPEAKER: Record<string, { speakerId: string; characterKey
 function resolveSpeakerCue(
   rawCueLine: string,
   preferredCharacterKeys: string[] = [],
-): { speakerId: string; speechMode: SpeechMode; characterKey: string | null } {
+): {
+  speakerId: string;
+  speechMode: SpeechMode;
+  deliveryType: 'onscreen' | 'offscreen_os' | 'voiceover_vo';
+  characterKey: string | null;
+} {
   const withoutAt = rawCueLine.trim().replace(/^@/, '').trim();
-  const isVoiceover = /\(\s*(?:V\.?O\.?|O\.?S\.?|OFF)\s*\)/i.test(withoutAt);
+  const isOffscreenOs = /\(\s*(?:O\.?S\.?|OFF|O\.?C\.?)\s*\)/i.test(withoutAt);
+  const isVoiceoverVo = !isOffscreenOs && /\(\s*V\.?O\.?\s*\)/i.test(withoutAt);
+  const deliveryType: 'onscreen' | 'offscreen_os' | 'voiceover_vo' = isOffscreenOs
+    ? 'offscreen_os'
+    : isVoiceoverVo
+      ? 'voiceover_vo'
+      : 'onscreen';
+  const speechMode = isVoiceoverVo ? SpeechMode.OFFSCREEN_VOICEOVER : SpeechMode.ONSCREEN_LIP_SYNC;
   const baseName = withoutAt.replace(/\([^)]*\)/g, '').replace(/\^$/, '').trim().toUpperCase();
 
   const known = CHARACTER_CUE_TO_SPEAKER[baseName];
@@ -76,7 +88,8 @@ function resolveSpeakerCue(
     }
     return {
       speakerId: known.speakerId,
-      speechMode: isVoiceover ? SpeechMode.OFFSCREEN_VOICEOVER : SpeechMode.ONSCREEN_LIP_SYNC,
+      speechMode,
+      deliveryType,
       characterKey: resolvedCharKey,
     };
   }
@@ -88,7 +101,8 @@ function resolveSpeakerCue(
     if (matchesAlias) {
       return {
         speakerId: spec.voiceProfileId || key,
-        speechMode: isVoiceover ? SpeechMode.OFFSCREEN_VOICEOVER : SpeechMode.ONSCREEN_LIP_SYNC,
+        speechMode,
+        deliveryType,
         characterKey: key,
       };
     }
@@ -102,7 +116,8 @@ function resolveSpeakerCue(
 
   return {
     speakerId: fallbackId,
-    speechMode: isVoiceover ? SpeechMode.OFFSCREEN_VOICEOVER : SpeechMode.ONSCREEN_LIP_SYNC,
+    speechMode,
+    deliveryType,
     characterKey: CHARACTER_REFERENCE_BIBLE[fallbackId] ? fallbackId : null,
   };
 }
@@ -245,6 +260,8 @@ export function parseFountainSceneToScriptBeats(
           beatId: `${prefix}-B${beatNum}`,
           speakerId: resolved.speakerId,
           speechMode: resolved.speechMode,
+          deliveryType: resolved.deliveryType,
+          parenthetical: parentheticals.length > 0 ? parentheticals.join('; ') : null,
           line: joinedLine,
           action: actionDesc,
         });

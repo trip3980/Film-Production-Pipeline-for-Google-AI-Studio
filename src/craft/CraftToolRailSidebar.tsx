@@ -101,6 +101,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   const [attachedHandles, setAttachedHandles] = useState<Set<string>>(() => new Set());
   const [copiedHandle, setCopiedHandle] = useState<string | null>(null);
   const [mobilePanelOpen, setMobilePanelOpen] = useState<boolean>(false);
+  const [pdfRailNotice, setPdfRailNotice] = useState<string | null>(null);
   const dropInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -230,12 +231,20 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
             </button>
           </div>
 
-          {/* Single / Batch Dropzone */}
+          {/* Single / Batch Image Plate Dropzone */}
           <div
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
               if (e.dataTransfer.files?.length) {
+                const arr = Array.from(e.dataTransfer.files);
+                if (arr.some((f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf')) {
+                  setPdfRailNotice(
+                    'Google Flow only accepts image files (.png, .jpg, .webp) as Ingredients — select your converted PNG/JPG reference sheet plates.',
+                  );
+                } else {
+                  setPdfRailNotice(null);
+                }
                 onIngestFiles(e.dataTransfer.files);
               }
             }}
@@ -244,24 +253,30 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
             <input
               ref={dropInputRef}
               type="file"
-              accept=".pdf,image/png,image/jpeg,image/webp"
+              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
               multiple
               className="sr-only"
               onChange={(e) => {
+                setPdfRailNotice(null);
                 onIngestFiles(e.target.files);
                 e.target.value = '';
               }}
             />
             <p className="text-[11px] text-slate-300 leading-snug">
-              Drop `.pdf`, `.png`, or `.jpg` Reference Sheets to auto-crop into IndexedDB.
+              Drop `.png`, `.jpg`, or `.webp` Reference Image Plates to bind directly to `@Handles`.
             </p>
+            {pdfRailNotice && (
+              <p role="alert" className="text-[11px] text-amber-300 leading-snug">
+                {pdfRailNotice}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => dropInputRef.current?.click()}
               className="inline-flex h-7 items-center gap-1.5 rounded-[3px] bg-[#2d81ff] px-2.5 text-xs font-medium text-white hover:bg-[#246ee0] transition-colors"
             >
               <FileUp className="h-3.5 w-3.5" />
-              <span>Add Sheets (Single/Batch)</span>
+              <span>Add Image Plates</span>
             </button>
           </div>
 

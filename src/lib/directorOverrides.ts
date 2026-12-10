@@ -392,6 +392,7 @@ export function splitDirectorShotBeat(
     coreActionBeat2to13s: actA,
     spokenLine: spokenA,
     voiceoverEditorialLine: voA,
+    dialogueLines: undefined,
     shotPurpose: `${target.shotPurpose ?? 'DIRECTOR_SPLIT_BEAT'} · PART_A`,
     isDirectorOverride: true,
   };
@@ -403,6 +404,12 @@ export function splitDirectorShotBeat(
         ? ShotScale.CLOSE_UP
         : target.shotSize;
 
+  const partBSpeechMode =
+    target.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && !spokenB
+      ? SpeechMode.NONE
+      : target.speechMode;
+  const partBClosedVo = Boolean(target.closedMouthOnVoiceover && voB);
+
   const partB: TheatricalCutDescriptor = {
     ...target,
     title: `${baseTitle} (Part B)`,
@@ -411,12 +418,15 @@ export function splitDirectorShotBeat(
     editorialDurationSec: halfDur,
     coreActionBeat2to13s: actB,
     spokenLine: spokenB,
-    speechMode:
-      target.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && !spokenB
-        ? SpeechMode.NONE
-        : target.speechMode,
+    speechMode: partBSpeechMode,
+    deliveryType: partBClosedVo
+      ? 'voiceover_vo'
+      : partBSpeechMode === SpeechMode.ONSCREEN_LIP_SYNC && spokenB
+        ? (target.deliveryType === 'offscreen_os' ? 'offscreen_os' : 'onscreen')
+        : 'silent',
+    dialogueLines: undefined,
     voiceoverEditorialLine: voB,
-    closedMouthOnVoiceover: Boolean(target.closedMouthOnVoiceover && voB),
+    closedMouthOnVoiceover: partBClosedVo,
     shotPurpose: `${target.shotPurpose ?? 'DIRECTOR_SPLIT_BEAT'} · PART_B`,
     isDirectorOverride: true,
   };
@@ -435,7 +445,7 @@ export function changeDirectorShotFraming(
   const preset = DIRECTOR_FRAMING_PRESETS.find((p) => p.id === presetId);
   if (!preset) return cuts;
 
-  const next = cuts.map((cut, idx) => {
+  const next = cuts.map((cut, idx): TheatricalCutDescriptor => {
     if (idx !== shotIndex) return cut;
     const clearHumanForPov = preset.isChairFreePov;
     const downgradedSpeechMode =
@@ -455,6 +465,11 @@ export function changeDirectorShotFraming(
       characterHandleOverride: clearHumanForPov ? null : cut.characterHandleOverride,
       speechMode: downgradedSpeechMode,
       spokenLine: downgradedSpeechMode === SpeechMode.NONE ? null : cut.spokenLine,
+      deliveryType:
+        downgradedSpeechMode === SpeechMode.NONE && !cut.closedMouthOnVoiceover
+          ? 'silent'
+          : cut.deliveryType,
+      dialogueLines: downgradedSpeechMode === SpeechMode.NONE ? [] : cut.dialogueLines,
       isDirectorOverride: true,
     };
   });
@@ -487,7 +502,7 @@ export function editDirectorShotActionAndAudio(
 ): TheatricalCutDescriptor[] {
   if (shotIndex < 0 || shotIndex >= cuts.length) return cuts;
 
-  const next = cuts.map((cut, idx) => {
+  const next = cuts.map((cut, idx): TheatricalCutDescriptor => {
     if (idx !== shotIndex) return cut;
 
     const updatedCharHandle =
@@ -543,6 +558,8 @@ export function editDirectorShotActionAndAudio(
       propRefHint: patch.propRefHint !== undefined ? patch.propRefHint : cut.propRefHint,
       trackRole: patch.trackRole ?? cut.trackRole,
       speechMode: finalSpeechMode,
+      deliveryType: isVo ? 'voiceover_vo' : isLipSync ? 'onscreen' : 'silent',
+      dialogueLines: undefined,
       spokenLine: isLipSync ? rawLine : null,
       closedMouthOnVoiceover: isVo,
       voiceoverEditorialLine: isVo ? rawLine : null,
@@ -705,6 +722,15 @@ function sanitizeStoredDirectorCut(
       typeof raw.customFlowPromptText === 'string' && raw.customFlowPromptText.trim().length > 0
         ? raw.customFlowPromptText.trim()
         : null,
+    deliveryType:
+      raw.deliveryType === 'onscreen' ||
+      raw.deliveryType === 'offscreen_os' ||
+      raw.deliveryType === 'voiceover_vo' ||
+      raw.deliveryType === 'silent'
+        ? raw.deliveryType
+        : undefined,
+    dialogueParenthetical:
+      typeof raw.dialogueParenthetical === 'string' ? raw.dialogueParenthetical : null,
   };
 }
 

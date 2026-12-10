@@ -28,7 +28,16 @@ import type { CompiledFlowShot } from '../lib/googleFlowCompiler';
 import { SpeechMode } from '../lib/pipelineRules';
 import type { ChronologicalSceneRoadmap } from '../lib/sceneAutoResolver';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
-import type { PromptBubble } from '../types/promptBubbles';
+import {
+  countWords,
+  handleToImagePlateFilename,
+  sanitizeQuoteFreeDialogue,
+} from '../services/dualPromptCompiler';
+import type {
+  DialogueDeliveryType,
+  PromptBubble,
+  ShotDialogueLine,
+} from '../types/promptBubbles';
 import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
 import { copyTextSafe } from '../utils/exportSafe';
@@ -59,6 +68,8 @@ interface FlowShotCardProps {
   onDeleteBubble?: (shotId: string, bubbleId: string, scope: BubbleEditScope) => void;
   onSaveBubblePreset?: (bubble: PromptBubble) => void;
   onResetShotBubbles?: (shotId: string) => void;
+  onSaveShotDialogueLines?: (shotId: string, lines: ShotDialogueLine[]) => void;
+  onResetShotDialogueLines?: (shotId: string) => void;
 }
 
 interface ParsedPromptSlot {
@@ -122,6 +133,8 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   onDeleteBubble,
   onSaveBubblePreset,
   onResetShotBubbles,
+  onSaveShotDialogueLines,
+  onResetShotDialogueLines,
 }) => {
   const [copiedKey, setCopiedKey] = useState<
     'prompt' | 'blender' | 'blender_scene' | 'blender_rig' | 'blender_cam' | 'filename' | 'extend' | string | null
@@ -131,6 +144,13 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const [showPromptDetails, setShowPromptDetails] = useState<boolean>(false);
   const [showRawPrompt, setShowRawPrompt] = useState<boolean>(false);
   const [expandedWhenCompact, setExpandedWhenCompact] = useState<boolean>(false);
+
+  // Inline Dialogue / V.O. Strip editor state
+  const [isEditingDialogue, setIsEditingDialogue] = useState<boolean>(false);
+  const [inlineDelivery, setInlineDelivery] = useState<DialogueDeliveryType>('onscreen');
+  const [inlineSpeaker, setInlineSpeaker] = useState<string>('');
+  const [inlineParenthetical, setInlineParenthetical] = useState<string>('');
+  const [inlineText, setInlineText] = useState<string>('');
 
   // Edit form state
   const [editTitle, setEditTitle] = useState(rawCut.title);
@@ -257,8 +277,65 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const checkboxId = `done-check-${shot.shotId}`;
   const currentFramingPreset = inferFramingPresetFromCut(rawCut);
   const allRoomSheets = [roadmap.primarySceneIngredient, ...roadmap.subRoomSceneIngredients];
-  const activePrimaryPrompt = shot.veoBase8sPrompt ?? shot.compiledFlowPrompt ?? shot.flowPrompt;
+  const activePrimaryPrompt = shot.customFlowPromptText
+    ? shot.flowPrompt
+    : shot.compiledFlowPrompt;
   const activeBlenderPrompt = shot.compiledBlenderPrompt;
+  const clipSpokenWordCap = shot.flowMode === 'VEO_31_8S_EXTEND' ? 14 : 30;
+  const primaryDialogueLine = shot.dialogueLines[0];
+
+  const openInlineDialogueEditor = () => {
+    const first = shot.dialogueLines[0];
+    setInlineDelivery(first ? first.deliveryType : 'onscreen');
+    setInlineSpeaker(
+      first?.speaker ??
+        shot.speakerDisplayName ??
+        shot.characterIngredient?.label.split('—')[0]?.trim() ??
+        roadmap.characterIngredients[0]?.label.split('—')[0]?.trim() ??
+        'Freddie Flores',
+    );
+    setInlineParenthetical(first?.parenthetical ?? '');
+    setInlineText(
+      first?.text ??
+        shot.sanitizedSpokenDialogue ??
+        shot.voiceoverEditorialLine ??
+        '',
+    );
+    setIsEditingDialogue(true);
+  };
+
+  const handleSaveInlineDialogue = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveShotDialogueLines) {
+      setIsEditingDialogue(false);
+      return;
+    }
+    if (inlineDelivery === 'silent' || !inlineText.trim()) {
+      onSaveShotDialogueLines(shot.shotId, []);
+      setIsEditingDialogue(false);
+      return;
+    }
+    const cleanSpk = inlineSpeaker.trim() || 'Character';
+    const matchedChar = roadmap.characterIngredients.find((c) =>
+      c.label.toLowerCase().startsWith(cleanSpk.split(/\s+/)[0]?.toLowerCase() ?? ''),
+    );
+    onSaveShotDialogueLines(shot.shotId, [
+      {
+        id: `${shot.shotId}-inline-1`,
+        speaker: cleanSpk,
+        speakerHandle: matchedChar?.handle ?? shot.characterIngredient?.handle,
+        parenthetical: inlineParenthetical.trim() || undefined,
+        text: inlineText.trim(),
+        deliveryType: inlineDelivery,
+      },
+    ]);
+    setIsEditingDialogue(false);
+  };
+
+  const inlineLiveCleanWords = useMemo(
+    () => countWords(sanitizeQuoteFreeDialogue(inlineText).cleaned),
+    [inlineText],
+  );
 
   const parsedSlots = useMemo(
     () => parseFiveSlotPromptLines(activePrimaryPrompt),
@@ -280,11 +357,15 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const isCollapsedCompleted = isCompleted && compactWhenCompleted && !expandedWhenCompact;
 
   const audioRoutingShort =
-    shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && shot.sanitizedSpokenDialogue
+    shot.deliveryType === 'onscreen'
       ? `A1 Lip-Sync (${shot.speakerDisplayName ?? 'Speaker'})`
-      : shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine
-        ? 'A2 Voiceover'
-        : 'A3 Room Tone';
+      : shot.deliveryType === 'offscreen_os'
+        ? `A1 Off-Screen O.S. (${shot.speakerDisplayName ?? 'Speaker'})`
+        : shot.deliveryType === 'voiceover_vo'
+          ? shot.voFlowMode === 'scratch_flow'
+            ? 'A2 Scratch V.O. in Flow'
+            : 'A2 NLE V.O. (Silent Lips)'
+          : 'A3 Silent Foley';
 
   const cameraSlot = parsedSlots.find((s) => s.slotLabel.startsWith('CAMERA'));
   const actionSlot = parsedSlots.find((s) => s.slotLabel.startsWith('ACTION'));
@@ -500,35 +581,193 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
         </div>
       )}
 
-      {/* Premiere A2 Voiceover Strip (only when active) */}
-      {shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine && (
-        <div className="px-4 py-2 bg-amber-950/30 border-b border-[#252830] text-xs text-amber-100/95 flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0 break-words">
-            <span className="font-semibold text-amber-300">
-              A2 Voiceover ({shot.voiceoverSpeakerName ?? 'Freddie Flores'}):
-            </span>{' '}
-            {shot.voiceoverEditorialLine}
+      {/* Universal Visible & Inline-Editable Dialogue / (O.S.) / (V.O.) / Silent Foley Strip */}
+      <div
+        data-testid={`shot-dialogue-strip-${shot.shotId}`}
+        className={`px-4 py-2 border-b border-[#252830] text-xs ${
+          shot.deliveryType === 'voiceover_vo'
+            ? 'bg-amber-950/25'
+            : shot.deliveryType === 'onscreen' || shot.deliveryType === 'offscreen_os'
+              ? 'bg-indigo-950/25'
+              : 'bg-[#11131a]'
+        }`}
+      >
+        {!isEditingDialogue ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-[3px] font-mono text-[10.5px] font-semibold shrink-0 ${
+                  shot.deliveryType === 'onscreen'
+                    ? 'bg-[#2d81ff]/20 text-[#93c5fd] border border-[#2d81ff]/40'
+                    : shot.deliveryType === 'offscreen_os'
+                      ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                      : shot.deliveryType === 'voiceover_vo'
+                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                        : 'bg-slate-800/80 text-slate-300 border border-slate-700'
+                }`}
+              >
+                {shot.deliveryType === 'onscreen'
+                  ? 'LIP-SYNC'
+                  : shot.deliveryType === 'offscreen_os'
+                    ? 'O.S.'
+                    : shot.deliveryType === 'voiceover_vo'
+                      ? shot.voFlowMode === 'scratch_flow'
+                        ? 'SCRATCH V.O.'
+                        : 'NLE V.O.'
+                      : 'SILENT'}
+              </span>
+
+              {primaryDialogueLine ? (
+                <div className="min-w-0 break-words text-slate-100">
+                  {primaryDialogueLine.speakerHandle && (
+                    <span className="font-mono font-semibold text-[#60a5fa]">
+                      {primaryDialogueLine.speakerHandle}{' '}
+                    </span>
+                  )}
+                  <span className="font-semibold text-amber-200">
+                    {primaryDialogueLine.speaker}
+                    {primaryDialogueLine.parenthetical
+                      ? ` (${primaryDialogueLine.parenthetical})`
+                      : ''}
+                    :
+                  </span>{' '}
+                  <span>{primaryDialogueLine.text}</span>
+                </div>
+              ) : (
+                <span className="text-slate-400">
+                  Closed silent lips · concrete action-tied diegetic foley only (no spoken words)
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {primaryDialogueLine && (
+                <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[3px] border border-[#2a2d36] bg-[#101218] text-slate-300 tabular-nums">
+                  {countWords(primaryDialogueLine.text)}/{clipSpokenWordCap}w · 1.0x
+                </span>
+              )}
+              {shot.hasDialogueEdits && onResetShotDialogueLines && (
+                <button
+                  type="button"
+                  onClick={() => onResetShotDialogueLines(shot.shotId)}
+                  className="h-6 px-2 text-[11px] font-medium rounded-[3px] border border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition-colors"
+                >
+                  Reset
+                </button>
+              )}
+              {onSaveShotDialogueLines && (
+                <button
+                  type="button"
+                  onClick={openInlineDialogueEditor}
+                  aria-label={`Edit dialogue or V.O. for ${shot.shotId}`}
+                  className="h-6 px-2 text-[11px] font-medium rounded-[3px] border border-[#2c303a] bg-[#1e1f22] text-slate-200 hover:bg-[#252830] hover:text-white transition-colors"
+                >
+                  {primaryDialogueLine ? 'Edit Line' : '+ Add Line'}
+                </button>
+              )}
+            </div>
           </div>
-          <span className="font-mono text-[11px] text-amber-300/80 shrink-0">
-            Mouth closed in Flow
-          </span>
-        </div>
-      )}
+        ) : (
+          <form onSubmit={handleSaveInlineDialogue} className="space-y-2 py-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="block text-[11px] text-slate-300">
+                <span className="text-slate-400">Delivery State</span>
+                <select
+                  aria-label={`Dialogue delivery type for ${shot.shotId}`}
+                  value={inlineDelivery}
+                  onChange={(e) =>
+                    setInlineDelivery(e.target.value as DialogueDeliveryType)
+                  }
+                  className="mt-0.5 w-full h-7 px-2 text-xs bg-[#101218] border border-[#2c303a] rounded-[3px] text-slate-100"
+                >
+                  <option value="onscreen">Onscreen Lip-Sync (1.0x)</option>
+                  <option value="offscreen_os">Off-Screen (O.S.) — Listener Closed Lips</option>
+                  <option value="voiceover_vo">Voiceover (V.O.) — Closed Lips Onscreen</option>
+                  <option value="silent">Silent (Action Foley Only)</option>
+                </select>
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <span className="text-slate-400">Speaker Name</span>
+                <input
+                  type="text"
+                  aria-label={`Speaker name for ${shot.shotId}`}
+                  value={inlineSpeaker}
+                  onChange={(e) => setInlineSpeaker(e.target.value)}
+                  disabled={inlineDelivery === 'silent'}
+                  className="mt-0.5 w-full h-7 px-2 text-xs bg-[#101218] border border-[#2c303a] rounded-[3px] text-slate-100 disabled:opacity-40"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <span className="text-slate-400">Vocal Tone / Parenthetical</span>
+                <input
+                  type="text"
+                  aria-label={`Vocal tone for ${shot.shotId}`}
+                  placeholder="calm natural"
+                  value={inlineParenthetical}
+                  onChange={(e) => setInlineParenthetical(e.target.value)}
+                  disabled={inlineDelivery === 'silent'}
+                  className="mt-0.5 w-full h-7 px-2 text-xs bg-[#101218] border border-[#2c303a] rounded-[3px] text-slate-100 disabled:opacity-40"
+                />
+              </label>
+            </div>
+
+            {inlineDelivery !== 'silent' && (
+              <div>
+                <textarea
+                  rows={2}
+                  aria-label={`Spoken dialogue or V.O. text for ${shot.shotId}`}
+                  value={inlineText}
+                  onChange={(e) => setInlineText(e.target.value)}
+                  placeholder="Enter exact spoken or V.O. words (quotes and contractions auto-sanitize for Flow)..."
+                  className="w-full p-2 text-xs bg-[#101218] border border-[#2c303a] rounded-[3px] text-slate-100 focus:outline-none focus:border-[#2d81ff]"
+                />
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span className="font-mono tabular-nums">
+                    {inlineLiveCleanWords}/{clipSpokenWordCap}w post-contraction ·{' '}
+                    {inlineLiveCleanWords > clipSpokenWordCap
+                      ? `Auto-splits cleanly into ${Math.ceil(inlineLiveCleanWords / clipSpokenWordCap)} sequential 1.0x shots on save`
+                      : 'Fits single 1.0x clip cleanly'}
+                  </span>
+                  <span>Zero quotes in Flow AUDIO (prevents burned-in subtitles)</span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIsEditingDialogue(false)}
+                className="h-7 px-2.5 text-xs font-medium rounded-[3px] border border-[#2c303a] bg-[#1e1f22] text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-7 px-3 text-xs font-semibold rounded-[3px] bg-[#2d81ff] text-white hover:bg-[#3b8bff]"
+              >
+                Save Line
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       {/* Calm 2-Column Studio Body: Left (@Ingredients + 24fps Select) | Right (Action Beat + Expandable 5-Slot Prompt) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#252830] min-w-0">
-        {/* Left Column: @Ingredients & 24fps Select Strip */}
+        {/* Left Column: @Ingredients Image Plates & 24fps Select Strip */}
         <div className="lg:col-span-4 p-3.5 sm:px-4 space-y-3 bg-[#101218] min-w-0 flex flex-col justify-between">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span className="font-medium text-slate-300">@Ingredients</span>
+              <span className="font-medium text-slate-300">@Ingredients · Image Plates</span>
               <span className="font-mono tabular-nums">{shot.totalIngredientCount}/3</span>
             </div>
 
             <div className="space-y-1.5">
               {shot.characterIngredient ? (
                 <div
-                  title={`${shot.characterIngredient.pdfName} · Page ${shot.characterIngredient.pdfPage}`}
+                  title={`Attach Image Plate: ${handleToImagePlateFilename(shot.characterIngredient.handle)}`}
                   className="space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -546,8 +785,8 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
                         ? `Copied ${shot.characterIngredient.handle}`
                         : shot.characterIngredient.handle}
                     </button>
-                    <span className="text-[11px] font-mono text-amber-300/80 tabular-nums shrink-0">
-                      p.{shot.characterIngredient.pdfPage}
+                    <span className="text-[10.5px] font-mono text-emerald-300/85 truncate max-w-[125px] shrink-0">
+                      {handleToImagePlateFilename(shot.characterIngredient.handle)}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 truncate">
@@ -555,13 +794,13 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
                   </p>
                 </div>
               ) : (
-                <p className="text-[11px] text-slate-500">No character sheet (POV / plate)</p>
+                <p className="text-[11px] text-slate-500">No character plate (POV / room plate)</p>
               )}
 
               {shot.sceneIngredients.map((sIng) => (
                 <div
                   key={sIng.handle}
-                  title={`${sIng.pdfName} · Page ${sIng.pdfPage}`}
+                  title={`Attach Image Plate: ${handleToImagePlateFilename(sIng.handle)}`}
                   className="space-y-0.5 pt-1 border-t border-[#1e212a]"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -572,8 +811,8 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
                     >
                       {copiedKey === sIng.handle ? `Copied ${sIng.handle}` : sIng.handle}
                     </button>
-                    <span className="text-[11px] font-mono text-amber-300/80 tabular-nums shrink-0">
-                      p.{sIng.pdfPage}
+                    <span className="text-[10.5px] font-mono text-emerald-300/85 truncate max-w-[125px] shrink-0">
+                      {handleToImagePlateFilename(sIng.handle)}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 truncate">{sIng.label}</p>

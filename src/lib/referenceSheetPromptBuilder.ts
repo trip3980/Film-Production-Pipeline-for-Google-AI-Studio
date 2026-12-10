@@ -1937,10 +1937,10 @@ export function buildCharacterPromptFromBubbles(
 
   const subjectBadgeText =
     draft.subjectType === 'animal'
-      ? 'Animal / Pet Companion Reference Sheet'
+      ? 'Animal / Pet Companion Reference Sheet + Flow Image Plates (.png / .jpg)'
       : draft.subjectType === 'prop'
-        ? 'Creature / Animated Toy Reference Sheet'
-        : 'Character Reference Sheet PDF';
+        ? 'Creature / Animated Toy Reference Sheet + Flow Image Plates (.png / .jpg)'
+        : 'Character Reference Sheet + Flow Image Plates (.png / .jpg)';
 
   const previewLines: PromptPreviewLine[] = [
     lineSegments('char-h1', [
@@ -1974,6 +1974,12 @@ export function buildCharacterPromptFromBubbles(
         },
       },
       { kind: 'text', text: `** · Visual Aesthetic: **${styleSpec.shortTag}**` },
+    ]),
+    lineSegments('char-flow-plate-rule', [
+      {
+        kind: 'text',
+        text: `Google Flow Ingredient Output: Export each #FAF5E8 turnaround & expression pass as an individual **.png / .jpg / .webp Reference Image Plate** (e.g., \`${draft.handle.replace(/^@+/, '')}.png\`) — Google Flow accepts image plates only, never .pdf files.`,
+      },
     ]),
     lineSegments('char-meta-2', [
       {
@@ -2498,7 +2504,7 @@ export function buildScenePromptFromBubbles(
     lineSegments('sc-h1', [
       {
         kind: 'text',
-        text: '# Gemini Chat Production Brief — Scene, 360° 4-Wall & Prop Reference Sheet PDF (',
+        text: '# Gemini Chat Production Brief — Scene, 360° 4-Wall & Prop Reference Image Plates (.png / .jpg) + Sheet (',
       },
       {
         kind: 'slot',
@@ -2540,6 +2546,12 @@ export function buildScenePromptFromBubbles(
         },
       },
       { kind: 'text', text: `\`** · Visual Aesthetic: **${styleSpec.shortTag}**` },
+    ]),
+    lineSegments('sc-flow-plate-rule', [
+      {
+        kind: 'text',
+        text: `Google Flow Ingredient Output: Save each 360° 4-wall composite & isolated prop pass as an individual **.png / .jpg / .webp Reference Image Plate** (e.g., \`${draft.handle.replace(/^@+/, '')}.png\`) — Google Flow accepts image plates only, never .pdf files.`,
+      },
     ]),
     lineSegments('sc-meta-2', [
       {

@@ -137,9 +137,22 @@ export function buildEditorialCompositionModel(params: {
           ? 'dialogue.vo'
           : 'effects.roomtone';
 
-    const hasVo = Boolean(shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine);
-    const voSpeakerLabel = `${shot.voiceoverSpeakerName ?? 'Freddie Flores'} (V.O.)`;
-    const voiceoverCueLabel = hasVo ? `${voSpeakerLabel}: ${shot.voiceoverEditorialLine}` : null;
+    const isVoClip =
+      shot.deliveryType === 'voiceover_vo' ||
+      shot.closedMouthOnVoiceover ||
+      shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
+    const voLineText =
+      shot.voiceoverEditorialLine ??
+      (isVoClip ? shot.dialogueLines[0]?.text ?? null : null);
+    const hasVo = Boolean(isVoClip && voLineText);
+    const voSpeakerRaw = (
+      shot.voiceoverSpeakerName ??
+      shot.dialogueLines[0]?.speaker ??
+      'Freddie Flores'
+    ).toUpperCase();
+    const voiceoverCueLabel = hasVo
+      ? `[NLE V.O. GUIDE TRACK — ${voSpeakerRaw} (V.O.)]: ${voLineText}`
+      : null;
 
     return {
       index: idx,
@@ -269,7 +282,7 @@ function renderXmemlVideoClipItem(
   const voMarkerXml = hasVoPlaceholder
     ? `\n            <marker>
               <name>${escapeXmlSafe(`${voSpeakerLabel} [Premiere A2]`)}</name>
-              <comment>${escapeXmlSafe(shot.voiceoverEditorialLine!)}</comment>
+              <comment>${escapeXmlSafe(ev.voiceoverCueLabel!)}</comment>
               <in>${ev.inFrame}</in>
               <out>${ev.outFrame}</out>
             </marker>`
@@ -321,7 +334,7 @@ function renderXmemlAudioClipItem(
             </comments>
             <marker>
               <name>${escapeXmlSafe(`${voSpeakerLabel} [A2 Voiceover]`)}</name>
-              <comment>${escapeXmlSafe(shot.voiceoverEditorialLine!)}</comment>
+              <comment>${escapeXmlSafe(ev.voiceoverCueLabel!)}</comment>
               <in>${ev.inFrame}</in>
               <out>${ev.outFrame}</out>
             </marker>`
@@ -581,7 +594,7 @@ export function exportCompositionToAppleFcpxml(model: EditorialCompositionModel)
       const clipTitle = `${ev.shot.shotId} — ${ev.shot.title}`;
       const noteText = `[${ev.shot.shotPurpose}] ${ev.shot.allHandles.join(' ')} | ${ev.shot.lensMm} ${ev.shot.shotScaleLabel} | Handles -${ev.shot.handleHeadFrames24}f/+${ev.shot.handleTailFrames24}f`;
       const markerXml = ev.voiceoverCueLabel
-        ? `\n                        <marker start="${startStr}" duration="${durStr}" value="${escapeXmlSafe(`${ev.shot.voiceoverSpeakerName ?? 'Freddie Flores'} (V.O.) [A2]: ${ev.shot.voiceoverEditorialLine}`)}"/>`
+        ? `\n                        <marker start="${startStr}" duration="${durStr}" value="${escapeXmlSafe(ev.voiceoverCueLabel)}"/>`
         : '';
 
       if (ev.videoTrack === 'V2') {
@@ -664,7 +677,7 @@ function buildOtioTrackChildren(
             OTIO_SCHEMA: 'Marker.2',
             name: `${ev.shot.voiceoverSpeakerName ?? 'Freddie Flores'} (V.O.) [A2]`,
             color: 'AMBER',
-            comment: ev.shot.voiceoverEditorialLine ?? '',
+            comment: ev.voiceoverCueLabel,
             marked_range: makeOtioTimeRange(ev.inFrame, ev.durationFrames),
             metadata: { audioRole: 'dialogue.vo' },
           },

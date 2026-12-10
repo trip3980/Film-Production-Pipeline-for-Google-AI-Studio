@@ -323,6 +323,15 @@ export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[
       if (rawProj.shotBubbleDirtyByShotId && typeof rawProj.shotBubbleDirtyByShotId === 'object') {
         baseGold.shotBubbleDirtyByShotId = deepCloneJson(rawProj.shotBubbleDirtyByShotId);
       }
+      if (rawProj.voFlowMode === 'nle_track' || rawProj.voFlowMode === 'scratch_flow') {
+        baseGold.voFlowMode = rawProj.voFlowMode;
+      }
+      if (rawProj.shotDialogueByShotId && typeof rawProj.shotDialogueByShotId === 'object') {
+        baseGold.shotDialogueByShotId = deepCloneJson(rawProj.shotDialogueByShotId);
+      }
+      if (rawProj.shotDialogueDirtyByShotId && typeof rawProj.shotDialogueDirtyByShotId === 'object') {
+        baseGold.shotDialogueDirtyByShotId = deepCloneJson(rawProj.shotDialogueDirtyByShotId);
+      }
       if (Array.isArray(rawProj.customTriggerProps) && rawProj.customTriggerProps.length > 0) {
         baseGold.customTriggerProps = deepCloneJson(rawProj.customTriggerProps);
       }

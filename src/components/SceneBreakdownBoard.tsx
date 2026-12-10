@@ -27,6 +27,7 @@ import {
   getDefaultIngredientBlobDriver,
 } from '../lib/studioSettingsStore';
 import type { ProjectPack } from '../types/projectPack';
+import { handleToImagePlateFilename } from '../services/dualPromptCompiler';
 import { copyTextSafe } from '../utils/exportSafe';
 
 interface SceneBreakdownBoardProps {
@@ -63,6 +64,7 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
   >({});
   const [isIngesting, setIsIngesting] = useState(false);
   const [ingestStatus, setIngestStatus] = useState<string | null>(null);
+  const [pdfWarningBanner, setPdfWarningBanner] = useState<string | null>(null);
   const [copiedHandle, setCopiedHandle] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -141,14 +143,33 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
 
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
+    const rawFiles = Array.from(fileList);
+    const hasPdf = rawFiles.some(
+      (f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf',
+    );
+    const files = rawFiles.filter(
+      (f) => !f.name.toLowerCase().endsWith('.pdf') && f.type !== 'application/pdf',
+    );
+    if (hasPdf) {
+      setPdfWarningBanner(
+        'Google Flow only accepts image files (.png, .jpg, .webp) as Ingredients — select your converted PNG/JPG reference sheet plates.',
+      );
+    } else {
+      setPdfWarningBanner(null);
+    }
+    if (files.length === 0) {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
 
     ingestAbortRef.current?.abort();
     const controller = new AbortController();
     ingestAbortRef.current = controller;
 
     setIsIngesting(true);
-    setIngestStatus(`Processing 1/${files.length} reference file(s)...`);
+    setIngestStatus(`Binding 1/${files.length} reference image plate(s)...`);
 
     try {
       const summary = await ingestSingleOrBatchIngredients({
@@ -246,12 +267,12 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
       <div className="px-4 py-3 border-b border-[#252830] flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 id="scene-breakdown-heading" className="text-sm font-semibold text-slate-100">
-            @Ingredients &amp; Reference Sheets · {scenePackage.sceneCode}
+            @Ingredients &amp; Reference Image Plates · {scenePackage.sceneCode}
           </h2>
           <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-            {attachedInActiveSceneCount}/{scenePackage.activeIngredientsUsed.length} attached ·{' '}
+            {attachedInActiveSceneCount}/{scenePackage.activeIngredientsUsed.length} image plates attached ·{' '}
             {breakdown.characters.length} characters · {breakdown.locations.length} rooms ·{' '}
-            {breakdown.propsVehiclesPets.length} props
+            {breakdown.propsVehiclesPets.length} props &amp; pets
           </p>
         </div>
 
@@ -289,13 +310,30 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
         }}
         className="px-4 py-2.5 bg-[#101218] border-b border-[#252830] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
       >
-        <div className="space-y-0.5 min-w-0 flex-1">
+        <div className="space-y-1 min-w-0 flex-1">
           <p className="text-xs text-slate-300">
-            Drop <span className="font-mono text-[#60a5fa]">.pdf</span>,{' '}
-            <span className="font-mono text-[#60a5fa]">.png</span>, or{' '}
-            <span className="font-mono text-[#60a5fa]">.jpg</span> sheets to slice &amp; wire
-            across scenes 1–{project.scenes.length}.
+            Drop <span className="font-mono text-[#60a5fa]">.png</span>,{' '}
+            <span className="font-mono text-[#60a5fa]">.jpg</span>, or{' '}
+            <span className="font-mono text-[#60a5fa]">.webp</span> Reference Image Plates to bind
+            directly to <span className="font-mono text-slate-200">@Handles</span> across scenes 1–
+            {project.scenes.length} (Google Flow accepts image files only, never PDFs).
           </p>
+          {pdfWarningBanner && (
+            <div
+              role="alert"
+              data-testid="pdf-flow-image-only-banner"
+              className="px-2.5 py-1.5 rounded-[4px] border border-amber-400/45 bg-amber-950/45 text-xs font-medium text-amber-200 flex items-center justify-between gap-2"
+            >
+              <span>{pdfWarningBanner}</span>
+              <button
+                type="button"
+                onClick={() => setPdfWarningBanner(null)}
+                className="text-[11px] font-semibold text-amber-300 hover:text-white shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {ingestStatus && (
             <p
               role="status"
@@ -312,7 +350,7 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
             ref={fileInputRef}
             id="batch-ingredients-upload"
             type="file"
-            accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
+            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
             multiple
             onChange={(e) => void handleFilesSelected(e.target.files)}
             className="sr-only"
@@ -324,7 +362,7 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
             className="inline-flex h-7 items-center gap-1.5 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] disabled:opacity-50 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
           >
             <FileUp aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>{isIngesting ? 'Slicing…' : '+ Upload Sheets'}</span>
+            <span>{isIngesting ? 'Binding…' : '+ Upload Image Plates'}</span>
           </button>
 
           {attachedInActiveSceneCount > 0 && (
@@ -334,7 +372,7 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
               className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2c303a] rounded-[3px] transition-colors whitespace-nowrap shrink-0 tabular-nums"
             >
               <Download aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
-              <span>Export ZIP ({attachedInActiveSceneCount})</span>
+              <span>Export Plates ZIP ({attachedInActiveSceneCount})</span>
             </button>
           )}
         </div>
@@ -441,13 +479,13 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             className="w-20 h-12 object-cover rounded border border-slate-700 bg-slate-950 shrink-0"
                           />
                         ) : (
-                          <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex flex-col items-center justify-center text-[11px] font-mono text-amber-300/90 shrink-0 tabular-nums">
-                            <span>p. {charItem.pdfPage}</span>
+                          <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex flex-col items-center justify-center text-[10.5px] font-mono text-emerald-300/90 shrink-0 px-1 text-center">
+                            <span>PNG Plate</span>
                           </div>
                         )}
 
                         <div
-                          title={`${charItem.pdfName} · Page ${charItem.pdfPage} · ${charItem.lookId}`}
+                          title={`Image Plate: ${handleToImagePlateFilename(charItem.handle)} · ${charItem.lookId}`}
                           className="min-w-0 space-y-0.5"
                         >
                           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -561,13 +599,13 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                           className="w-20 h-12 object-cover rounded border border-slate-700 bg-slate-950 shrink-0"
                         />
                       ) : (
-                        <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex items-center justify-center text-[11px] font-mono text-amber-300/90 shrink-0 tabular-nums">
-                          p. {locItem.pdfPage}
+                        <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex items-center justify-center text-[10.5px] font-mono text-emerald-300/90 shrink-0 px-1 text-center">
+                          PNG Plate
                         </div>
                       )}
 
                       <div
-                        title={`${locItem.refId} · ${locItem.pdfName} · Page ${locItem.pdfPage}`}
+                        title={`Image Plate: ${handleToImagePlateFilename(locItem.handle)} · ${locItem.refId}`}
                         className="min-w-0 space-y-0.5"
                       >
                         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -684,13 +722,13 @@ export const SceneBreakdownBoard: React.FC<SceneBreakdownBoardProps> = ({
                             className="w-20 h-12 object-cover rounded border border-slate-700 bg-slate-950 shrink-0"
                           />
                         ) : (
-                          <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex items-center justify-center text-[11px] font-mono text-amber-300/90 shrink-0 tabular-nums">
-                            p. {propItem.pdfPage}
+                          <div className="w-20 h-12 rounded border border-slate-800 bg-slate-950/90 flex items-center justify-center text-[10.5px] font-mono text-emerald-300/90 shrink-0 px-1 text-center">
+                            PNG Plate
                           </div>
                         )}
 
                         <div
-                          title={`${propItem.refId} · ${propItem.pdfName} · Page ${propItem.pdfPage}`}
+                          title={`Image Plate: ${handleToImagePlateFilename(propItem.handle)} · ${propItem.refId}`}
                           className="min-w-0 space-y-0.5"
                         >
                           <div className="flex flex-wrap items-center gap-2 text-xs">

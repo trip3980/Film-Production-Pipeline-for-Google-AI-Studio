@@ -23,6 +23,19 @@ export type BlenderCameraRigMode =
   | 'handheld_phone_track'
   | 'dolly_pan_track';
 
+export type DialogueDeliveryType = 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'silent';
+
+export type VoiceoverFlowMode = 'nle_track' | 'scratch_flow';
+
+export interface ShotDialogueLine {
+  id: string;
+  speaker: string;
+  speakerHandle?: `@${string}`;
+  parenthetical?: string;
+  text: string;
+  deliveryType: Exclude<DialogueDeliveryType, 'silent'>;
+}
+
 export interface PromptBubble {
   id: string;
   category: BubbleCategoryId;

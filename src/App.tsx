@@ -89,9 +89,11 @@ import {
 import { getPhysicalSceneState } from './lib/filmLanguageTriggers';
 import {
   type FlowGenerationMode,
-  compileCombinedSceneFlowPrompt,
+  compileDeduplicatedSceneBlenderPacket,
+  compileDeduplicatedSceneFlowPacket,
   compileProjectFlowSummary,
   compileProjectSceneFlowPackage,
+  compileStandaloneSceneFlowQueueList,
   exportSceneFlowJson,
   exportSceneFlowMarkdown,
 } from './lib/googleFlowCompiler';
@@ -118,10 +120,17 @@ import {
   exportFullStudioBackupJson,
   restoreFullStudioBackupJson,
 } from './lib/studioSettingsStore';
-import { buildSceneBlenderBlockoutPyScript } from './services/dualPromptCompiler';
+import {
+  type SixShotBatchRange,
+  buildSceneBlenderBlockoutPyScript,
+} from './services/dualPromptCompiler';
 import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
 import type { ProjectPack } from './types/projectPack';
-import type { PromptBubble } from './types/promptBubbles';
+import type {
+  PromptBubble,
+  ShotDialogueLine,
+  VoiceoverFlowMode,
+} from './types/promptBubbles';
 import { AddShotPromptModal } from './components/AddShotPromptModal';
 import type { BubbleEditScope } from './components/bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
@@ -229,7 +238,9 @@ export function App(): React.ReactElement {
   const [showRemainingOnly, setShowRemainingOnly] = useState<boolean>(false);
   const [compactRenderedShots, setCompactRenderedShots] = useState<boolean>(false);
   const [copiedCombinedScene, setCopiedCombinedScene] = useState<boolean>(false);
+  const [copiedQueueList, setCopiedQueueList] = useState<boolean>(false);
   const [copiedCombinedBlenderScene, setCopiedCombinedBlenderScene] = useState<boolean>(false);
+  const [copiedBatchKey, setCopiedBatchKey] = useState<string | null>(null);
   const [studioStatusBanner, setStudioStatusBanner] = useState<string | null>(null);
   const [crashRecoveryBanner, setCrashRecoveryBanner] = useState<string | null>(null);
   const [lastAutoSaveTimeLabel, setLastAutoSaveTimeLabel] = useState<string>('Auto-Save Ready');
@@ -818,7 +829,10 @@ export function App(): React.ReactElement {
           return false;
         }
         if (q) {
-          const haystack = `${shot.shotId} ${shot.dailyFilename} ${shot.title} ${shot.shotPurpose} ${shot.triggerLabel} ${shot.lensMm} ${shot.allHandles.join(' ')} ${shot.flowPrompt} ${shot.voiceoverEditorialLine ?? ''}`.toLowerCase();
+          const dialogueText = shot.dialogueLines
+            .map((l) => `${l.speaker} ${l.speakerHandle ?? ''} ${l.text}`)
+            .join(' ');
+          const haystack = `${shot.shotId} ${shot.dailyFilename} ${shot.title} ${shot.shotPurpose} ${shot.triggerLabel} ${shot.lensMm} ${shot.allHandles.join(' ')} ${shot.flowPrompt} ${shot.voiceoverEditorialLine ?? ''} ${dialogueText}`.toLowerCase();
           return haystack.includes(q);
         }
         return true;
@@ -837,30 +851,97 @@ export function App(): React.ReactElement {
     [activeScenePackage.shots, completedShotIds],
   );
 
-  // Combined Whole-Scene Prompt Text (always reflects custom added/edited shots live)
-  const combinedScenePromptText = useMemo(
-    () =>
-      compileCombinedSceneFlowPrompt(activeScenePackage, clampedSelectedSceneNumber, {
-        flowMode,
-        projectTitle: activeProject.projectTitle,
-      }),
-    [activeScenePackage, clampedSelectedSceneNumber, flowMode, activeProject.projectTitle],
-  );
-
   const handleCopyEntireSceneAsOnePrompt = async () => {
-    const ok = await copyTextSafe(combinedScenePromptText);
+    const packet = compileDeduplicatedSceneFlowPacket(activeScenePackage);
+    const ok = await copyTextSafe(packet);
     setCopiedCombinedScene(ok);
     if (ok) {
       window.setTimeout(() => setCopiedCombinedScene(false), 2000);
     }
   };
 
+  const handleCopyStandaloneFlowQueueList = async () => {
+    const queueText = compileStandaloneSceneFlowQueueList(activeScenePackage);
+    const ok = await copyTextSafe(queueText);
+    setCopiedQueueList(ok);
+    if (ok) {
+      window.setTimeout(() => setCopiedQueueList(false), 2000);
+    }
+  };
+
   const handleCopyAllSceneBlenderPrompts = async () => {
-    const ok = await copyTextSafe(activeScenePackage.combinedBlenderScenePrompt);
+    const packet = compileDeduplicatedSceneBlenderPacket(activeScenePackage);
+    const ok = await copyTextSafe(packet);
     setCopiedCombinedBlenderScene(ok);
     if (ok) {
       window.setTimeout(() => setCopiedCombinedBlenderScene(false), 2000);
     }
+  };
+
+  const handleCopyFlowSixShotBatch = async (batch: SixShotBatchRange) => {
+    const packet = compileDeduplicatedSceneFlowPacket(activeScenePackage, batch);
+    const ok = await copyTextSafe(packet);
+    const key = `flow_${batch.batchIndex}`;
+    if (ok) {
+      setCopiedBatchKey(key);
+      window.setTimeout(() => {
+        setCopiedBatchKey((cur) => (cur === key ? null : cur));
+      }, 1800);
+    }
+  };
+
+  const handleCopyBlenderSixShotBatch = async (batch: SixShotBatchRange) => {
+    const packet = compileDeduplicatedSceneBlenderPacket(activeScenePackage, batch);
+    const ok = await copyTextSafe(packet);
+    const key = `blender_${batch.batchIndex}`;
+    if (ok) {
+      setCopiedBatchKey(key);
+      window.setTimeout(() => {
+        setCopiedBatchKey((cur) => (cur === key ? null : cur));
+      }, 1800);
+    }
+  };
+
+  const handleSetVoFlowMode = (nextMode: VoiceoverFlowMode) => {
+    const currentMode: VoiceoverFlowMode = activeProject.voFlowMode ?? 'nle_track';
+    if (currentMode === nextMode) return;
+    updateActiveProject(
+      nextMode === 'scratch_flow'
+        ? 'Switched V.O. Mode → Speak Scratch V.O. in Flow'
+        : 'Switched V.O. Mode → NLE V.O. Track (Silent Lips)',
+      (proj) => ({
+        ...proj,
+        voFlowMode: nextMode,
+      }),
+    );
+  };
+
+  const handleSaveShotDialogueLines = (shotId: string, lines: ShotDialogueLine[]) => {
+    updateActiveProject(`Updated Dialogue / V.O. (${shotId})`, (proj) => ({
+      ...proj,
+      shotDialogueByShotId: {
+        ...(proj.shotDialogueByShotId ?? {}),
+        [shotId]: lines,
+      },
+      shotDialogueDirtyByShotId: {
+        ...(proj.shotDialogueDirtyByShotId ?? {}),
+        [shotId]: true,
+      },
+    }));
+  };
+
+  const handleResetShotDialogueLines = (shotId: string) => {
+    updateActiveProject(`Reset ${shotId} to Canonical Screenplay Dialogue`, (proj) => {
+      const nextMap = { ...(proj.shotDialogueByShotId ?? {}) };
+      const nextDirty = { ...(proj.shotDialogueDirtyByShotId ?? {}) };
+      delete nextMap[shotId];
+      delete nextDirty[shotId];
+      return {
+        ...proj,
+        shotDialogueByShotId: nextMap,
+        shotDialogueDirtyByShotId: nextDirty,
+      };
+    });
   };
 
   const handleDownloadBlenderBlockoutPy = () => {
@@ -1817,9 +1898,22 @@ export function App(): React.ReactElement {
 
   const handleIngestFilesFromSidebar = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    const allFiles = Array.from(fileList);
+    const pdfDropped = allFiles.some(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+    );
+    const imageFiles = allFiles.filter(
+      (f) => f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf'),
+    );
+    if (pdfDropped && imageFiles.length === 0) {
+      setStudioStatusBanner(
+        'Google Flow only accepts image files (.png, .jpg, .webp) as Ingredients — select your converted PNG/JPG reference sheet plates.',
+      );
+      return;
+    }
     try {
       const summary = await ingestSingleOrBatchIngredients({
-        files: Array.from(fileList),
+        files: imageFiles,
         project: activeProject,
         activeSceneNumber: clampedSelectedSceneNumber,
         renderScale: craftSettings.pdf_memory.pdfRenderScale,
@@ -1832,13 +1926,17 @@ export function App(): React.ReactElement {
         );
         commitWorkspaceMutation({
           nextProjects,
-          actionLabel: `Ingested @Ingredients (${activeScenePackage.sceneCode})`,
+          actionLabel: `Ingested @Ingredients Image Plates (${activeScenePackage.sceneCode})`,
         });
       }
-      setStudioStatusBanner(summary.statusMessage);
+      setStudioStatusBanner(
+        pdfDropped
+          ? `Skipped PDF file(s) — Google Flow only accepts image files (.png, .jpg, .webp) as Ingredients. ${summary.statusMessage}`
+          : summary.statusMessage,
+      );
     } catch (err) {
       setStudioStatusBanner(
-        err instanceof Error ? err.message : 'Unable to ingest uploaded reference sheets.',
+        err instanceof Error ? err.message : 'Unable to ingest uploaded reference image plates.',
       );
     }
   };
@@ -1869,11 +1967,11 @@ export function App(): React.ReactElement {
         }}
       />
 
-      {/* Hidden input for menu-bar Ingredients -> Upload Reference Sheets… */}
+      {/* Hidden input for menu-bar Ingredients -> Upload Image Plates (.png / .jpg / .webp)… */}
       <input
         ref={globalIngredientsInputRef}
         type="file"
-        accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp"
+        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
         multiple
         className="sr-only"
         onChange={(e) => {
@@ -2229,27 +2327,46 @@ export function App(): React.ReactElement {
               />
             </div>
 
-            {/* Clean Primary Action Bar + Workspace View Switcher */}
+            {/* Clean Primary Action Bar + 6-Shot Continuity Batches + V.O. Mode + Workspace View Switcher */}
             <div className="px-4 py-2.5 bg-[#14161c] space-y-2">
-              {/* Row 1: Side-by-Side 2D Flow + 3D Blender + Higgsfield + Add Shot */}
+              {/* Row 1: Side-by-Side Deduplicated Scene Flow Packet + Queue List + 3D Blender/Higgsfield + Add Shot */}
               <div className="flex flex-wrap items-center justify-between gap-2 max-w-full">
                 <div className="flex flex-wrap items-center gap-1.5 max-w-full">
                   <button
                     type="button"
                     onClick={() => void handleCopyEntireSceneAsOnePrompt()}
-                    aria-label="Copy Entire Scene as One Prompt"
-                    title="Copy all 2D Google Flow prompts in this scene (Cmd/Ctrl+Shift+C)"
+                    aria-label="Copy Scene Flow Packet"
+                    title="Copy deduplicated One-Per-Scene Master Continuity Lock + Lean Shot Deltas for Google Flow Agent (Cmd/Ctrl+Shift+C)"
                     className="inline-flex h-7 items-center gap-1.5 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
                     {copiedCombinedScene ? (
                       <>
                         <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-200" />
-                        <span>Copied Flow Prompts ({activeScenePackage.totalCuts})</span>
+                        <span>Copied Flow Packet ({activeScenePackage.totalCuts})</span>
                       </>
                     ) : (
                       <>
                         <Copy aria-hidden="true" className="w-3.5 h-3.5" />
-                        <span>Copy All Scene Flow Prompts</span>
+                        <span>Copy Scene Flow Packet</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyStandaloneFlowQueueList()}
+                    title="Copy standalone 5-slot self-contained prompts for direct shot-by-shot Flow Video box queuing"
+                    className="inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium text-slate-200 bg-[#1e1f22] hover:bg-[#252830] border border-[#2a2d36] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {copiedQueueList ? (
+                      <>
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Copied Queue ({activeScenePackage.totalCuts})</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa]" />
+                        <span>Queue List</span>
                       </>
                     )}
                   </button>
@@ -2257,7 +2374,7 @@ export function App(): React.ReactElement {
                   <button
                     type="button"
                     onClick={() => void handleCopyAllSceneBlenderPrompts()}
-                    title="Copy all Blender greybox + Higgsfield 3D Previz prompts for this scene"
+                    title="Copy deduplicated Master 3D Room Shell, Props & Lights + Lean 24fps Rig/Higgsfield Camera Deltas"
                     className="inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-amber-200 bg-[#1e1f22] hover:bg-[#252830] border border-amber-400/35 rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
                     {copiedCombinedBlenderScene ? (
@@ -2347,41 +2464,143 @@ export function App(): React.ReactElement {
                 </div>
               </div>
 
-              {/* Row 2: Workspace View Switcher + Reference Sheet Code Shortcuts */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#252830]/70 max-w-full">
+              {/* Automatic 6-Shot Continuity Batches Strip (rendered whenever scene has > 7 shots) */}
+              {activeScenePackage.sixShotBatches.length > 0 && (
                 <div
-                  role="tablist"
-                  aria-label="Active workspace view"
-                  className="inline-flex h-7 items-center rounded-[3px] border border-[#2a2d36] bg-[#101218] p-0.5"
+                  data-testid="six-shot-continuity-batches"
+                  className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[#252830]/70 max-w-full"
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    data-testid="workspace-tab-shots"
-                    aria-selected={activeWorkspaceView === 'SHOTS'}
-                    onClick={() => setActiveWorkspaceView('SHOTS')}
-                    className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
-                      activeWorkspaceView === 'SHOTS'
-                        ? 'bg-[#2d81ff] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                  <div className="flex flex-wrap items-center gap-1 max-w-full">
+                    <span className="text-[11px] font-medium text-slate-400 pr-1 whitespace-nowrap">
+                      6-Shot Continuity Batches:
+                    </span>
+                    {activeScenePackage.sixShotBatches.map((batch) => {
+                      const rangeLabel = `${batch.startShotNumber}–${batch.endShotNumber}`;
+                      const isFlowCopied = copiedBatchKey === `flow_${batch.batchIndex}`;
+                      return (
+                        <button
+                          key={`flow-batch-${batch.batchIndex}`}
+                          type="button"
+                          onClick={() => void handleCopyFlowSixShotBatch(batch)}
+                          title={`Copy deduplicated Google Flow Agent Master + Lean Shot Deltas for Shots ${rangeLabel}`}
+                          className="inline-flex h-6 items-center gap-1 px-2 text-[11px] font-medium text-sky-200 bg-[#182235] hover:bg-[#1f2d47] border border-[#2d81ff]/40 rounded-full transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                        >
+                          {isFlowCopied ? (
+                            <>
+                              <Check aria-hidden="true" className="w-3 h-3 text-emerald-300" />
+                              <span>Copied {rangeLabel}</span>
+                            </>
+                          ) : (
+                            <span>
+                              Flow Batch {batch.batchIndex} ({rangeLabel})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1 max-w-full">
+                    {activeScenePackage.sixShotBatches.map((batch) => {
+                      const rangeLabel = `${batch.startShotNumber}–${batch.endShotNumber}`;
+                      const isBlenderCopied = copiedBatchKey === `blender_${batch.batchIndex}`;
+                      return (
+                        <button
+                          key={`blender-batch-${batch.batchIndex}`}
+                          type="button"
+                          onClick={() => void handleCopyBlenderSixShotBatch(batch)}
+                          title={`Copy deduplicated Master 3D Room Shell + Lean 24fps Rig/Higgsfield Camera Deltas for Shots ${rangeLabel}`}
+                          className="inline-flex h-6 items-center gap-1 px-2 text-[11px] font-medium text-amber-200 bg-[#1e1f22] hover:bg-[#272932] border border-amber-400/35 rounded-full transition-colors whitespace-nowrap shrink-0 tabular-nums"
+                        >
+                          {isBlenderCopied ? (
+                            <>
+                              <Check aria-hidden="true" className="w-3 h-3 text-emerald-300" />
+                              <span>Copied 3D {rangeLabel}</span>
+                            </>
+                          ) : (
+                            <span>
+                              3D Batch {batch.batchIndex} ({rangeLabel})
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Row 2: Workspace View Switcher + 2-Way V.O. Mode Switch + Reference Sheet Code Shortcuts */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#252830]/70 max-w-full">
+                <div className="flex flex-wrap items-center gap-2 max-w-full">
+                  <div
+                    role="tablist"
+                    aria-label="Active workspace view"
+                    className="inline-flex h-7 items-center rounded-[3px] border border-[#2a2d36] bg-[#101218] p-0.5"
                   >
-                    Shot Deck ({activeScenePackage.totalCuts})
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    data-testid="workspace-tab-ingredients"
-                    aria-selected={activeWorkspaceView === 'INGREDIENTS'}
-                    onClick={() => setActiveWorkspaceView('INGREDIENTS')}
-                    className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
-                      activeWorkspaceView === 'INGREDIENTS'
-                        ? 'bg-[#2d81ff] text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="workspace-tab-shots"
+                      aria-selected={activeWorkspaceView === 'SHOTS'}
+                      onClick={() => setActiveWorkspaceView('SHOTS')}
+                      className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
+                        activeWorkspaceView === 'SHOTS'
+                          ? 'bg-[#2d81ff] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Shot Deck ({activeScenePackage.totalCuts})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="workspace-tab-ingredients"
+                      aria-selected={activeWorkspaceView === 'INGREDIENTS'}
+                      onClick={() => setActiveWorkspaceView('INGREDIENTS')}
+                      className={`h-6 px-2.5 text-xs font-medium rounded-[2px] whitespace-nowrap tabular-nums ${
+                        activeWorkspaceView === 'INGREDIENTS'
+                          ? 'bg-[#2d81ff] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Ingredients &amp; Plates ({activeScenePackage.activeIngredientsUsed.length})
+                    </button>
+                  </div>
+
+                  {/* 2-Way V.O. Mode Pill Switch */}
+                  <div
+                    role="group"
+                    aria-label="Voiceover compilation mode"
+                    data-testid="vo-flow-mode-switch"
+                    className="inline-flex h-7 items-center rounded-[3px] border border-[#2a2d36] bg-[#101218] p-0.5"
                   >
-                    Ingredients &amp; Sheets ({activeScenePackage.activeIngredientsUsed.length})
-                  </button>
+                    <button
+                      type="button"
+                      aria-pressed={(activeProject.voFlowMode ?? 'nle_track') === 'nle_track'}
+                      onClick={() => handleSetVoFlowMode('nle_track')}
+                      title="Default: Keep onscreen character lips silent in Flow and export V.O. lines onto Premiere A2 / Final Cut dialogue.vo / OTIO guide markers"
+                      className={`h-6 px-2 text-[11px] font-medium rounded-[2px] transition-colors whitespace-nowrap shrink-0 ${
+                        (activeProject.voFlowMode ?? 'nle_track') === 'nle_track'
+                          ? 'bg-[#252830] text-emerald-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      NLE V.O. Track (Silent Lips)
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={activeProject.voFlowMode === 'scratch_flow'}
+                      onClick={() => handleSetVoFlowMode('scratch_flow')}
+                      title="Generate scratch off-camera narrator voiceover audio inside Google Flow while keeping onscreen character lips closed"
+                      className={`h-6 px-2 text-[11px] font-medium rounded-[2px] transition-colors whitespace-nowrap shrink-0 ${
+                        activeProject.voFlowMode === 'scratch_flow'
+                          ? 'bg-[#252830] text-amber-300'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Speak Scratch V.O. in Flow
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -2390,7 +2609,7 @@ export function App(): React.ReactElement {
                     onClick={() =>
                       setRefPromptModalState({ isOpen: true, mode: 'character' })
                     }
-                    title="Open Character Reference Sheet Prompt + Frozen PDF Code Builder"
+                    title="Open Character & Pet Reference Image Plate Prompt + Frozen PDF Code Builder"
                     className="hidden sm:inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
                     <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa]" />
@@ -2401,7 +2620,7 @@ export function App(): React.ReactElement {
                     onClick={() =>
                       setRefPromptModalState({ isOpen: true, mode: 'scene' })
                     }
-                    title="Open Scene & 360° Reference Sheet Prompt + Frozen PDF Code Builder"
+                    title="Open Scene & 360° Reference Image Plate Prompt + Frozen PDF Code Builder"
                     className="hidden sm:inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-slate-300 hover:text-white bg-[#1e1f22] border border-[#2a2d36] hover:bg-[#252830] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
                   >
                     <FileCode2 aria-hidden="true" className="w-3.5 h-3.5 text-amber-300" />
@@ -2587,6 +2806,8 @@ export function App(): React.ReactElement {
                       onDeleteBubble={handleDeleteBubble}
                       onSaveBubblePreset={handleSaveBubblePreset}
                       onResetShotBubbles={handleResetShotBubbles}
+                      onSaveShotDialogueLines={handleSaveShotDialogueLines}
+                      onResetShotDialogueLines={handleResetShotDialogueLines}
                     />
                   ))}
                 </div>

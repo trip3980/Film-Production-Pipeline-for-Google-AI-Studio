@@ -8,7 +8,11 @@ import type {
 } from '../lib/movieBibleData';
 import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
-import type { PromptBubble } from './promptBubbles';
+import type {
+  PromptBubble,
+  ShotDialogueLine,
+  VoiceoverFlowMode,
+} from './promptBubbles';
 
 export type VisualStylePresetId =
   | 'GHIBLI_1980S_2D_CEL_GOUACHE'
@@ -289,6 +293,9 @@ export interface ProjectPack {
   customBubblePresets?: PromptBubble[];
   sceneBubbleDirtyByScene?: Record<number, boolean>;
   shotBubbleDirtyByShotId?: Record<string, boolean>;
+  voFlowMode?: VoiceoverFlowMode;
+  shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
+  shotDialogueDirtyByShotId?: Record<string, boolean>;
 }
 
 export function manifestCharacterToIngredient(

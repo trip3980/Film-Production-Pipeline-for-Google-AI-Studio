@@ -37,15 +37,25 @@ import {
   resolveProjectSceneRoadmap,
 } from './projectOnboarder';
 import {
+  type SixShotBatchRange,
   buildBaselineBubblesForScene,
   buildBaselineBubblesForShot,
   compileDualShotPrompts,
+  computeSixShotBatchRanges,
+  countWords,
+  deriveConcreteActionFoley,
+  handleToImagePlateFilename,
+  sanitizeQuoteFreeDialogue,
+  splitSpokenDialogueForWordCap,
 } from '../services/dualPromptCompiler';
 import type {
   BlenderPrevizSections,
+  DialogueDeliveryType,
   DualCompiledScenePrompts,
   PromptBubble,
   RenderSafetyReport,
+  ShotDialogueLine,
+  VoiceoverFlowMode,
 } from '../types/promptBubbles';
 
 export type FlowGenerationMode = 'OMNI_FLASH_15S_720P' | 'VEO_31_8S_EXTEND';
@@ -106,6 +116,11 @@ export interface CompiledFlowShot {
   handleHeadFrames24: number;
   handleTailFrames24: number;
   speechMode: SpeechMode;
+  voFlowMode: VoiceoverFlowMode;
+  deliveryType: DialogueDeliveryType;
+  dialogueLines: ShotDialogueLine[];
+  hasDialogueEdits?: boolean;
+  veoExtendSpokenContinuation: string | null;
   speakerDisplayName: string | null;
   sanitizedSpokenDialogue: string | null;
   screenplayBeatRef: string;
@@ -130,6 +145,7 @@ export interface CompiledSceneFlowPackage {
   editorialLens: EditorialLens;
   scenePacingMode: ScenePacingMode;
   flowMode: FlowGenerationMode;
+  voFlowMode: VoiceoverFlowMode;
   hasCustomFountainBeats: boolean;
   hasDirectorOverrides: boolean;
   hasCustomDirectorCuts: boolean;
@@ -141,6 +157,10 @@ export interface CompiledSceneFlowPackage {
   shots: CompiledFlowShot[];
   sceneBubbles: PromptBubble[];
   hasSceneBubbleEdits?: boolean;
+  sixShotBatches: SixShotBatchRange[];
+  deduplicatedFlowScenePacket: string;
+  standaloneFlowQueueList: string;
+  deduplicatedBlenderScenePacket: string;
   combinedFlowScenePrompt: string;
   combinedBlenderScenePrompt: string;
   sceneSafetySummary: DualCompiledScenePrompts['sceneSafetySummary'];
@@ -390,6 +410,232 @@ function applyCustomFlowPromptToFiveSlots(
   };
 }
 
+function resolveHandleForSpeaker(
+  speakerIdOrName: string | null | undefined,
+  roadmap: ChronologicalSceneRoadmap,
+): `@${string}` | undefined {
+  if (!speakerIdOrName) return undefined;
+  const norm = speakerIdOrName.toLowerCase().trim();
+  const firstToken = norm.split(/[\s—-]+/)[0] ?? norm;
+  const matched = roadmap.characterIngredients.find((c) => {
+    const spk = c.speakerId?.toLowerCase() ?? '';
+    const key = c.characterKey?.toLowerCase() ?? '';
+    const lbl = c.label.toLowerCase();
+    return (
+      spk === norm ||
+      spk === firstToken ||
+      key === norm ||
+      key.startsWith(`${firstToken}_`) ||
+      lbl.startsWith(firstToken)
+    );
+  });
+  return matched?.handle;
+}
+
+interface HydratedDialogueCutEntry {
+  cut: TheatricalCutDescriptor;
+  hasDialogueEdits: boolean;
+  veoBaseOverrideText: string | null;
+  veoExtendContinuationText: string | null;
+}
+
+function hydrateAndSplitDialogueCutsForMode(params: {
+  baseCuts: TheatricalCutDescriptor[];
+  sceneNumber: number;
+  sceneCode: string;
+  roadmap: ChronologicalSceneRoadmap;
+  flowMode: FlowGenerationMode;
+  shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
+  shotDialogueDirtyByShotId?: Record<string, boolean>;
+}): HydratedDialogueCutEntry[] {
+  const {
+    baseCuts,
+    sceneNumber,
+    sceneCode,
+    roadmap,
+    flowMode,
+    shotDialogueByShotId,
+    shotDialogueDirtyByShotId,
+  } = params;
+  const maxClipWords = flowMode === 'VEO_31_8S_EXTEND' ? 14 : 30;
+  const expanded: HydratedDialogueCutEntry[] = [];
+
+  baseCuts.forEach((rawCut, idx) => {
+    const canonicalNumber = idx + 1;
+    const canonicalShotId = `${sceneCode}_SHOT${String(canonicalNumber).padStart(2, '0')}`;
+    const hasCustomOverride = Boolean(
+      shotDialogueDirtyByShotId?.[canonicalShotId] ||
+        (shotDialogueByShotId && Object.prototype.hasOwnProperty.call(shotDialogueByShotId, canonicalShotId)),
+    );
+    const customLines = shotDialogueByShotId?.[canonicalShotId];
+
+    if (hasCustomOverride && Array.isArray(customLines)) {
+      const nonEmptyLines = customLines.filter((l) => l.text.trim().length > 0);
+      if (nonEmptyLines.length === 0) {
+        expanded.push({
+          cut: {
+            ...rawCut,
+            speechMode: SpeechMode.NONE,
+            deliveryType: 'silent',
+            closedMouthOnVoiceover: false,
+            spokenLine: null,
+            voiceoverEditorialLine: null,
+            dialogueLines: [],
+          },
+          hasDialogueEdits: true,
+          veoBaseOverrideText: null,
+          veoExtendContinuationText: null,
+        });
+        return;
+      }
+
+      const first = nonEmptyLines[0];
+      const delivery: ShotDialogueLine['deliveryType'] = first.deliveryType ?? 'onscreen';
+      const combinedRaw = nonEmptyLines.map((l) => l.text.trim()).join(' ');
+      const cleaned = sanitizeQuoteFreeDialogue(combinedRaw).cleaned;
+      const resolvedHandle =
+        first.speakerHandle ?? resolveHandleForSpeaker(first.speaker, roadmap);
+      const segments =
+        countWords(cleaned) > maxClipWords
+          ? splitSpokenDialogueForWordCap(cleaned, maxClipWords)
+          : [cleaned];
+
+      segments.forEach((segText, segIdx) => {
+        const partSuffix = segments.length > 1 ? ` (Part ${segIdx + 1}/${segments.length})` : '';
+        const segWords = countWords(segText);
+        const estDur = Number(
+          Math.max(3.5, Math.min(flowMode === 'VEO_31_8S_EXTEND' ? 8.0 : 12.0, segWords / 2.4 + 1.5)).toFixed(1),
+        );
+        const lineObj: ShotDialogueLine = {
+          id: `${canonicalShotId}-edit-${segIdx + 1}`,
+          speaker: first.speaker || 'Character',
+          speakerHandle: resolvedHandle,
+          parenthetical: first.parenthetical,
+          text: segText,
+          deliveryType: delivery,
+        };
+        expanded.push({
+          cut: {
+            ...rawCut,
+            title: `${rawCut.title.replace(/\s*\(Part\s+\d+\/\d+\)$/i, '')}${partSuffix}`,
+            editorialDurationSec: segments.length > 1 ? estDur : rawCut.editorialDurationSec,
+            deliveryType: delivery,
+            dialogueParenthetical: first.parenthetical ?? null,
+            dialogueTone: first.parenthetical ?? rawCut.dialogueTone ?? null,
+            speechMode:
+              delivery === 'voiceover_vo'
+                ? SpeechMode.OFFSCREEN_VOICEOVER
+                : SpeechMode.ONSCREEN_LIP_SYNC,
+            closedMouthOnVoiceover: delivery === 'voiceover_vo',
+            spokenLine: delivery === 'voiceover_vo' ? null : segText,
+            voiceoverEditorialLine: delivery === 'voiceover_vo' ? segText : null,
+            dialogueLines: [lineObj],
+          },
+          hasDialogueEdits: true,
+          veoBaseOverrideText: null,
+          veoExtendContinuationText: null,
+        });
+      });
+      return;
+    }
+
+    // Canonical cut hydration
+    const delivery: DialogueDeliveryType =
+      rawCut.deliveryType ??
+      (rawCut.closedMouthOnVoiceover || rawCut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER
+        ? 'voiceover_vo'
+        : rawCut.spokenLine?.trim()
+          ? 'onscreen'
+          : 'silent');
+
+    const charIng = resolveCharacterIngredientForCut(rawCut, roadmap);
+    const spkDisplay = resolveSpeakerDisplayName(
+      delivery === 'voiceover_vo'
+        ? (rawCut.voiceoverSpeakerId ?? rawCut.primarySpeakerId ?? 'freddie')
+        : rawCut.primarySpeakerId,
+      charIng,
+      roadmap,
+    );
+    const spkHandle =
+      (delivery === 'onscreen' ? charIng?.handle : undefined) ??
+      resolveHandleForSpeaker(
+        delivery === 'voiceover_vo'
+          ? (rawCut.voiceoverSpeakerId ?? rawCut.primarySpeakerId ?? spkDisplay)
+          : (rawCut.primarySpeakerId ?? spkDisplay),
+        roadmap,
+      );
+
+    const rawText =
+      delivery === 'voiceover_vo'
+        ? (rawCut.voiceoverEditorialLine ?? rawCut.spokenLine ?? '')
+        : (rawCut.spokenLine ?? '');
+    const cleanedCanonical = rawText ? sanitizeQuoteFreeDialogue(rawText).cleaned : '';
+
+    const hydratedLines: ShotDialogueLine[] =
+      rawCut.dialogueLines && rawCut.dialogueLines.length > 0
+        ? rawCut.dialogueLines.map((l) => ({
+            ...l,
+            speaker:
+              l.speaker === l.speaker.toUpperCase() && spkDisplay
+                ? spkDisplay
+                : l.speaker,
+            speakerHandle: l.speakerHandle ?? spkHandle,
+            text: sanitizeQuoteFreeDialogue(l.text).cleaned,
+          }))
+        : delivery !== 'silent' && cleanedCanonical
+          ? [
+              {
+                id: `${sceneCode}-DLG-${canonicalNumber}`,
+                speaker: spkDisplay,
+                speakerHandle: spkHandle,
+                parenthetical: rawCut.dialogueParenthetical ?? rawCut.dialogueTone ?? undefined,
+                text: cleanedCanonical,
+                deliveryType: delivery,
+              },
+            ]
+          : [];
+
+    let veoBaseOverrideText: string | null = null;
+    let veoExtendContinuationText: string | null = null;
+    if (
+      flowMode === 'VEO_31_8S_EXTEND' &&
+      cleanedCanonical &&
+      countWords(cleanedCanonical) > 14
+    ) {
+      const veoParts = splitSpokenDialogueForWordCap(cleanedCanonical, 14);
+      if (veoParts.length > 1) {
+        veoBaseOverrideText = veoParts[0];
+        veoExtendContinuationText = veoParts.slice(1).join(' ');
+      }
+    }
+
+    expanded.push({
+      cut: {
+        ...rawCut,
+        sceneNumber,
+        deliveryType: delivery,
+        dialogueLines: hydratedLines,
+      },
+      hasDialogueEdits: false,
+      veoBaseOverrideText,
+      veoExtendContinuationText,
+    });
+  });
+
+  return expanded.map((entry, idx) => {
+    const shotNumber = idx + 1;
+    return {
+      ...entry,
+      cut: {
+        ...entry.cut,
+        sceneNumber,
+        shotNumber,
+        cutId: `${sceneCode}_SHOT${String(shotNumber).padStart(2, '0')}`,
+      },
+    };
+  });
+}
+
 export function compileSceneFlowPackage(
   sceneNumber: number,
   options: {
@@ -408,9 +654,13 @@ export function compileSceneFlowPackage(
     shotBubblesByShotId?: Record<string, PromptBubble[]>;
     sceneBubbleDirtyByScene?: Record<number, boolean>;
     shotBubbleDirtyByShotId?: Record<string, boolean>;
+    voFlowMode?: VoiceoverFlowMode;
+    shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
+    shotDialogueDirtyByShotId?: Record<string, boolean>;
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
+  const voFlowMode: VoiceoverFlowMode = options.voFlowMode ?? 'nle_track';
   const roadmap = options.customRoadmap ?? resolveChronologicalSceneRoadmap(sceneNumber);
   const scene =
     options.customScene ?? SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === sceneNumber);
@@ -445,16 +695,16 @@ export function compileSceneFlowPackage(
   const sceneCode = `SC${pad3}`;
   const eraYear = extractEraYearLabel(scene.era);
 
-  // Normalize sequential shot numbering 1..NN on custom or auto cuts
-  const cuts: TheatricalCutDescriptor[] = baseCuts.map((c, idx) => {
-    const shotNumber = idx + 1;
-    return {
-      ...c,
-      sceneNumber,
-      shotNumber,
-      cutId: `${sceneCode}_SHOT${String(shotNumber).padStart(2, '0')}`,
-    };
+  const hydratedEntries = hydrateAndSplitDialogueCutsForMode({
+    baseCuts,
+    sceneNumber,
+    sceneCode,
+    roadmap,
+    flowMode,
+    shotDialogueByShotId: options.shotDialogueByShotId,
+    shotDialogueDirtyByShotId: options.shotDialogueDirtyByShotId,
   });
+  const cuts: TheatricalCutDescriptor[] = hydratedEntries.map((e) => e.cut);
 
   const autoBaselineSceneBubbles = buildBaselineBubblesForScene({
     sceneNumber,
@@ -469,7 +719,13 @@ export function compileSceneFlowPackage(
   const usedIngredientsMap = new Map<string, FlowIngredientSpec>();
   let totalEditorialSec = 0;
 
-  const shots: CompiledFlowShot[] = cuts.map((cut) => {
+  const shots: CompiledFlowShot[] = hydratedEntries.map((hydratedEntry) => {
+    const {
+      cut,
+      hasDialogueEdits,
+      veoBaseOverrideText,
+      veoExtendContinuationText,
+    } = hydratedEntry;
     const padShot = String(cut.shotNumber).padStart(2, '0');
     const shotId = `${sceneCode}_SHOT${padShot}`;
     const dailyFilename = `${shotId}.mp4`;
@@ -569,43 +825,66 @@ export function compileSceneFlowPackage(
       `STYLE & CONTINUITY LOCK: ${stylePresetSpec.stylePromptClause}, authentic ${eraYear} period color palette.${customNotesClause} ${watchContinuityLock} ${charNegative} ${roomNegatives}; ${printContinuityClause}`,
     );
 
-    // 5. AUDIO slot (strictly ZERO " and ZERO ' quotation marks; `(V.O.)` emits `No spoken dialogue`!)
+    const deliveryType: DialogueDeliveryType =
+      cut.deliveryType ??
+      (isVoClosedMouth
+        ? 'voiceover_vo'
+        : cut.spokenLine?.trim()
+          ? 'onscreen'
+          : 'silent');
+    const shotDialogueLines: ShotDialogueLine[] = cut.dialogueLines ?? [];
+    const firstDialogueLine = shotDialogueLines[0];
+
+    // 5. AUDIO slot (strictly ZERO " and ZERO ' quotation marks)
     const rawVoiceoverText =
       cut.voiceoverEditorialLine ??
-      (isVoClosedMouth && cut.spokenLine ? cut.spokenLine : null);
+      (deliveryType === 'voiceover_vo'
+        ? (firstDialogueLine?.text ?? cut.spokenLine ?? null)
+        : null);
     const voiceoverEditorialLine = rawVoiceoverText
       ? sanitizeSpokenDialogueForFlowAudio(rawVoiceoverText)
       : null;
     const voiceoverSpeakerName = voiceoverEditorialLine
       ? sanitizeSpokenDialogueForFlowAudio(
-          resolveSpeakerDisplayName(
-            cut.voiceoverSpeakerId ?? cut.primarySpeakerId ?? 'freddie',
-            characterIngredient,
-            roadmap,
-          ),
+          firstDialogueLine?.speaker ??
+            resolveSpeakerDisplayName(
+              cut.voiceoverSpeakerId ?? cut.primarySpeakerId ?? 'freddie',
+              characterIngredient,
+              roadmap,
+            ),
         )
       : null;
 
-    const hasOnscreenSpoken =
-      !isVoClosedMouth &&
-      cut.speechMode === SpeechMode.ONSCREEN_LIP_SYNC &&
-      Boolean(cut.spokenLine && cut.spokenLine.trim());
-    const sanitizedSpoken = hasOnscreenSpoken
-      ? sanitizeSpokenDialogueForFlowAudio(cut.spokenLine!)
+    const hasSpokenOnOrOffscreen =
+      (deliveryType === 'onscreen' || deliveryType === 'offscreen_os') &&
+      Boolean((firstDialogueLine?.text ?? cut.spokenLine ?? '').trim());
+    const fullSpokenClean = hasSpokenOnOrOffscreen
+      ? sanitizeSpokenDialogueForFlowAudio(firstDialogueLine?.text ?? cut.spokenLine ?? '')
       : null;
-    const speakerName = hasOnscreenSpoken
+    const sanitizedSpoken =
+      veoBaseOverrideText && hasSpokenOnOrOffscreen ? veoBaseOverrideText : fullSpokenClean;
+    const speakerName = hasSpokenOnOrOffscreen
       ? sanitizeSpokenDialogueForFlowAudio(
-          resolveSpeakerDisplayName(cut.primarySpeakerId, characterIngredient, roadmap),
+          firstDialogueLine?.speaker ??
+            resolveSpeakerDisplayName(cut.primarySpeakerId, characterIngredient, roadmap),
         )
       : null;
 
     let audioBody: string;
-    if (hasOnscreenSpoken && sanitizedSpoken && speakerName) {
-      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley only. No background musical score. ${speakerName} says: ${sanitizedSpoken}`;
-    } else if (isVoClosedMouth && voiceoverEditorialLine) {
-      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley only. No background musical score. No spoken dialogue, visible mouths remain closed while inner voiceover is reserved for Premiere A2.`;
+    if (deliveryType === 'offscreen_os' && sanitizedSpoken && speakerName) {
+      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley. No background musical score. From off-screen, ${speakerName} calls out: ${sanitizedSpoken}, while onscreen character listens with closed silent lips.`;
+    } else if (deliveryType === 'onscreen' && sanitizedSpoken && speakerName) {
+      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley. No background musical score. ${speakerName} says: ${sanitizedSpoken}`;
+    } else if (deliveryType === 'voiceover_vo' && voiceoverEditorialLine) {
+      if (voFlowMode === 'scratch_flow') {
+        const scratchText = veoBaseOverrideText ?? voiceoverEditorialLine;
+        audioBody = `Natural closed silent lips with subtle breathing and ${eraYear} room foley onscreen. Unseen off-camera narrator voiceover ${voiceoverSpeakerName ?? 'Narrator'} says steadily: ${scratchText}, no background music.`;
+      } else {
+        audioBody = `Diegetic ${eraYear} room tone and subtle natural foley only. No background musical score. No spoken dialogue, visible mouths remain closed while inner voiceover is reserved for Premiere A2.`;
+      }
     } else {
-      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley only. No background musical score. No spoken dialogue, mouths remain closed with zero unprompted vocal sighs.`;
+      const foley = deriveConcreteActionFoley(`${settleClean} ${coreClean}`);
+      audioBody = `${foley}. Diegetic ${eraYear} room tone only. No background musical score. No spoken dialogue, mouths remain closed with zero unprompted vocal sighs.`;
     }
     const audioLine = sanitizeFlowNaturalProse(`AUDIO: ${audioBody}`).replace(/["'“”‘’]/g, '');
 
@@ -643,8 +922,18 @@ export function compileSceneFlowPackage(
         audioLine,
       ].join('\n');
 
+      const extendAudioTail = veoExtendContinuationText
+        ? deliveryType === 'offscreen_os'
+          ? `From off-screen, ${speakerName ?? 'Speaker'} finishes at natural 1.0x pace: ${veoExtendContinuationText}, while onscreen listener keeps silent closed lips and zero musical score.`
+          : deliveryType === 'voiceover_vo' && voFlowMode === 'scratch_flow'
+            ? `Unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}, while onscreen lips stay closed and silent.`
+            : deliveryType === 'voiceover_vo'
+              ? `Diegetic ${eraYear} room tone only with closed silent lips. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
+              : `${speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, then mouths close in natural room tone with zero musical score.`
+        : `Diegetic ${eraYear} room tone only with zero musical score and mouths closed after final spoken syllable.`;
+
       veoExtend7sPrompt = sanitizeFlowNaturalProse(
-        `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} Diegetic ${eraYear} room tone only with zero musical score and mouths closed after final spoken syllable.`,
+        `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} ${extendAudioTail}`,
       ).replace(/["'“”‘’]/g, '');
     }
 
@@ -757,11 +1046,23 @@ export function compileSceneFlowPackage(
       coreActionBeat2to13s: coreClean,
       landingHold13to15s: holdClean,
       speechMode: cut.speechMode,
+      deliveryType,
+      voFlowMode,
+      dialogueLines: veoBaseOverrideText
+        ? shotDialogueLines.map((l, idx) =>
+            idx === 0 ? { ...l, text: veoBaseOverrideText } : l,
+          )
+        : shotDialogueLines,
+      speakerHandle: firstDialogueLine?.speakerHandle ?? characterIngredient?.handle ?? null,
       speakerDisplayName: speakerName ?? (voiceoverSpeakerName ?? null),
       spokenDialogue: sanitizedSpoken ?? cut.spokenLine ?? null,
-      dialogueTone: cut.dialogueTone ?? null,
-      closedMouthOnVoiceover: isVoClosedMouth,
-      voiceoverEditorialLine,
+      dialogueTone: firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? null,
+      closedMouthOnVoiceover: isVoClosedMouth || deliveryType === 'voiceover_vo',
+      voiceoverEditorialLine:
+        deliveryType === 'voiceover_vo' && veoBaseOverrideText && voFlowMode === 'scratch_flow'
+          ? veoBaseOverrideText
+          : voiceoverEditorialLine,
+      voiceoverSpeakerName,
       isChairFreePov: cut.isChairFreePov,
       painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
       eyelineLock: cut.eyelineLock ?? null,
@@ -791,7 +1092,7 @@ export function compileSceneFlowPackage(
       triggerId,
       triggerLabel: FILM_LANGUAGE_TRIGGER_LABELS[triggerId],
       shotPurpose,
-      closedMouthOnVoiceover: isVoClosedMouth,
+      closedMouthOnVoiceover: isVoClosedMouth || deliveryType === 'voiceover_vo',
       voiceoverEditorialLine,
       voiceoverSpeakerName,
       painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
@@ -804,6 +1105,11 @@ export function compileSceneFlowPackage(
       totalIngredientCount,
       allHandles,
       flowMode,
+      voFlowMode,
+      deliveryType,
+      dialogueLines: shotDialogueLines,
+      hasDialogueEdits,
+      veoExtendSpokenContinuation: veoExtendContinuationText,
       slots,
       flowPrompt,
       veoBase8sPrompt,
@@ -816,8 +1122,8 @@ export function compileSceneFlowPackage(
       handleHeadFrames24: inFrame24,
       handleTailFrames24: 360 - outFrame24,
       speechMode: cut.speechMode,
-      speakerDisplayName: speakerName,
-      sanitizedSpokenDialogue: sanitizedSpoken,
+      speakerDisplayName: speakerName ?? voiceoverSpeakerName,
+      sanitizedSpokenDialogue: fullSpokenClean ?? sanitizedSpoken,
       screenplayBeatRef: cut.screenplayBeatRef,
       bubbles: dualResult.bubbles,
       compiledFlowPrompt: dualResult.compiledFlowPrompt,
@@ -861,26 +1167,11 @@ export function compileSceneFlowPackage(
     s.renderSafetyReport.issues.some((i) => i.severity === 'blocker'),
   );
 
-  const combinedFlowScenePrompt = [
-    `RENDER-SAFE GOOGLE FLOW SCENE PACK — ${sceneCode} (${scene.slugline})`,
-    `Title: ${scene.title} · Era: ${scene.era} · Shots: ${shots.length} · Safe: ${safeShots}/${shots.length}`,
-    '',
-    ...shots.flatMap((sh) => [`=== ${sh.shotId} ===`, sh.compiledFlowPrompt, '']),
-  ].join('\n');
+  const activeIngredientsUsed = Array.from(usedIngredientsMap.values());
+  const sixShotBatches = computeSixShotBatchRanges(shots.length);
 
-  const combinedBlenderScenePrompt = [
-    `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneCode} (${scene.slugline})`,
-    `FPS: 24.000 NDF · Shots: ${shots.length} · Low-Poly Greybox + Mannequin Rigs`,
-    '',
-    ...shots.flatMap((sh) => [
-      `=== ${sh.shotId} [3D PREVIZ] ===`,
-      sh.compiledBlenderPrompt,
-      '',
-    ]),
-  ].join('\n');
-
-  return {
-    version: '2.0.0',
+  const partialPkgBase = {
+    version: '2.0.0' as const,
     sceneNumber,
     sceneCode,
     act: scene.act,
@@ -891,19 +1182,19 @@ export function compileSceneFlowPackage(
     editorialLens,
     scenePacingMode,
     flowMode,
+    voFlowMode,
     hasCustomFountainBeats,
     hasDirectorOverrides,
     hasCustomDirectorCuts: hasDirectorOverrides,
     roadmap,
-    activeIngredientsUsed: Array.from(usedIngredientsMap.values()),
+    activeIngredientsUsed,
     totalCuts: shots.length,
     estimatedEditorialDurationSec: Number(totalEditorialSec.toFixed(2)),
     rawCuts: cuts,
     shots,
     sceneBubbles,
     hasSceneBubbleEdits: Boolean(options.sceneBubbleDirtyByScene?.[sceneNumber]),
-    combinedFlowScenePrompt,
-    combinedBlenderScenePrompt,
+    sixShotBatches,
     sceneSafetySummary: {
       totalShots: shots.length,
       safeShots,
@@ -911,6 +1202,25 @@ export function compileSceneFlowPackage(
       totalAutoFixes,
       hasBlockers,
     },
+  };
+
+  const deduplicatedFlowScenePacket = buildDeduplicatedSceneFlowPacketInternal(
+    partialPkgBase,
+    stylePresetSpec.stylePromptClause,
+    cameraLockSpec.cameraStandClause,
+    isCustomProject,
+  );
+  const standaloneFlowQueueList = buildStandaloneSceneFlowQueueListInternal(partialPkgBase);
+  const deduplicatedBlenderScenePacket =
+    buildDeduplicatedSceneBlenderPacketInternal(partialPkgBase);
+
+  return {
+    ...partialPkgBase,
+    deduplicatedFlowScenePacket,
+    standaloneFlowQueueList,
+    deduplicatedBlenderScenePacket,
+    combinedFlowScenePrompt: deduplicatedFlowScenePacket,
+    combinedBlenderScenePrompt: deduplicatedBlenderScenePacket,
   };
 }
 
@@ -966,11 +1276,12 @@ export function exportSceneFlowMarkdown(pkg: CompiledSceneFlowPackage): string {
     `**Title:** ${pkg.title} · **Era:** ${pkg.era} · **Act:** ${pkg.act} · **Pages:** ${pkg.pages}`,
     `**Total Theatrical Cuts:** ${pkg.totalCuts} · **Editorial Lens:** ${pkg.editorialLens} · **Pacing:** ${pkg.scenePacingMode}`,
     `**Google Flow Mode:** ${pkg.flowMode === 'OMNI_FLASH_15S_720P' ? 'Omni Flash 1.2 · Video -> Ingredients · 16:9 · 15s (1.0x) · 720p Dailies' : 'Veo 3.1 · 8s Base + 7s Extend'}`,
+    `**V.O. Mode:** ${pkg.voFlowMode === 'scratch_flow' ? 'Speak Scratch V.O. in Flow (Closed Onscreen Lips)' : 'NLE V.O. Track (Silent Closed Lips in Flow)'}`,
     '',
-    `## Active Scene @Ingredients (Strictly Isolated to ${pkg.sceneCode})`,
+    `## Active Scene @Ingredients — Reference Image Plates (.png / .jpg / .webp for ${pkg.sceneCode})`,
     ...pkg.activeIngredientsUsed.map(
       (ing) =>
-        `- **${ing.handle}** (${ing.kind.toUpperCase()}) — \`${ing.pdfName}\` · Page ${ing.pdfPage} — ${ing.label}`,
+        `- **${ing.handle}** (${ing.kind.toUpperCase()}) — Image Plate \`${handleToImagePlateFilename(ing.handle)}\` — ${ing.label}`,
     ),
     '',
     `## Shot-by-Shot Google Flow Deck (${pkg.totalCuts} Cuts)`,
@@ -985,20 +1296,20 @@ export function exportSceneFlowMarkdown(pkg: CompiledSceneFlowPackage): string {
     lines.push(
       `- **Daily Filename:** \`${shot.dailyFilename}\` · **Track:** ${shot.trackRole} · **Premiere Select:** Frame ${shot.inFrame24} -> ${shot.outFrame24} (${shot.editorialDurationSec.toFixed(2)}s)`,
     );
-    if (shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine) {
+    if (shot.deliveryType === 'voiceover_vo' && shot.voiceoverEditorialLine) {
       lines.push(
         `- **Premiere A2 Voiceover Reference (Mouth Closed in Flow):** ${shot.voiceoverSpeakerName ?? 'Freddie Flores'} (V.O.): ${shot.voiceoverEditorialLine}`,
       );
     }
     lines.push(
-      `- **1. Character Sheet:** ${shot.characterIngredient ? `${shot.characterIngredient.handle} (${shot.characterIngredient.pdfName} p. ${shot.characterIngredient.pdfPage})` : 'None (Pure Room / Prop Plate)'}`,
+      `- **1. Character Image Plate:** ${shot.characterIngredient ? `${shot.characterIngredient.handle} (\`${handleToImagePlateFilename(shot.characterIngredient.handle)}\`)` : 'None (Pure Room / Prop Plate)'}`,
     );
     lines.push(
-      `- **2. Scene / Prop Sheet(s):** ${shot.sceneIngredients.map((s) => `${s.handle} (${s.pdfName} p. ${s.pdfPage})`).join(' + ')}`,
+      `- **2. Scene / Prop Image Plate(s):** ${shot.sceneIngredients.map((s) => `${s.handle} (\`${handleToImagePlateFilename(s.handle)}\`)`).join(' + ')}`,
     );
     lines.push(`- **3. Flow Prompt (${shot.totalIngredientCount}/3 @Ingredients):**`);
     lines.push('```text');
-    lines.push(shot.veoBase8sPrompt ?? shot.flowPrompt);
+    lines.push(shot.veoBase8sPrompt ?? shot.compiledFlowPrompt);
     lines.push('```');
     if (shot.veoExtend7sPrompt) {
       lines.push('- **Veo 3.1 (+7s Extend Prompt):**');
@@ -1023,11 +1334,12 @@ export function exportSceneFlowJson(pkg: CompiledSceneFlowPackage): string {
 export function compileProjectSceneFlowPackage(
   project: ProjectPack,
   sceneNumber: number,
-  options: { flowMode?: FlowGenerationMode } = {},
+  options: { flowMode?: FlowGenerationMode; voFlowMode?: VoiceoverFlowMode } = {},
 ): CompiledSceneFlowPackage {
   const isGoldStandard =
     project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
   const hasBubbleCustomization = hasBubbleCustomizationForScene(project, sceneNumber);
+  const voFlowMode = options.voFlowMode ?? project.voFlowMode ?? 'nle_track';
 
   const projectSceneBubbles =
     project.scenePromptBubblesByScene?.[sceneNumber] ??
@@ -1042,12 +1354,15 @@ export function compileProjectSceneFlowPackage(
   ) {
     return compileSceneFlowPackage(sceneNumber, {
       flowMode: options.flowMode,
+      voFlowMode,
       customFountainBeats: project.customFountainBeatsByScene[sceneNumber],
       customDirectorCuts: project.sceneShotOverrides[sceneNumber],
       sceneBubbles: projectSceneBubbles,
       shotBubblesByShotId: project.shotPromptBubblesByShotId,
       sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
       shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
+      shotDialogueByShotId: project.shotDialogueByShotId,
+      shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
     });
   }
 
@@ -1061,6 +1376,7 @@ export function compileProjectSceneFlowPackage(
   if (isGoldStandard) {
     return compileSceneFlowPackage(scene.sceneNumber, {
       flowMode: options.flowMode,
+      voFlowMode,
       customScene: hasBubbleCustomization ? scene : undefined,
       customRoadmap: hasBubbleCustomization ? roadmap : undefined,
       includeRoadmapIngredients: hasBubbleCustomization,
@@ -1073,6 +1389,8 @@ export function compileProjectSceneFlowPackage(
       shotBubblesByShotId: project.shotPromptBubblesByShotId,
       sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
       shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
+      shotDialogueByShotId: project.shotDialogueByShotId,
+      shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
     });
   }
 
@@ -1081,6 +1399,7 @@ export function compileProjectSceneFlowPackage(
 
   return compileSceneFlowPackage(scene.sceneNumber, {
     flowMode: options.flowMode,
+    voFlowMode,
     customScene: scene,
     customRoadmap: roadmap,
     includeRoadmapIngredients: hasBubbleCustomization,
@@ -1094,6 +1413,8 @@ export function compileProjectSceneFlowPackage(
     shotBubblesByShotId: project.shotPromptBubblesByShotId,
     sceneBubbleDirtyByScene: project.sceneBubbleDirtyByScene,
     shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
+    shotDialogueByShotId: project.shotDialogueByShotId,
+    shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
     triggerOptions: {
       isCustomProject: true,
       customPhysicalState: physicalState,
@@ -1223,10 +1544,10 @@ export function compileCombinedSceneFlowPrompt(
     `FLOW GENERATION MODE: ${flowModeBanner}`,
     `TOTAL THEATRICAL SHOTS IN SCENE: ${pkg.totalCuts} (${pkg.estimatedEditorialDurationSec.toFixed(1)}s Premiere 24fps Editorial Select Duration)`,
     '',
-    `CONSOLIDATED SCENE @INGREDIENTS MANIFEST (${pkg.activeIngredientsUsed.length} Active Sheets for ${pkg.sceneCode}):`,
+    `CONSOLIDATED SCENE @INGREDIENTS IMAGE PLATES (${pkg.activeIngredientsUsed.length} Active Image Plates for ${pkg.sceneCode} — .png / .jpg / .webp ONLY):`,
     ...pkg.activeIngredientsUsed.map(
       (ing, i) =>
-        `${String(i + 1).padStart(2, '0')}. ${ing.handle} (${ing.kind.toUpperCase()}) — ${ing.pdfName} · Page ${ing.pdfPage} — ${ing.label}`,
+        `${String(i + 1).padStart(2, '0')}. ${ing.handle} (${ing.kind.toUpperCase()}) — Image Plate ${handleToImagePlateFilename(ing.handle)} — ${ing.label}`,
     ),
     '',
     `SEQUENTIAL SHOT-BY-SHOT 5-SLOT GOOGLE FLOW BLUEPRINTS (SHOT 01 TO SHOT ${String(pkg.totalCuts).padStart(2, '0')}):`,
@@ -1240,16 +1561,16 @@ export function compileCombinedSceneFlowPrompt(
       `=== SHOT ${padShot} (${shot.dailyFilename}) — ${shot.title}${customTag} ===`,
     );
     lines.push(
-      `PURPOSE & TIMING: ${shot.shotPurpose} (${shot.triggerLabel}) · Track ${shot.trackRole} · Premiere 24fps Frames ${shot.inFrame24}-${shot.outFrame24} (${shot.editorialDurationSec.toFixed(2)}s) · Attach ${shot.allHandles.join(' ')}`,
+      `PURPOSE & TIMING: ${shot.shotPurpose} (${shot.triggerLabel}) · Track ${shot.trackRole} · Premiere 24fps Frames ${shot.inFrame24}-${shot.outFrame24} (${shot.editorialDurationSec.toFixed(2)}s) · Attach Image Plates: ${shot.allHandles.map((h) => `${h} (${handleToImagePlateFilename(h)})`).join(', ')}`,
     );
-    if (shot.closedMouthOnVoiceover && shot.voiceoverEditorialLine) {
+    if (shot.deliveryType === 'voiceover_vo' && shot.voiceoverEditorialLine) {
       lines.push(
         `PREMIERE A2 VOICEOVER REFERENCE (KEEP MOUTH CLOSED IN FLOW): ${shot.voiceoverSpeakerName ?? 'Narrator'} VO: ${shot.voiceoverEditorialLine}`,
       );
     }
     lines.push(
       shot.veoBase8sPrompt ??
-        (pkg.hasSceneBubbleEdits || shot.hasArtistEdits ? shot.compiledFlowPrompt : shot.flowPrompt),
+        (shot.customFlowPromptText ? shot.flowPrompt : shot.compiledFlowPrompt),
     );
     if (shot.veoExtend7sPrompt) {
       lines.push(shot.veoExtend7sPrompt);
@@ -1258,4 +1579,243 @@ export function compileCombinedSceneFlowPrompt(
   }
 
   return lines.join('\n');
+}
+
+type PartialScenePacketSource = Omit<
+  CompiledSceneFlowPackage,
+  | 'deduplicatedFlowScenePacket'
+  | 'standaloneFlowQueueList'
+  | 'deduplicatedBlenderScenePacket'
+  | 'combinedFlowScenePrompt'
+  | 'combinedBlenderScenePrompt'
+>;
+
+function sliceShotsForBatch(
+  shots: CompiledFlowShot[],
+  batchRange?: SixShotBatchRange,
+): CompiledFlowShot[] {
+  if (!batchRange) return shots;
+  return shots.filter(
+    (s) =>
+      s.shotNumber >= batchRange.startShotNumber &&
+      s.shotNumber <= batchRange.endShotNumber,
+  );
+}
+
+function buildDeduplicatedSceneFlowPacketInternal(
+  pkg: PartialScenePacketSource,
+  styleClause = '1980s hand-drawn 2D cel animation over poster-color gouache backgrounds',
+  cameraClause = 'locked 2D multiplane animation stand with level horizon and fixed prime lens',
+  isCustomProject = false,
+  batchRange?: SixShotBatchRange,
+): string {
+  const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
+  const batchHeaderTag = batchRange
+    ? ` — CONTINUITY ${batchRange.label.toUpperCase()} OF ${pkg.totalCuts} SHOTS`
+    : ` — ALL ${pkg.totalCuts} SHOTS`;
+  const usedHandlesSet = new Set<string>();
+  for (const sh of targetShots) {
+    for (const h of sh.allHandles) usedHandlesSet.add(h);
+  }
+  const batchIngredients = pkg.activeIngredientsUsed.filter((ing) =>
+    usedHandlesSet.has(ing.handle),
+  );
+  const watchRule = isCustomProject
+    ? 'Maintain consistent character wardrobe and prop state across every cut in this scene.'
+    : pkg.roadmap.freddieWatchAllowed
+      ? 'Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist (Scene 28+).'
+      : 'Freddie keeps a bare watchless left wrist (pre-Scene 28).';
+  const voRule =
+    pkg.voFlowMode === 'scratch_flow'
+      ? 'Speak Scratch V.O. in Flow (unseen off-camera narrator speaks steadily while onscreen character keeps natural closed silent lips).'
+      : 'NLE V.O. Track Default (onscreen characters keep natural closed silent lips; V.O. lines are listed on NLE guide track markers only).';
+
+  const headerLines: string[] = [
+    `=== SCENE ${pkg.sceneNumber} MASTER CONTINUITY LOCK (GOOGLE FLOW AGENT — ${pkg.sceneCode}${batchHeaderTag}) ===`,
+    `SLUGLINE & ERA: ${pkg.slugline} · ${pkg.title} (${pkg.era})`,
+    `FLOW MODE & SPEED: ${pkg.flowMode === 'VEO_31_8S_EXTEND' ? 'Veo 3.1 (8.0s Base + 7.0s Extend, <=14 spoken words per 8s clip)' : 'Omni Flash 1.2 (15.0s Dailies, <=30 spoken words per clip)'} · 1.0x real-time motion · 24.000 fps · clean uncaptioned frame, no background music.`,
+    `MASTER VISUAL & CAMERA DISCIPLINE (APPLIES TO ALL SHOTS BELOW — DO NOT REPEAT): ${styleClause}; ${cameraClause}; paper and signs remain painterly and blank. ${watchRule}`,
+    `VOICEOVER POLICY: ${voRule}`,
+    `ATTACH REFERENCE IMAGE PLATES (.png / .jpg / .webp ONLY — MAX 3 PER SHOT):`,
+    ...batchIngredients.map(
+      (ing) =>
+        `  • ${ing.handle} -> ${handleToImagePlateFilename(ing.handle)} (${ing.kind.toUpperCase()}: ${ing.label})`,
+    ),
+    '',
+    `--- LEAN SHOT-BY-SHOT DELTAS (${targetShots.length} ${targetShots.length === 1 ? 'SHOT' : 'SHOTS'}) ---`,
+  ];
+
+  const shotDeltaLines: string[] = [];
+  for (const sh of targetShots) {
+    const pad2 = String(sh.shotNumber).padStart(2, '0');
+    const rawCut = pkg.rawCuts[sh.shotNumber - 1];
+    const scaleShort = sh.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+    const plateStr = sh.allHandles
+      .slice(0, 3)
+      .map((h) => `${h} (${handleToImagePlateFilename(h)})`)
+      .join(', ');
+    const actionDelta = rawCut
+      ? `${sanitizeFlowNaturalProse(rawCut.settleBeat0to2s)} -> ${sanitizeFlowNaturalProse(rawCut.coreActionBeat2to13s)} -> ${sanitizeFlowNaturalProse(rawCut.landingHold13to15s)}`
+      : sh.title;
+    const firstLine = sh.dialogueLines[0];
+
+    let audioDelta: string;
+    if (sh.deliveryType === 'onscreen' && firstLine?.text) {
+      const spk = firstLine.speakerHandle
+        ? `${firstLine.speakerHandle} ${firstLine.speaker}`
+        : firstLine.speaker;
+      const tone = firstLine.parenthetical ? ` (${firstLine.parenthetical})` : '';
+      audioDelta = `ONSCREEN LIP-SYNC (1.0x): ${spk}${tone} says: ${firstLine.text}`;
+    } else if (sh.deliveryType === 'offscreen_os' && firstLine?.text) {
+      const spk = firstLine.speakerHandle
+        ? `${firstLine.speakerHandle} ${firstLine.speaker}`
+        : firstLine.speaker;
+      audioDelta = `OFF-SCREEN (O.S.): From off-screen, ${spk} calls out: ${firstLine.text} (onscreen listener keeps closed silent lips).`;
+    } else if (sh.deliveryType === 'voiceover_vo') {
+      const voText = firstLine?.text ?? sh.voiceoverEditorialLine ?? '';
+      const voSpk = firstLine?.speaker ?? sh.voiceoverSpeakerName ?? 'Narrator';
+      if (pkg.voFlowMode === 'scratch_flow' && voText) {
+        audioDelta = `SCRATCH V.O. IN FLOW: Closed silent lips onscreen; unseen narrator ${voSpk} says steadily: ${voText}`;
+      } else {
+        audioDelta = voText
+          ? `SILENT LIPS IN FLOW · [NLE V.O. GUIDE TRACK — ${voSpk.toUpperCase()} (V.O.)]: ${voText}`
+          : 'SILENT LIPS IN FLOW (room foley only).';
+      }
+    } else {
+      const foley = deriveConcreteActionFoley(actionDelta);
+      audioDelta = `SILENT FOLEY: ${foley}, natural closed silent lips.`;
+    }
+
+    shotDeltaLines.push(
+      `SHOT ${pad2} (${sh.shotId} · ${sh.editorialDurationSec.toFixed(1)}s · ${sh.lensMm} ${scaleShort} · ${sh.compositionLabel}${sh.eyelineLock ? ` ${sh.eyelineLock}` : ''})`,
+      `  Plates: ${plateStr}`,
+      `  Action: ${actionDelta}`,
+      `  Audio: ${audioDelta}`,
+      ...(sh.veoExtend7sPrompt
+        ? [`  Veo +7s Extend: ${sh.veoExtend7sPrompt}`]
+        : []),
+      '',
+    );
+  }
+
+  return [...headerLines, '', ...shotDeltaLines].join('\n').trim();
+}
+
+function buildStandaloneSceneFlowQueueListInternal(
+  pkg: PartialScenePacketSource,
+  batchRange?: SixShotBatchRange,
+): string {
+  const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
+  return targetShots
+    .map((sh) =>
+      [
+        `--- ${sh.shotId} (${sh.dailyFilename} · ${sh.editorialDurationSec.toFixed(1)}s · Attach Image Plates: ${sh.allHandles.map((h) => handleToImagePlateFilename(h)).join(', ')}) ---`,
+        sh.compiledFlowPrompt,
+        ...(sh.veoExtend7sPrompt ? [sh.veoExtend7sPrompt] : []),
+      ].join('\n'),
+    )
+    .join('\n\n');
+}
+
+function buildDeduplicatedSceneBlenderPacketInternal(
+  pkg: PartialScenePacketSource,
+  batchRange?: SixShotBatchRange,
+): string {
+  const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
+  const batchHeaderTag = batchRange
+    ? ` — CONTINUITY ${batchRange.label.toUpperCase()} OF ${pkg.totalCuts} SHOTS`
+    : ` — ALL ${pkg.totalCuts} SHOTS`;
+  const firstSceneSection =
+    targetShots[0]?.blenderSections.sceneBuilder ??
+    '[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]\n- 6.0m x 5.2m x 2.8m metric greybox room shell on 1.0m grid.';
+
+  const uniqueRigs = new Map<string, string>();
+  const uniqueProps = new Map<string, string>();
+  for (const sh of targetShots) {
+    if (sh.characterIngredient && !uniqueRigs.has(sh.characterIngredient.handle)) {
+      const isCat = sh.characterIngredient.handle.startsWith('@Flores_Cat');
+      uniqueRigs.set(
+        sh.characterIngredient.handle,
+        `${sh.characterIngredient.handle} (${isCat ? '0.36m feline quadruped armature' : '1.72m biped mannequin armature'})`,
+      );
+    }
+    for (const ing of sh.sceneIngredients) {
+      if (ing.kind === 'prop' && !uniqueProps.has(ing.handle)) {
+        uniqueProps.set(ing.handle, `${ing.handle} (${ing.label})`);
+      }
+    }
+  }
+
+  const headerLines = [
+    `=== [3D PREVIZ] SCENE ${pkg.sceneNumber} MASTER 3D ROOM SHELL, PROPS & LIGHTS (${pkg.sceneCode}${batchHeaderTag}) ===`,
+    `SLUGLINE & SYNC: ${pkg.slugline} · 24.000 fps NDF · Metric 1.0m Grid (STATED ONCE FOR ALL SHOTS BELOW)`,
+    firstSceneSection,
+    `- Shared Mannequin Armatures: ${uniqueRigs.size > 0 ? Array.from(uniqueRigs.values()).join(' · ') : 'Architectural empty-room pass (zero character armatures)'}`,
+    `- Shared Prop Bounding Boxes: ${uniqueProps.size > 0 ? Array.from(uniqueProps.values()).join(' · ') : 'Standard furniture proxy volumes'}`,
+    '',
+    `--- LEAN PER-SHOT 24FPS RIG & HIGGSFIELD CAMERA DELTAS (${targetShots.length} ${targetShots.length === 1 ? 'SHOT' : 'SHOTS'}) ---`,
+  ];
+
+  const shotLines: string[] = [];
+  for (const sh of targetShots) {
+    const pad2 = String(sh.shotNumber).padStart(2, '0');
+    const rigCompact = sh.blenderSections.characterRig
+      .split('\n')
+      .filter((line) => !line.startsWith('[CHARACTER'))
+      .join('\n');
+    const camCompact = sh.blenderSections.cameraTrack
+      .split('\n')
+      .filter((line) => !line.startsWith('[HIGGSFIELD'))
+      .join('\n');
+    shotLines.push(
+      `SHOT ${pad2} (${sh.shotId} · ${sh.editorialFrames24}f @ 24.000 fps · ${sh.lensMm} · ${sh.trackRole})`,
+      rigCompact,
+      camCompact,
+      '',
+    );
+  }
+
+  return [...headerLines, '', ...shotLines].join('\n').trim();
+}
+
+/**
+ * Compiles the deduplicated "One-Per-Scene Master Continuity Lock + Lean Shot Deltas" packet
+ * for Google Flow Agent (or a specific 6-Shot Continuity Batch when `batchRange` is supplied).
+ */
+export function compileDeduplicatedSceneFlowPacket(
+  pkg: CompiledSceneFlowPackage,
+  batchRange?: SixShotBatchRange,
+): string {
+  if (!batchRange) return pkg.deduplicatedFlowScenePacket;
+  return buildDeduplicatedSceneFlowPacketInternal(
+    pkg,
+    undefined,
+    undefined,
+    false,
+    batchRange,
+  );
+}
+
+/**
+ * Compiles standalone self-contained 5-slot Flow prompts for direct shot-by-shot queue pasting
+ * (optionally scoped to a 6-Shot Continuity Batch).
+ */
+export function compileStandaloneSceneFlowQueueList(
+  pkg: CompiledSceneFlowPackage,
+  batchRange?: SixShotBatchRange,
+): string {
+  if (!batchRange) return pkg.standaloneFlowQueueList;
+  return buildStandaloneSceneFlowQueueListInternal(pkg, batchRange);
+}
+
+/**
+ * Compiles the deduplicated "Master 3D Room Shell, Props & Lights + Lean 24fps Rig/Camera Deltas"
+ * packet for Blender + Higgsfield 3D Previz (or a specific 6-Shot Continuity Batch).
+ */
+export function compileDeduplicatedSceneBlenderPacket(
+  pkg: CompiledSceneFlowPackage,
+  batchRange?: SixShotBatchRange,
+): string {
+  if (!batchRange) return pkg.deduplicatedBlenderScenePacket;
+  return buildDeduplicatedSceneBlenderPacketInternal(pkg, batchRange);
 }

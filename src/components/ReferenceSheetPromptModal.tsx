@@ -993,7 +993,7 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
-              Fill-in-the-blank visual prompt bubbles (`Who · When · Where · What · Objects · Why`) paired with byte-identical static Letter-Landscape PDF code
+              Export each #FAF5E8 turnaround or 360° room wall pass as an individual <span className="font-mono text-emerald-300">.png / .jpg</span> Reference Image Plate for Google Flow Ingredients (Section 2 Universal PDF Builder Code remains 100% frozen)
             </p>
           </div>
 

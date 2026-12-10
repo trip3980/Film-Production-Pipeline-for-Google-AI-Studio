@@ -7,8 +7,10 @@ use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::Manager;
+use std::time::Duration;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 // Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host & interchange capabilities
 // (`craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-mesh`, `craft-platform`,
@@ -50,6 +52,9 @@ struct PortableVaultPaths {
 struct HostRuntimeState {
     paths: PortableVaultPaths,
     io_lock: Mutex<()>,
+    quit_ready_acked: AtomicBool,
+    close_in_progress: AtomicBool,
+    allow_window_close: AtomicBool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +219,11 @@ fn craft_write_session_guard_json(
     atomic_write_string(&state.paths.session_guard_path, &raw_json)
 }
 
+#[tauri::command]
+fn craft_confirm_quit_ready(state: tauri::State<'_, HostRuntimeState>) {
+    state.quit_ready_acked.store(true, Ordering::SeqCst);
+}
+
 fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
     let config_hint = paths.config_toml_path.to_string_lossy().replace('\\', "/");
     let portable_bool = if paths.portable_mode { "true" } else { "false" };
@@ -236,7 +246,8 @@ fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
           readSettingsBakJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_settings_bak_json'),
           writeSettingsBakJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_settings_bak_json', {{ rawJson }}),
           readSessionGuardJson: () => window.__TAURI_INTERNALS__.invoke('craft_read_session_guard_json'),
-          writeSessionGuardJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_session_guard_json', {{ rawJson }})
+          writeSessionGuardJson: (rawJson) => window.__TAURI_INTERNALS__.invoke('craft_write_session_guard_json', {{ rawJson }}),
+          confirmQuitReady: () => window.__TAURI_INTERNALS__.invoke('craft_confirm_quit_ready')
         }};
         "#
     )
@@ -251,6 +262,9 @@ fn main() {
         .manage(HostRuntimeState {
             paths,
             io_lock: Mutex::new(()),
+            quit_ready_acked: AtomicBool::new(false),
+            close_in_progress: AtomicBool::new(false),
+            allow_window_close: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             craft_read_settings_json,
@@ -259,22 +273,73 @@ fn main() {
             craft_write_settings_bak_json,
             craft_read_session_guard_json,
             craft_write_session_guard_json,
+            craft_confirm_quit_ready,
         ])
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                let _ = window.app_handle().webview_windows().get("main").map(|wv| {
-                    let _ = wv.eval("(window.flowStudio || window.flowcraft) && (window.flowStudio || window.flowcraft).request('quit.prepare');");
-                });
+            if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<HostRuntimeState>();
-                stamp_native_clean_exit(&state);
+                if state.allow_window_close.load(Ordering::SeqCst) {
+                    stamp_native_clean_exit(&state);
+                    return;
+                }
+
+                api.prevent_close();
+                if state.close_in_progress.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+
+                state.quit_ready_acked.store(false, Ordering::SeqCst);
+                let app_handle = window.app_handle().clone();
+                let label = window.label().to_string();
+
+                let eval_ok = app_handle
+                    .get_webview_window(&label)
+                    .map(|wv| {
+                        wv.eval(
+                            "(function(){var api=window.flowStudio||window.flowcraft;var ack=function(){try{window.__CRAFT_WEB_HOST__&&window.__CRAFT_WEB_HOST__.confirmQuitReady&&window.__CRAFT_WEB_HOST__.confirmQuitReady();}catch(_){}};if(api&&api.request){Promise.resolve(api.request('quit.prepare')).catch(function(){}).finally(ack);}else{ack();}})();",
+                        )
+                        .is_ok()
+                    })
+                    .unwrap_or(false);
+
+                if !eval_ok {
+                    state.quit_ready_acked.store(true, Ordering::SeqCst);
+                }
+
+                std::thread::spawn(move || {
+                    for _ in 0..30 {
+                        if app_handle
+                            .state::<HostRuntimeState>()
+                            .quit_ready_acked
+                            .load(Ordering::SeqCst)
+                        {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let host_state = app_handle.state::<HostRuntimeState>();
+                    stamp_native_clean_exit(&host_state);
+                    host_state.allow_window_close.store(true, Ordering::SeqCst);
+                    if let Some(wv) = app_handle.get_webview_window(&label) {
+                        let _ = wv.close();
+                    }
+                });
             }
         })
         .setup(move |app| {
-            if let Some(main_window) = app.get_webview_window("main") {
-                let _ = main_window.eval(&init_script);
-            }
             // Ensure persistent WebView IndexedDB profile directory exists on first portable boot
             let _ = fs::create_dir_all(&webview_dir);
+            WebviewWindowBuilder::new(
+                app.handle(),
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("Google Flow Feature-Film Studio v2.2.0")
+            .inner_size(1480.0, 940.0)
+            .min_inner_size(1024.0, 700.0)
+            .resizable(true)
+            .initialization_script(&init_script)
+            .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

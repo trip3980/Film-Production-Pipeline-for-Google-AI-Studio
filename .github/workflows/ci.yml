@@ -1,4 +1,4 @@
-name: CI — Web Studio Typecheck, Tests & Production Build
+name: CI — Web Studio, Lazy Chunks & Rust Desktop Host Verification
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   verify-web-studio:
-    name: Typecheck, Test & Build (Node 20)
+    name: Typecheck, Test, Audit & Static Build (Node 20)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,10 +28,61 @@ jobs:
         run: npm ci
 
       - name: Strict TypeScript check
-        run: npm run typecheck
+        run: npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 
       - name: Run full Vitest regression suite
         run: npm test
 
+      - name: Audit npm dependency tree
+        run: npm audit --audit-level=high
+
       - name: Build portable static bundle (base ./)
         run: npm run build
+
+      - name: Verify built dist entry and code-split modal chunks
+        run: |
+          test -s dist/index.html
+          test -d dist/assets
+          ls -lh dist/assets/*.js
+
+  verify-desktop-rust:
+    name: Cargo Check — Desktop Tauri Host (Rust 1.95)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK 4.1 & GTK build libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils
+
+      - name: Setup Rust 1.95+ toolchain (edition 2024 for storytold/craft-libs)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo registry & desktop/target
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'desktop -> target'
+
+      - name: Ensure frontendDist directory exists for tauri::generate_context!()
+        run: |
+          mkdir -p dist
+          printf '<!doctype html><html><body>check</body></html>\n' > dist/index.html
+
+      - name: Typecheck & compile-check Rust desktop host
+        run: cargo check --manifest-path desktop/Cargo.toml

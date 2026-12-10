@@ -26,24 +26,54 @@ import {
   prettifySlugLabelIfNeeded,
 } from './plateAutoMatcher';
 
-export const FLOW_MASTER_BG_HEX = '#FAF5E8';
-export const FLOW_MASTER_BG_RGB: readonly [number, number, number] = [250, 245, 232];
-export const FLOW_MASTER_WIDTH = 3840;
-export const FLOW_MASTER_HEIGHT = 2160;
-export const FLOW_MASTER_FALLBACK_WIDTH = 3200;
-export const FLOW_MASTER_FALLBACK_HEIGHT = 1800;
-export const FLOW_MASTER_GUTTER_PX = 32;
-export const FLOW_MASTER_PNG_TARGET_MAX_BYTES = 10 * 1024 * 1024; // 10 MB crisp PNG target
-export const FLOW_MASTER_HARD_MAX_BYTES = 18 * 1024 * 1024; // < 20 MB Google Flow hard cap
-export const FLOW_TALL_STRIP_ASPECT_THRESHOLD = 1.35; // height / width > 1.35
+import {
+  FLOW_MASTER_BG_HEX,
+  FLOW_MASTER_FALLBACK_GUTTER_PX,
+  FLOW_MASTER_FALLBACK_HEIGHT,
+  FLOW_MASTER_FALLBACK_WIDTH,
+  FLOW_MASTER_GUTTER_PX,
+  FLOW_MASTER_HARD_MAX_BYTES,
+  FLOW_MASTER_HEIGHT,
+  FLOW_MASTER_PNG_TARGET_MAX_BYTES,
+  FLOW_MASTER_WIDTH,
+  type MasterGridLayoutPlan,
+  computeCellDrawPlacement,
+  computeCharacter3ColRects,
+  computeMasterGridCellRects,
+  computeTallVerticalStripBandRects,
+} from './flowMasterLayout';
+import type {
+  FlowMasterWorkerRequest,
+  FlowMasterWorkerResponse,
+} from './flowMasterWorker';
 
-// Exact 3-Column Human Character Master Panel Geometry on 3840 x 2160 (#FAF5E8)
-// 72 + 1340 + 32 + 1052 + 32 + 1240 + 72 = 3840; 90 + 1980 + 90 = 2160
-export const CHARACTER_3COL_LEFT_WIDTH = 1340;
-export const CHARACTER_3COL_CENTER_WIDTH = 1052;
-export const CHARACTER_3COL_RIGHT_WIDTH = 1240;
-export const CHARACTER_3COL_PANEL_HEIGHT = 1980;
-export const CHARACTER_3COL_INNER_GUTTER = 32;
+export {
+  CHARACTER_3COL_CENTER_WIDTH,
+  CHARACTER_3COL_INNER_GUTTER,
+  CHARACTER_3COL_LEFT_WIDTH,
+  CHARACTER_3COL_PANEL_HEIGHT,
+  CHARACTER_3COL_RIGHT_WIDTH,
+  FLOW_MASTER_BG_HEX,
+  FLOW_MASTER_BG_RGB,
+  FLOW_MASTER_FALLBACK_GUTTER_PX,
+  FLOW_MASTER_FALLBACK_HEIGHT,
+  FLOW_MASTER_FALLBACK_WIDTH,
+  FLOW_MASTER_GUTTER_PX,
+  FLOW_MASTER_HARD_MAX_BYTES,
+  FLOW_MASTER_HEIGHT,
+  FLOW_MASTER_PNG_TARGET_MAX_BYTES,
+  FLOW_MASTER_WIDTH,
+  FLOW_TALL_STRIP_ASPECT_THRESHOLD,
+  computeCellDrawPlacement,
+  computeCharacter3ColRects,
+  computeMasterGridCellRects,
+  computeTallVerticalStripBandRects,
+  detectTallVerticalStrip,
+  type CellDrawPlacement,
+  type MasterGridCellRect,
+  type MasterGridLayoutPlan,
+  type StripSliceRect,
+} from './flowMasterLayout';
 
 export const FLOW_PDF_REJECTION_TOAST =
   'Google Flow accepts image plates only (.png/.jpg/.webp). Export or attach the 16:9 Pure-Artwork Master .png instead of the PDF packet.';
@@ -88,26 +118,7 @@ export const FLOW_SLOT_TARGET_ANGLE_OPTIONS: ReadonlyArray<{
   },
 ];
 
-export interface MasterGridCellRect {
-  index: number;
-  col: number;
-  row: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  panelLabel?: string;
-}
 
-export interface MasterGridLayoutPlan {
-  gridLayout: '2x2' | '3x2' | 'character_3col';
-  cols: 2 | 3;
-  rows: 1 | 2;
-  canvasWidth: number;
-  canvasHeight: number;
-  gutterPx: number;
-  cells: MasterGridCellRect[];
-}
 
 export interface StitchedFlowMasterPngResult {
   blob: Blob;
@@ -1180,134 +1191,7 @@ export function buildMasterSheetViewSelectionClause(
   return `Attach Image Plates (${masterFiles}): 16:9 Pure-Artwork Masters — ${items.join(' · ')}.${suffix}`;
 }
 
-/**
- * Pure deterministic layout calculator for `3840x2160` (`16:9`) Human Character 3-Column Master PNGs:
- * - Left Panel (`1340 x 1980`): 4-View Matched-Scale Full-Body Turnaround
- * - Center Panel (`1052 x 1980`): `2x2` Facial Expression Busts (zero `+` cross-hairs)
- * - Right Panel (`1240 x 1980`): Mandatory Outfit-, Age-, Sleeve-, and Wrist-Locked 8-Pose Full-Arm & Hand Continuity Panel
- * Centered on `3840 x 2160` `#FAF5E8` (`72px` outer left/right margins, `32px` inner gutters, `90px` top/bottom margins).
- */
-export function computeCharacter3ColRects(
-  canvasWidth = FLOW_MASTER_WIDTH,
-  canvasHeight = FLOW_MASTER_HEIGHT,
-): MasterGridLayoutPlan {
-  const scaleX = canvasWidth / FLOW_MASTER_WIDTH;
-  const scaleY = canvasHeight / FLOW_MASTER_HEIGHT;
 
-  const leftW = Math.round(CHARACTER_3COL_LEFT_WIDTH * scaleX);
-  const centerW = Math.round(CHARACTER_3COL_CENTER_WIDTH * scaleX);
-  const rightW = Math.round(CHARACTER_3COL_RIGHT_WIDTH * scaleX);
-  const gutterPx = Math.round(CHARACTER_3COL_INNER_GUTTER * scaleX);
-  const panelH = Math.round(CHARACTER_3COL_PANEL_HEIGHT * scaleY);
-
-  const totalContentW = leftW + gutterPx + centerW + gutterPx + rightW;
-  const marginX = Math.max(16, Math.floor((canvasWidth - totalContentW) / 2));
-  const marginY = Math.max(16, Math.floor((canvasHeight - panelH) / 2));
-
-  const x0 = marginX;
-  const x1 = x0 + leftW + gutterPx;
-  const x2 = x1 + centerW + gutterPx;
-
-  return {
-    gridLayout: 'character_3col',
-    cols: 3,
-    rows: 1,
-    canvasWidth,
-    canvasHeight,
-    gutterPx,
-    cells: [
-      {
-        index: 0,
-        col: 0,
-        row: 0,
-        x: x0,
-        y: marginY,
-        width: leftW,
-        height: panelH,
-        panelLabel: 'Left (1340×1980) · 4-View Full-Body Turnaround',
-      },
-      {
-        index: 1,
-        col: 1,
-        row: 0,
-        x: x1,
-        y: marginY,
-        width: centerW,
-        height: panelH,
-        panelLabel: 'Center (1052×1980) · 2×2 Facial Expression Busts',
-      },
-      {
-        index: 2,
-        col: 2,
-        row: 0,
-        x: x2,
-        y: marginY,
-        width: rightW,
-        height: panelH,
-        panelLabel: 'Right (1240×1980) · 8-Pose Full-Arm, Sleeve & Wrist/Hand Panel',
-      },
-    ],
-  };
-}
-
-/**
- * Pure deterministic layout calculator for `3840x2160` (`16:9`) Pure-Artwork Master PNG grids:
- * - `1..4` plates -> balanced `2x2` grid
- * - `5..6` plates -> balanced `3x2` grid
- * Uses clean `32px` `#FAF5E8` outer margins and breathing gutters with zero borders or divider lines.
- */
-export function computeMasterGridCellRects(
-  plateCount: number,
-  canvasWidth = FLOW_MASTER_WIDTH,
-  canvasHeight = FLOW_MASTER_HEIGHT,
-  gutterPx = FLOW_MASTER_GUTTER_PX,
-): MasterGridLayoutPlan {
-  const clampedCount = Math.max(1, Math.min(6, Math.round(plateCount)));
-  const cols: 2 | 3 = clampedCount <= 4 ? 2 : 3;
-  const rows: 2 = 2;
-  const gridLayout: '2x2' | '3x2' = cols === 2 ? '2x2' : '3x2';
-
-  const usableW = Math.max(cols, canvasWidth - gutterPx * (cols + 1));
-  const usableH = Math.max(rows, canvasHeight - gutterPx * (rows + 1));
-  const cellW = Math.floor(usableW / cols);
-  const cellH = Math.floor(usableH / rows);
-
-  const cells: MasterGridCellRect[] = [];
-  for (let r = 0; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      const index = r * cols + c;
-      cells.push({
-        index,
-        col: c,
-        row: r,
-        x: gutterPx + c * (cellW + gutterPx),
-        y: gutterPx + r * (cellH + gutterPx),
-        width: cellW,
-        height: cellH,
-      });
-    }
-  }
-
-  return {
-    gridLayout,
-    cols,
-    rows,
-    canvasWidth,
-    canvasHeight,
-    gutterPx,
-    cells,
-  };
-}
-
-/**
- * Detects tall vertical composite strips (`height / width > 1.35`) that Google Flow would shrink/letterbox.
- */
-export function detectTallVerticalStrip(width: number, height: number): boolean {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-    return false;
-  }
-  return height / width > FLOW_TALL_STRIP_ASPECT_THRESHOLD;
-}
 
 function loadHtmlImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -1396,11 +1280,7 @@ function renderSlicesOnto16x9Canvas(params: {
   params.slices.slice(0, maxCells).forEach((slice, idx) => {
     const cell = plan.cells[idx];
     if (!cell || slice.sw <= 0 || slice.sh <= 0) return;
-    const scale = Math.min(cell.width / slice.sw, cell.height / slice.sh);
-    const drawW = Math.max(1, Math.round(slice.sw * scale));
-    const drawH = Math.max(1, Math.round(slice.sh * scale));
-    const drawX = cell.x + Math.floor((cell.width - drawW) / 2);
-    const drawY = cell.y + Math.floor((cell.height - drawH) / 2);
+    const { drawX, drawY, drawW, drawH } = computeCellDrawPlacement(cell, slice.sw, slice.sh);
     ctx.drawImage(
       slice.source,
       slice.sx,
@@ -1470,7 +1350,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
       slices: params.slices,
       canvasWidth: FLOW_MASTER_FALLBACK_WIDTH,
       canvasHeight: FLOW_MASTER_FALLBACK_HEIGHT,
-      gutterPx: 28,
+      gutterPx: FLOW_MASTER_FALLBACK_GUTTER_PX,
       forceCharacter3Col: params.forceCharacter3Col,
     });
     fallbackCanvas = rendered3200.canvas;
@@ -1513,6 +1393,106 @@ async function encodeMasterCanvasWithSizeGuard(params: {
   }
 }
 
+export function canUseOffscreenMasterWorker(): boolean {
+  return (
+    typeof Worker !== 'undefined' &&
+    typeof OffscreenCanvas !== 'undefined' &&
+    typeof createImageBitmap === 'function'
+  );
+}
+
+async function tryRenderMasterInWorker(params: {
+  mode: 'grid' | 'repack';
+  blobs: readonly Blob[];
+  handle: `@${string}`;
+  kind: 'character' | 'scene' | 'prop';
+  lightingClock: LightingClock | 'OUTFIT';
+  forceCharacter3Col?: boolean;
+  bandCount?: 4 | 6;
+  customMasterFilenameOverride?: string;
+}): Promise<StitchedFlowMasterPngResult | null> {
+  if (!canUseOffscreenMasterWorker()) {
+    return null;
+  }
+
+  let worker: Worker | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  try {
+    worker = new Worker(new URL('./flowMasterWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    const requestId = `fm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const workerOutcome = await new Promise<FlowMasterWorkerResponse>((resolve, reject) => {
+      if (!worker) {
+        reject(new Error('OffscreenCanvas worker failed to initialize.'));
+        return;
+      }
+
+      timeoutId = setTimeout(() => {
+        reject(new Error('OffscreenCanvas worker timed out.'));
+      }, 25_000);
+
+      worker.onmessage = (event: MessageEvent<FlowMasterWorkerResponse>) => {
+        if (event.data?.requestId !== requestId) return;
+        resolve(event.data);
+      };
+      worker.onerror = (errEvent) => {
+        reject(new Error(errEvent.message || 'OffscreenCanvas worker error.'));
+      };
+
+      const payload: FlowMasterWorkerRequest = {
+        requestId,
+        mode: params.mode,
+        blobs: [...params.blobs],
+        forceCharacter3Col: params.forceCharacter3Col,
+        bandCount: params.bandCount,
+      };
+      worker.postMessage(payload);
+    });
+
+    if (!workerOutcome.ok) {
+      return null;
+    }
+
+    const { masterFilename, effectiveClock } = buildMasterSheetFilename({
+      handle: params.handle,
+      kind: params.kind,
+      lightingClock: params.lightingClock,
+      preferExplicitDusk: params.lightingClock === 'DUSK',
+      customMasterFilenameOverride: params.customMasterFilenameOverride,
+    });
+    const finalFilename =
+      workerOutcome.mimeType === 'image/webp'
+        ? masterFilename.replace(/\.png$/i, '.webp')
+        : masterFilename;
+
+    return {
+      blob: workerOutcome.blob,
+      mimeType: workerOutcome.mimeType,
+      masterFilename: finalFilename,
+      masterId: buildFlowMasterId(params.handle, effectiveClock),
+      handle: params.handle,
+      lightingClock: effectiveClock,
+      gridLayout: workerOutcome.gridLayout,
+      plateCount: workerOutcome.plateCount,
+      width: workerOutcome.width,
+      height: workerOutcome.height,
+      byteSize: workerOutcome.byteSize,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+    if (worker) {
+      worker.terminate();
+    }
+  }
+}
+
 /**
  * Stitches 3 Human Character panels — Left (`1340x1980` 4-View Turnaround),
  * Center (`1052x1980` 2x2 Facial Busts), and Right (`1240x1980` 8-Pose Arm/Sleeve/Wrist/Hand Panel) —
@@ -1529,6 +1509,19 @@ export async function stitchCharacter3ColMaster16x9(params: {
     );
   }
   const capped = params.panelBlobs.slice(0, 3);
+  const offscreenResult = await tryRenderMasterInWorker({
+    mode: 'grid',
+    blobs: capped,
+    handle: params.handle,
+    kind: 'character',
+    lightingClock: 'OUTFIT',
+    forceCharacter3Col: true,
+    customMasterFilenameOverride: params.customMasterFilenameOverride,
+  });
+  if (offscreenResult) {
+    return offscreenResult;
+  }
+
   const decoded = await Promise.all(capped.map((b) => loadHtmlImageFromBlob(b)));
   const slices: DrawableSourceSlice[] = decoded.map((img) => ({
     source: img,
@@ -1564,6 +1557,18 @@ export async function stitchFlowMasterGrid16x9(params: {
     throw new Error('Select between 1 and 6 image plates (.png, .jpg, or .webp) to stitch.');
   }
   const capped = params.plateBlobs.slice(0, 6);
+  const offscreenResult = await tryRenderMasterInWorker({
+    mode: 'grid',
+    blobs: capped,
+    handle: params.handle,
+    kind: params.kind,
+    lightingClock: params.lightingClock,
+    customMasterFilenameOverride: params.customMasterFilenameOverride,
+  });
+  if (offscreenResult) {
+    return offscreenResult;
+  }
+
   const decoded = await Promise.all(capped.map((b) => loadHtmlImageFromBlob(b)));
   const slices: DrawableSourceSlice[] = decoded.map((img) => ({
     source: img,
@@ -1583,35 +1588,6 @@ export async function stitchFlowMasterGrid16x9(params: {
 }
 
 /**
- * Pure slice geometry for repacking a tall vertical composite strip (`height / width > 1.35`)
- * into `4` or `6` horizontal crop bands without overlapping or repeating top bands.
- */
-export function computeTallVerticalStripBandRects(
-  totalW: number,
-  totalH: number,
-  bandCount?: 4 | 6,
-): Array<{ sx: number; sy: number; sw: number; sh: number }> {
-  const safeW = Math.max(1, Math.round(totalW));
-  const safeH = Math.max(1, Math.round(totalH));
-  const ratio = safeH / safeW;
-  const bands: 4 | 6 = bandCount ?? (ratio > 2.4 ? 6 : 4);
-  const bandH = Math.max(1, Math.floor(safeH / bands));
-
-  const rects: Array<{ sx: number; sy: number; sw: number; sh: number }> = [];
-  for (let i = 0; i < bands; i += 1) {
-    const sy = Math.min(safeH - 1, i * bandH);
-    const sh = i === bands - 1 ? Math.max(1, safeH - sy) : Math.min(bandH, safeH - sy);
-    rects.push({
-      sx: 0,
-      sy,
-      sw: safeW,
-      sh,
-    });
-  }
-  return rects;
-}
-
-/**
  * Repacks a tall vertical strip (`height / width > 1.35`) horizontally into a crisp `3840 x 2160` (`16:9`)
  * `#FAF5E8` `2x2` or `3x2` Master `.png` so Google Flow never shrinks vertical details.
  */
@@ -1622,6 +1598,18 @@ export async function repackTallVerticalStripTo16x9Grid(params: {
   lightingClock: LightingClock | 'OUTFIT';
   bandCount?: 4 | 6;
 }): Promise<StitchedFlowMasterPngResult> {
+  const offscreenResult = await tryRenderMasterInWorker({
+    mode: 'repack',
+    blobs: [params.tallStripBlob],
+    handle: params.handle,
+    kind: params.kind,
+    lightingClock: params.lightingClock,
+    bandCount: params.bandCount,
+  });
+  if (offscreenResult) {
+    return offscreenResult;
+  }
+
   const img = await loadHtmlImageFromBlob(params.tallStripBlob);
   const totalW = Math.max(1, img.naturalWidth || img.width);
   const totalH = Math.max(1, img.naturalHeight || img.height);

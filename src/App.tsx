@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -8,12 +8,9 @@ import {
   Copy,
   RotateCcw,
 } from 'lucide-react';
-import { CraftActionsPalette } from './craft/CraftActionsPalette';
-import { CraftBackstage, type CraftBackstageSection } from './craft/CraftBackstage';
-import { CraftHelpModal, type CraftHelpTab } from './craft/CraftHelpModal';
-import { CraftHistoryDrawer } from './craft/CraftHistoryDrawer';
+import type { CraftBackstageSection } from './craft/CraftBackstage';
+import type { CraftHelpTab } from './craft/CraftHelpModal';
 import { CraftMenuBar } from './craft/CraftMenuBar';
-import { CraftSettingsModal } from './craft/CraftSettingsModal';
 import {
   CraftToolRailSidebar,
   type CraftToolRailTab,
@@ -139,20 +136,14 @@ import type {
   StudioPromptMode,
   VoiceoverFlowMode,
 } from './types/promptBubbles';
-import { AddShotPromptModal } from './components/AddShotPromptModal';
 import type { BubbleEditScope } from './components/bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
-import { FlowMasterStitcherModal } from './components/FlowMasterStitcherModal';
 import { FlowShotCard } from './components/FlowShotCard';
-import { FountainImportModal } from './components/FountainImportModal';
-import { GoogleFlowWorkspaceModal } from './components/GoogleFlowWorkspaceModal';
-import { NewProjectModal, type ProjectModalTab } from './components/NewProjectModal';
-import { ReferenceSheetPromptModal } from './components/ReferenceSheetPromptModal';
-import { SaveSlotsModal } from './components/SaveSlotsModal';
+import type { ProjectModalTab } from './components/NewProjectModal';
 import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
 import { SelectedShotInspector } from './components/SelectedShotInspector';
-import { StressTestAuditModal } from './components/StressTestAuditModal';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
+import { useModalFocusRestore } from './hooks/useModalFocusRestore';
 import {
   copyTextSafe,
   downloadBlobSafe,
@@ -160,6 +151,72 @@ import {
   normalizeCanonicalShotId,
   parseJsonSafe,
 } from './utils/exportSafe';
+
+const FlowMasterStitcherModal = lazy(() =>
+  import('./components/FlowMasterStitcherModal').then((m) => ({
+    default: m.FlowMasterStitcherModal,
+  })),
+);
+const FountainImportModal = lazy(() =>
+  import('./components/FountainImportModal').then((m) => ({
+    default: m.FountainImportModal,
+  })),
+);
+const NewProjectModal = lazy(() =>
+  import('./components/NewProjectModal').then((m) => ({
+    default: m.NewProjectModal,
+  })),
+);
+const AddShotPromptModal = lazy(() =>
+  import('./components/AddShotPromptModal').then((m) => ({
+    default: m.AddShotPromptModal,
+  })),
+);
+const ReferenceSheetPromptModal = lazy(() =>
+  import('./components/ReferenceSheetPromptModal').then((m) => ({
+    default: m.ReferenceSheetPromptModal,
+  })),
+);
+const StressTestAuditModal = lazy(() =>
+  import('./components/StressTestAuditModal').then((m) => ({
+    default: m.StressTestAuditModal,
+  })),
+);
+const GoogleFlowWorkspaceModal = lazy(() =>
+  import('./components/GoogleFlowWorkspaceModal').then((m) => ({
+    default: m.GoogleFlowWorkspaceModal,
+  })),
+);
+const SaveSlotsModal = lazy(() =>
+  import('./components/SaveSlotsModal').then((m) => ({
+    default: m.SaveSlotsModal,
+  })),
+);
+const CraftBackstage = lazy(() =>
+  import('./craft/CraftBackstage').then((m) => ({
+    default: m.CraftBackstage,
+  })),
+);
+const CraftHistoryDrawer = lazy(() =>
+  import('./craft/CraftHistoryDrawer').then((m) => ({
+    default: m.CraftHistoryDrawer,
+  })),
+);
+const CraftActionsPalette = lazy(() =>
+  import('./craft/CraftActionsPalette').then((m) => ({
+    default: m.CraftActionsPalette,
+  })),
+);
+const CraftSettingsModal = lazy(() =>
+  import('./craft/CraftSettingsModal').then((m) => ({
+    default: m.CraftSettingsModal,
+  })),
+);
+const CraftHelpModal = lazy(() =>
+  import('./craft/CraftHelpModal').then((m) => ({
+    default: m.CraftHelpModal,
+  })),
+);
 
 const LEGACY_COMPLETED_SHOTS_KEY = 'open_reel_flow_v2_completed_shots';
 
@@ -740,6 +797,8 @@ export function App(): React.ReactElement {
     isSettingsModalOpen ||
     isStressTestModalOpen ||
     isFlowWorkspaceModalOpen;
+
+  useModalFocusRestore(anyModalOpen);
 
   const closeAllStudioModals = () => {
     setIsBackstageOpen(false);
@@ -3178,199 +3237,227 @@ export function App(): React.ReactElement {
         resetKey={`${String(anyModalOpen)}-${activeProject.projectId}-${clampedSelectedSceneNumber}`}
         onReset={closeAllStudioModals}
       >
-        <FlowMasterStitcherModal
-          isOpen={masterStitcherState.isOpen}
-          project={activeProject}
-          initialHandle={masterStitcherState.handle}
-          initialClock={masterStitcherState.clock}
-          onClose={() => setMasterStitcherState((s) => ({ ...s, isOpen: false }))}
-          onMasterSheetSaved={handleMasterSheetSaved}
-        />
+        <Suspense fallback={null}>
+          {masterStitcherState.isOpen && (
+            <FlowMasterStitcherModal
+              isOpen={masterStitcherState.isOpen}
+              project={activeProject}
+              initialHandle={masterStitcherState.handle}
+              initialClock={masterStitcherState.clock}
+              onClose={() => setMasterStitcherState((s) => ({ ...s, isOpen: false }))}
+              onMasterSheetSaved={handleMasterSheetSaved}
+            />
+          )}
 
-        <FountainImportModal
-          isOpen={isFountainModalOpen}
-          activeScene={activeSceneSpec}
-          allScenes={activeProject.scenes}
-          onClose={() => setIsFountainModalOpen(false)}
-          onApplyBeats={handleApplyFountainBeats}
-        />
+          {isFountainModalOpen && (
+            <FountainImportModal
+              isOpen={isFountainModalOpen}
+              activeScene={activeSceneSpec}
+              allScenes={activeProject.scenes}
+              onClose={() => setIsFountainModalOpen(false)}
+              onApplyBeats={handleApplyFountainBeats}
+            />
+          )}
 
-        <NewProjectModal
-          isOpen={projectModalState.isOpen}
-          initialTab={projectModalState.tab}
-          activeProject={activeProject}
-          pdfRenderScale={craftSettings.pdf_memory.pdfRenderScale}
-          aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
-          onClose={() => setProjectModalState((s) => ({ ...s, isOpen: false }))}
-          onProjectCreated={(newPack, banner) => {
-            const nextProjects = [...projects, newPack];
-            setShotSearchQuery('');
-            setStudioStatusBanner(banner);
-            commitWorkspaceMutation({
-              nextProjects,
-              nextActiveProjectId: newPack.projectId,
-              nextSceneNumber: 1,
-              actionLabel: `Created Project (${newPack.projectTitle})`,
-            });
-          }}
-          onProjectCommitted={(updatedPack, commitBanner) => {
-            const nextProjects = projects.map((p) =>
-              p.projectId === updatedPack.projectId ? updatedPack : p,
-            );
-            const nextSceneNum = Math.min(clampedSelectedSceneNumber, updatedPack.scenes.length);
-            setStudioStatusBanner(commitBanner);
-            commitWorkspaceMutation({
-              nextProjects,
-              nextSceneNumber: nextSceneNum,
-              actionLabel: `Committed Script Update (${updatedPack.projectTitle})`,
-            });
-          }}
-          onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
-        />
+          {projectModalState.isOpen && (
+            <NewProjectModal
+              isOpen={projectModalState.isOpen}
+              initialTab={projectModalState.tab}
+              activeProject={activeProject}
+              pdfRenderScale={craftSettings.pdf_memory.pdfRenderScale}
+              aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+              onClose={() => setProjectModalState((s) => ({ ...s, isOpen: false }))}
+              onProjectCreated={(newPack, banner) => {
+                const nextProjects = [...projects, newPack];
+                setShotSearchQuery('');
+                setStudioStatusBanner(banner);
+                commitWorkspaceMutation({
+                  nextProjects,
+                  nextActiveProjectId: newPack.projectId,
+                  nextSceneNumber: 1,
+                  actionLabel: `Created Project (${newPack.projectTitle})`,
+                });
+              }}
+              onProjectCommitted={(updatedPack, commitBanner) => {
+                const nextProjects = projects.map((p) =>
+                  p.projectId === updatedPack.projectId ? updatedPack : p,
+                );
+                const nextSceneNum = Math.min(clampedSelectedSceneNumber, updatedPack.scenes.length);
+                setStudioStatusBanner(commitBanner);
+                commitWorkspaceMutation({
+                  nextProjects,
+                  nextSceneNumber: nextSceneNum,
+                  actionLabel: `Committed Script Update (${updatedPack.projectTitle})`,
+                });
+              }}
+              onBlobCacheChanged={() => setBlobCacheVersion((v) => v + 1)}
+            />
+          )}
 
-        <AddShotPromptModal
-          isOpen={isAddShotModalOpen}
-          scenePackage={activeScenePackage}
-          onClose={() => setIsAddShotModalOpen(false)}
-          onAppendShot={handleAppendShotToScene}
-        />
+          {isAddShotModalOpen && (
+            <AddShotPromptModal
+              isOpen={isAddShotModalOpen}
+              scenePackage={activeScenePackage}
+              onClose={() => setIsAddShotModalOpen(false)}
+              onAppendShot={handleAppendShotToScene}
+            />
+          )}
 
-        <ReferenceSheetPromptModal
-          isOpen={refPromptModalState.isOpen}
-          initialMode={refPromptModalState.mode}
-          initialTargetKey={refPromptModalState.targetKey}
-          activeSceneNumber={clampedSelectedSceneNumber}
-          project={activeProject}
-          aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
-          onClose={() => setRefPromptModalState((s) => ({ ...s, isOpen: false }))}
-          onSaveBubblePreset={handleSaveBubblePreset}
-          onSaveProject={(updatedProj, saveBanner) => {
-            const nextProjects = projects.map((p) =>
-              p.projectId === updatedProj.projectId ? updatedProj : p,
-            );
-            setStudioStatusBanner(saveBanner);
-            commitWorkspaceMutation({
-              nextProjects,
-              actionLabel: `Saved Reference Sheet Bubbles (${updatedProj.projectTitle})`,
-            });
-          }}
-        />
+          {refPromptModalState.isOpen && (
+            <ReferenceSheetPromptModal
+              isOpen={refPromptModalState.isOpen}
+              initialMode={refPromptModalState.mode}
+              initialTargetKey={refPromptModalState.targetKey}
+              activeSceneNumber={clampedSelectedSceneNumber}
+              project={activeProject}
+              aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+              onClose={() => setRefPromptModalState((s) => ({ ...s, isOpen: false }))}
+              onSaveBubblePreset={handleSaveBubblePreset}
+              onSaveProject={(updatedProj, saveBanner) => {
+                const nextProjects = projects.map((p) =>
+                  p.projectId === updatedProj.projectId ? updatedProj : p,
+                );
+                setStudioStatusBanner(saveBanner);
+                commitWorkspaceMutation({
+                  nextProjects,
+                  actionLabel: `Saved Reference Sheet Bubbles (${updatedProj.projectTitle})`,
+                });
+              }}
+            />
+          )}
 
-        <StressTestAuditModal
-          isOpen={isStressTestModalOpen}
-          project={activeProject}
-          flowMode={flowMode}
-          onClose={() => setIsStressTestModalOpen(false)}
-          onJumpToScene={(sceneNum) => {
-            setSelectedSceneNumber(sceneNum);
-            setShotSearchQuery('');
-          }}
-        />
+          {isStressTestModalOpen && (
+            <StressTestAuditModal
+              isOpen={isStressTestModalOpen}
+              project={activeProject}
+              flowMode={flowMode}
+              onClose={() => setIsStressTestModalOpen(false)}
+              onJumpToScene={(sceneNum) => {
+                setSelectedSceneNumber(sceneNum);
+                setShotSearchQuery('');
+              }}
+            />
+          )}
 
-        <GoogleFlowWorkspaceModal
-          isOpen={isFlowWorkspaceModalOpen}
-          project={activeProject}
-          activeScenePackage={activeScenePackage}
-          flowMode={flowMode}
-          includeFlowAgentCollectionDirective={includeFlowAgentCollectionDirective}
-          onToggleFlowAgentCollectionDirective={handleToggleFlowCollectionDirective}
-          onClose={() => setIsFlowWorkspaceModalOpen(false)}
-        />
+          {isFlowWorkspaceModalOpen && (
+            <GoogleFlowWorkspaceModal
+              isOpen={isFlowWorkspaceModalOpen}
+              project={activeProject}
+              activeScenePackage={activeScenePackage}
+              flowMode={flowMode}
+              includeFlowAgentCollectionDirective={includeFlowAgentCollectionDirective}
+              onToggleFlowAgentCollectionDirective={handleToggleFlowCollectionDirective}
+              onClose={() => setIsFlowWorkspaceModalOpen(false)}
+            />
+          )}
 
-        <SaveSlotsModal
-          isOpen={isSaveSlotsModalOpen}
-          currentSnapshot={currentWorkspaceSnapshot}
-          onClose={() => setIsSaveSlotsModalOpen(false)}
-          onLoadSnapshot={handleLoadWorkspaceSnapshot}
-          onDownloadTextFile={(name, text, mime) =>
-            triggerBrowserDownload(name, text, mime, hostFlags)
-          }
-        />
+          {isSaveSlotsModalOpen && (
+            <SaveSlotsModal
+              isOpen={isSaveSlotsModalOpen}
+              currentSnapshot={currentWorkspaceSnapshot}
+              onClose={() => setIsSaveSlotsModalOpen(false)}
+              onLoadSnapshot={handleLoadWorkspaceSnapshot}
+              onDownloadTextFile={(name, text, mime) =>
+                triggerBrowserDownload(name, text, mime, hostFlags)
+              }
+            />
+          )}
 
-        {/* storytold/craft-libs Shell Overlays: Backstage, History Drawer, Actions Palette, Settings & Help Center */}
-        <CraftBackstage
-          isOpen={isBackstageOpen}
-          initialSection={backstageInitialSection}
-          projects={projects}
-          activeProjectId={activeProject.projectId}
-          onClose={() => setIsBackstageOpen(false)}
-          onSelectProject={(projectId) => {
-            const targetProj = projects.find((p) => p.projectId === projectId);
-            setShotSearchQuery('');
-            commitWorkspaceMutation({
-              nextProjects: projects,
-              nextActiveProjectId: projectId,
-              nextSceneNumber: 1,
-              actionLabel: `Switched Project (${targetProj?.projectTitle ?? projectId})`,
-            });
-          }}
-          onOpenNewProjectModal={() => setProjectModalState({ isOpen: true, tab: 'NEW_PROJECT' })}
-          onOpenCommitScriptModal={() =>
-            setProjectModalState({ isOpen: true, tab: 'COMMIT_DIFF' })
-          }
-          onOpenSaveSlotsModal={() => setIsSaveSlotsModalOpen(true)}
-          onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
-          onExportFullBackup={handleExportFullBackup}
-          onImportBackupOrPackJson={handleImportBackupOrPackJson}
-          onExportActivePremiereXml={() => handleDownloadActiveSceneSuite('adobe_premiere')}
-          onExportMasterAssemblyXml={() => handleDownloadMasterAssemblySuite('adobe_premiere')}
-          onExecuteCommand={executeCraftCommand}
-          onDownloadTextFile={(name, text, mime) =>
-            triggerBrowserDownload(name, text, mime, hostFlags)
-          }
-        />
+          {/* storytold/craft-libs Shell Overlays: Backstage, History Drawer, Actions Palette, Settings & Help Center */}
+          {isBackstageOpen && (
+            <CraftBackstage
+              isOpen={isBackstageOpen}
+              initialSection={backstageInitialSection}
+              projects={projects}
+              activeProjectId={activeProject.projectId}
+              onClose={() => setIsBackstageOpen(false)}
+              onSelectProject={(projectId) => {
+                const targetProj = projects.find((p) => p.projectId === projectId);
+                setShotSearchQuery('');
+                commitWorkspaceMutation({
+                  nextProjects: projects,
+                  nextActiveProjectId: projectId,
+                  nextSceneNumber: 1,
+                  actionLabel: `Switched Project (${targetProj?.projectTitle ?? projectId})`,
+                });
+              }}
+              onOpenNewProjectModal={() => setProjectModalState({ isOpen: true, tab: 'NEW_PROJECT' })}
+              onOpenCommitScriptModal={() =>
+                setProjectModalState({ isOpen: true, tab: 'COMMIT_DIFF' })
+              }
+              onOpenSaveSlotsModal={() => setIsSaveSlotsModalOpen(true)}
+              onOpenHistoryDrawer={() => setIsHistoryDrawerOpen(true)}
+              onExportFullBackup={handleExportFullBackup}
+              onImportBackupOrPackJson={handleImportBackupOrPackJson}
+              onExportActivePremiereXml={() => handleDownloadActiveSceneSuite('adobe_premiere')}
+              onExportMasterAssemblyXml={() => handleDownloadMasterAssemblySuite('adobe_premiere')}
+              onExecuteCommand={executeCraftCommand}
+              onDownloadTextFile={(name, text, mime) =>
+                triggerBrowserDownload(name, text, mime, hostFlags)
+              }
+            />
+          )}
 
-        <CraftHistoryDrawer
-          isOpen={isHistoryDrawerOpen}
-          journal={historyJournal}
-          undoChordLabel={formatCraftChordForDisplay('Mod+Z')}
-          redoChordLabel={formatCraftChordForDisplay('Mod+Shift+Z')}
-          onClose={() => setIsHistoryDrawerOpen(false)}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          onJumpToIndex={handleJumpToHistoryIndex}
-          onPinCurrentToSaveSlot={() => {
-            setIsHistoryDrawerOpen(false);
-            setIsSaveSlotsModalOpen(true);
-          }}
-          onClearHistory={handleClearHistory}
-        />
+          {isHistoryDrawerOpen && (
+            <CraftHistoryDrawer
+              isOpen={isHistoryDrawerOpen}
+              journal={historyJournal}
+              undoChordLabel={formatCraftChordForDisplay('Mod+Z')}
+              redoChordLabel={formatCraftChordForDisplay('Mod+Shift+Z')}
+              onClose={() => setIsHistoryDrawerOpen(false)}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onJumpToIndex={handleJumpToHistoryIndex}
+              onPinCurrentToSaveSlot={() => {
+                setIsHistoryDrawerOpen(false);
+                setIsSaveSlotsModalOpen(true);
+              }}
+              onClearHistory={handleClearHistory}
+            />
+          )}
 
-        <CraftActionsPalette
-          isOpen={isActionsPaletteOpen}
-          isNativeDesktopHost={isNativeDesktopHost}
-          onClose={() => setIsActionsPaletteOpen(false)}
-          onExecuteCommand={executeCraftCommand}
-        />
+          {isActionsPaletteOpen && (
+            <CraftActionsPalette
+              isOpen={isActionsPaletteOpen}
+              isNativeDesktopHost={isNativeDesktopHost}
+              onClose={() => setIsActionsPaletteOpen(false)}
+              onExecuteCommand={executeCraftCommand}
+            />
+          )}
 
-        <CraftSettingsModal
-          isOpen={isSettingsModalOpen}
-          isNativeDesktopHost={isNativeDesktopHost}
-          craftSettings={craftSettings}
-          loadReport={craftLoadReport}
-          activeProjects={projects}
-          currentWorkspace={currentWorkspaceSnapshot}
-          onClose={() => setIsSettingsModalOpen(false)}
-          onUpdateCraftSettings={handleUpdateCraftSettings}
-          onDismissLoadReportBanner={() =>
-            setCraftLoadReport((prev) => ({
-              ...prev,
-              message: null,
-            }))
-          }
-          onRestoreWorkspace={handleLoadWorkspaceSnapshot}
-          onBlobsCleared={() => setBlobCacheVersion((v) => v + 1)}
-        />
+          {isSettingsModalOpen && (
+            <CraftSettingsModal
+              isOpen={isSettingsModalOpen}
+              isNativeDesktopHost={isNativeDesktopHost}
+              craftSettings={craftSettings}
+              loadReport={craftLoadReport}
+              activeProjects={projects}
+              currentWorkspace={currentWorkspaceSnapshot}
+              onClose={() => setIsSettingsModalOpen(false)}
+              onUpdateCraftSettings={handleUpdateCraftSettings}
+              onDismissLoadReportBanner={() =>
+                setCraftLoadReport((prev) => ({
+                  ...prev,
+                  message: null,
+                }))
+              }
+              onRestoreWorkspace={handleLoadWorkspaceSnapshot}
+              onBlobsCleared={() => setBlobCacheVersion((v) => v + 1)}
+            />
+          )}
 
-        <CraftHelpModal
-          isOpen={isHelpModalOpen}
-          initialTab={helpModalTab}
-          isNativeDesktopHost={isNativeDesktopHost}
-          activeProjects={projects}
-          loadReport={craftLoadReport}
-          onClose={() => setIsHelpModalOpen(false)}
-          onExecuteCommand={executeCraftCommand}
-        />
+          {isHelpModalOpen && (
+            <CraftHelpModal
+              isOpen={isHelpModalOpen}
+              initialTab={helpModalTab}
+              isNativeDesktopHost={isNativeDesktopHost}
+              activeProjects={projects}
+              loadReport={craftLoadReport}
+              onClose={() => setIsHelpModalOpen(false)}
+              onExecuteCommand={executeCraftCommand}
+            />
+          )}
+        </Suspense>
       </StudioErrorBoundary>
     </div>
   );

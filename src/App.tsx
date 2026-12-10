@@ -160,6 +160,7 @@ import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
 import { FlowShotCard } from './components/FlowShotCard';
 import type { ProjectModalTab } from './components/NewProjectModal';
 import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
+import { SceneRequiredPlatesBox } from './components/SceneRequiredPlatesBox';
 import { SceneScriptPreviewPane } from './components/SceneScriptPreviewPane';
 import { SelectedShotInspector } from './components/SelectedShotInspector';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
@@ -3489,6 +3490,14 @@ export function App(): React.ReactElement {
               </div>
             )}
           </section>
+
+          {/* Scene-Level Required Reference Plates Disclosure Box */}
+          <SceneRequiredPlatesBox
+            scenePackage={activeScenePackage}
+            linkedPlatesById={activeProject.linkedPlatesById}
+            masterThumbUrlsByKey={masterThumbUrlsByKey}
+            onOpenMasterStitcher={(h) => handleOpenMasterStitcher(h)}
+          />
 
           {/* Calm Storyboard Shot Cards */}
           <StudioErrorBoundary

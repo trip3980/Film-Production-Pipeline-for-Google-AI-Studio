@@ -153,35 +153,130 @@ async function expandZipArchivesFromFileList(
   return { expandedFiles, expandedZipCount, zipErrors };
 }
 
-async function probeImageDimensions(file: File): Promise<{ width: number; height: number }> {
-  if (typeof Image === 'undefined' || typeof URL === 'undefined') {
-    return { width: 3840, height: 2160 };
+export interface PlateThumbnailResult {
+  width: number;
+  height: number;
+  thumbnailDataUrl: string;
+  thumbnailBlob: Blob;
+  thumbnailByteSize: number;
+}
+
+export async function generatePlateThumbnail(file: File): Promise<PlateThumbnailResult> {
+  const fallbackDims = { width: 3840, height: 2160 };
+  if (typeof Image === 'undefined' || typeof URL === 'undefined' || typeof document === 'undefined') {
+    const dummyBlob = new Blob([], { type: 'image/webp' });
+    return {
+      width: fallbackDims.width,
+      height: fallbackDims.height,
+      thumbnailDataUrl: '',
+      thumbnailBlob: dummyBlob,
+      thumbnailByteSize: 0,
+    };
   }
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    let settled = false;
-    const finish = (dims: { width: number; height: number }) => {
-      if (settled) return;
-      settled = true;
-      globalThis.clearTimeout(timer);
-      URL.revokeObjectURL(url);
-      resolve(dims);
+
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      let settled = false;
+      const timer = globalThis.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Timeout loading image: ${file.name}`));
+        }
+      }, 5000);
+      el.onload = () => {
+        if (!settled) {
+          settled = true;
+          globalThis.clearTimeout(timer);
+          resolve(el);
+        }
+      };
+      el.onerror = () => {
+        if (!settled) {
+          settled = true;
+          globalThis.clearTimeout(timer);
+          reject(new Error(`Failed to decode image: ${file.name}`));
+        }
+      };
+      el.src = url;
+    });
+
+    const origWidth = img.naturalWidth || img.width || fallbackDims.width;
+    const origHeight = img.naturalHeight || img.height || fallbackDims.height;
+
+    // Draw onto 320 × 180 (16:9, #FAF5E8 matte container) canvas preserving aspect ratio (contain)
+    const targetW = 320;
+    const targetH = 180;
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      const dummyBlob = new Blob([], { type: 'image/webp' });
+      return {
+        width: origWidth,
+        height: origHeight,
+        thumbnailDataUrl: '',
+        thumbnailBlob: dummyBlob,
+        thumbnailByteSize: 0,
+      };
+    }
+
+    // Fill matte #FAF5E8
+    ctx.fillStyle = '#FAF5E8';
+    ctx.fillRect(0, 0, targetW, targetH);
+
+    // Calculate aspect-preserved contain dimensions
+    const scale = Math.min(targetW / origWidth, targetH / origHeight);
+    const drawW = origWidth * scale;
+    const drawH = origHeight * scale;
+    const drawX = (targetW - drawW) / 2;
+    const drawY = (targetH - drawH) / 2;
+
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+    // Export as lightweight image/webp @ 0.82 (or image/jpeg fallback)
+    let thumbnailDataUrl = '';
+    try {
+      thumbnailDataUrl = canvas.toDataURL('image/webp', 0.82);
+      if (!thumbnailDataUrl.startsWith('data:image/webp')) {
+        thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      }
+    } catch {
+      thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    }
+
+    const mimeType = thumbnailDataUrl.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+    const thumbnailBlob = await new Promise<Blob>((res) => {
+      canvas.toBlob(
+        (b) => {
+          res(b ?? new Blob([], { type: mimeType }));
+        },
+        mimeType,
+        0.82,
+      );
+    });
+
+    return {
+      width: origWidth,
+      height: origHeight,
+      thumbnailDataUrl,
+      thumbnailBlob,
+      thumbnailByteSize: thumbnailBlob.size || Math.round(thumbnailDataUrl.length * 0.75),
     };
-    const timer = globalThis.setTimeout(() => {
-      finish({ width: 3840, height: 2160 });
-    }, 4000);
-    img.onload = () => {
-      finish({
-        width: img.naturalWidth || img.width || 3840,
-        height: img.naturalHeight || img.height || 2160,
-      });
+  } catch {
+    const dummyBlob = new Blob([], { type: 'image/webp' });
+    return {
+      width: fallbackDims.width,
+      height: fallbackDims.height,
+      thumbnailDataUrl: '',
+      thumbnailBlob: dummyBlob,
+      thumbnailByteSize: 0,
     };
-    img.onerror = () => {
-      finish({ width: 3840, height: 2160 });
-    };
-    img.src = url;
-  });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function buildPlateIdFromFilename(filename: string): string {
@@ -242,8 +337,8 @@ export async function ingestLinkedPlatesFromFileList(
   for (let i = 0; i < validImages.length; i += 1) {
     const file = validImages[i]!;
     const matched = matchedList[i]!;
-    const dims = await probeImageDimensions(file);
-    const isTall = detectTallVerticalStrip(dims.width, dims.height);
+    const thumbRes = await generatePlateThumbnail(file);
+    const isTall = detectTallVerticalStrip(thumbRes.width, thumbRes.height);
     if (isTall) {
       tallStripDetected = true;
     }
@@ -263,6 +358,7 @@ export async function ingestLinkedPlatesFromFileList(
       matched.matchedHandle ??
       (`@${matched.subjectName.replace(/[^A-Za-z0-9]+/g, '_') || 'Linked_Plate'}` as `@${string}`);
 
+    // Persist lightweight ~15 KB thumbnail only in blob driver (discarding multi-MB source image)
     await driver.putBlob({
       assetId,
       projectId: project.projectId,
@@ -272,12 +368,12 @@ export async function ingestLinkedPlatesFromFileList(
       label: matched.humanBadgeLabel,
       sourceFilename: matched.cleanFilename,
       sourcePage: 1,
-      mimeType: file.type || 'image/png',
-      byteSize: file.size,
-      width: dims.width,
-      height: dims.height,
+      mimeType: thumbRes.thumbnailBlob.type || 'image/webp',
+      byteSize: thumbRes.thumbnailByteSize,
+      width: thumbRes.width,
+      height: thumbRes.height,
       updatedAtIso: nowIso,
-      blob: file,
+      blob: thumbRes.thumbnailBlob,
     });
 
     if (matched.matchedHandle) {
@@ -291,12 +387,12 @@ export async function ingestLinkedPlatesFromFileList(
         label: matched.humanBadgeLabel,
         sourceFilename: matched.cleanFilename,
         sourcePage: 1,
-        mimeType: file.type || 'image/png',
-        byteSize: file.size,
-        width: dims.width,
-        height: dims.height,
+        mimeType: thumbRes.thumbnailBlob.type || 'image/webp',
+        byteSize: thumbRes.thumbnailByteSize,
+        width: thumbRes.width,
+        height: thumbRes.height,
         updatedAtIso: nowIso,
-        blob: file,
+        blob: thumbRes.thumbnailBlob,
       });
     }
 
@@ -317,10 +413,12 @@ export async function ingestLinkedPlatesFromFileList(
       shortLookLabel: matched.shortLookLabel,
       humanBadgeLabel: matched.humanBadgeLabel,
       matchedHandle: matched.matchedHandle,
-      width: dims.width,
-      height: dims.height,
-      byteSize: file.size,
-      mimeType: file.type || 'image/png',
+      width: thumbRes.width,
+      height: thumbRes.height,
+      byteSize: thumbRes.thumbnailByteSize,
+      thumbnailByteSize: thumbRes.thumbnailByteSize,
+      thumbnailDataUrl: thumbRes.thumbnailDataUrl,
+      mimeType: thumbRes.thumbnailBlob.type || 'image/webp',
       isTallStrip: isTall,
       updatedAtIso: nowIso,
     });

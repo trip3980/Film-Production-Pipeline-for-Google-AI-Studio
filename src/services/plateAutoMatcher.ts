@@ -10,10 +10,12 @@ import type {
   ProjectPack,
 } from '../types/projectPack';
 import type {
+  BoundFlowReferenceSlot,
   DeferredHandheldPropCue,
   LightingClock,
   PropRoutingBucket,
 } from '../types/promptBubbles';
+import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
 
 export interface ParsedPlateFilenameInfo {
   cleanFilename: string;
@@ -863,9 +865,285 @@ export function linkedPlateToManualSlotLink(
       : plate.subjectName,
     humanDisplayBadge: plate.humanBadgeLabel,
     masterFilename: plate.filename,
+    fullFileName: plate.filename,
+    thumbnailDataUrl: plate.thumbnailDataUrl,
     lightingClock: plate.lightingClock,
     isVehicleOrCabinSubject: plate.assetType === 'vehicle',
   };
+}
+
+/**
+ * Formats a clean, readable display string for unlinked or needed plates without
+ * ellipsis or token truncation.
+ */
+export function formatUnlinkedPlateDisplay(
+  handle: `@${string}`,
+  expectedFilename: string,
+): string {
+  return `Unlinked / Needed: ${handle} (${expectedFilename})`;
+}
+
+/**
+ * Structured record for a reference plate required in a scene.
+ */
+export interface SceneRequiredPlateItem {
+  handle: `@${string}`;
+  label: string;
+  assetType: LinkedPlateAssetType;
+  fullFileName: string;
+  isLinked: boolean;
+  thumbnailDataUrl?: string;
+  linkedRecord?: LinkedReferencePlateRecord;
+}
+
+/**
+ * Pure domain helper that collects and deduplicates all unique plate references required
+ * across all shots in a scene (0 AI calls):
+ * - Ordered deterministically: Location / Cabin -> Characters -> Vehicles & Pets -> Hero & Portrait Props
+ * - Excludes archival portrait reference plates from live actor slots
+ * - Preserves untruncated full filenames on all items
+ */
+export function collectSceneRequiredPlates(
+  scenePkg: Pick<CompiledSceneFlowPackage, 'sceneNumber' | 'slugline'> & {
+    shots: readonly {
+      shotId: string;
+      flowReferenceSlots: readonly BoundFlowReferenceSlot[];
+      stagingGuide?: { deferredHandheldProp?: DeferredHandheldPropCue | null };
+    }[];
+    roadmap?: {
+      primarySceneIngredient?: { handle: `@${string}`; label: string };
+      characterIngredients?: readonly { handle: `@${string}`; label: string }[];
+      propIngredients?: readonly { handle: `@${string}`; label: string; visualDescriptor?: string }[];
+    };
+  },
+  linkedPlatesById?: Record<string, LinkedReferencePlateRecord>,
+): SceneRequiredPlateItem[] {
+  const plateMap = new Map<string, SceneRequiredPlateItem>();
+
+  const categorizeAsset = (
+    handle: string,
+    label: string,
+    isVehOrCabin: boolean,
+    isPropGroup: boolean,
+    slotRole?: string,
+  ): LinkedPlateAssetType => {
+    if (ARCHIVAL_PORTRAIT_REF_REGEX.test(`${handle} ${label}`)) {
+      return 'props';
+    }
+    if (isVehOrCabin || isHeroVehicleSubject(handle, label)) {
+      return 'vehicle';
+    }
+    if (PET_SUBJECT_REGEX.test(`${handle} ${label}`)) {
+      return 'pet';
+    }
+    if (isPropGroup || slotRole === 'vehicle_or_prop_master' || /prop/i.test(handle)) {
+      return 'props';
+    }
+    if (
+      slotRole === 'location_master' ||
+      /^(?:@Scene_|@Room_|@Loc_)/i.test(handle) ||
+      LOCATION_SUBJECT_REGEX.test(`${handle} ${label}`)
+    ) {
+      return 'location';
+    }
+    return 'character';
+  };
+
+  const findBestLinked = (
+    handle: `@${string}`,
+    assetType: LinkedPlateAssetType,
+    clock: LightingClock | 'OUTFIT',
+  ) => {
+    return findBestLinkedPlateForSlot({
+      linkedPlatesById,
+      sceneNumber: scenePkg.sceneNumber,
+      handle,
+      expectedAssetTypes: [assetType],
+      lightingClock: clock,
+    });
+  };
+
+  // 1. Gather all slot references from all shots in the scene
+  for (const shot of scenePkg.shots) {
+    for (const slot of shot.flowReferenceSlots) {
+      const isArchival = ARCHIVAL_PORTRAIT_REF_REGEX.test(
+        `${slot.handle} ${slot.label} ${slot.masterFilename}`,
+      );
+      let assetType = categorizeAsset(
+        slot.handle,
+        slot.label,
+        slot.isVehicleOrCabinSubject,
+        Boolean(slot.routingBucket === 'handheld_prop'),
+        slot.slotRole,
+      );
+      if (isArchival) {
+        assetType = 'props';
+      }
+
+      const linked =
+        (slot.linkedPlateId ? linkedPlatesById?.[slot.linkedPlateId] : null) ??
+        findBestLinked(slot.handle, assetType, slot.lightingClock);
+
+      const isLinked = Boolean(linked || slot.isLinkedFile);
+      const fullFileName = linked?.filename ?? slot.fullFileName ?? slot.masterFilename;
+      const thumbnailDataUrl = linked?.thumbnailDataUrl ?? slot.thumbnailDataUrl;
+
+      if (!plateMap.has(slot.handle) || (!plateMap.get(slot.handle)!.isLinked && isLinked)) {
+        plateMap.set(slot.handle, {
+          handle: slot.handle,
+          label: slot.humanDisplayBadge || slot.label,
+          assetType,
+          fullFileName,
+          isLinked,
+          thumbnailDataUrl,
+          linkedRecord: linked ?? undefined,
+        });
+      }
+    }
+
+    // Check deferred prop
+    if (shot.stagingGuide?.deferredHandheldProp) {
+      const def = shot.stagingGuide.deferredHandheldProp;
+      if (!plateMap.has(def.handle)) {
+        const linked = findBestLinked(def.handle, 'props', 'OUTFIT');
+        plateMap.set(def.handle, {
+          handle: def.handle,
+          label: `Props Master · ${def.label}`,
+          assetType: 'props',
+          fullFileName: linked?.filename ?? def.propsMasterFilename,
+          isLinked: Boolean(linked),
+          thumbnailDataUrl: linked?.thumbnailDataUrl,
+          linkedRecord: linked ?? undefined,
+        });
+      }
+    }
+  }
+
+  // 2. Also check roadmap primary scene ingredient and characters
+  if (scenePkg.roadmap) {
+    if (scenePkg.roadmap.primarySceneIngredient) {
+      const prim = scenePkg.roadmap.primarySceneIngredient;
+      const isVeh = isHeroVehicleSubject(prim.handle, prim.label);
+      const assetType: LinkedPlateAssetType = isVeh ? 'vehicle' : 'location';
+      if (!plateMap.has(prim.handle)) {
+        const linked = findBestLinked(prim.handle, assetType, 'DAY');
+        plateMap.set(prim.handle, {
+          handle: prim.handle,
+          label: prim.label,
+          assetType,
+          fullFileName: linked?.filename ?? `${prim.handle.replace(/^@/, '')}_Master.png`,
+          isLinked: Boolean(linked),
+          thumbnailDataUrl: linked?.thumbnailDataUrl,
+          linkedRecord: linked ?? undefined,
+        });
+      }
+    }
+
+    if (scenePkg.roadmap.characterIngredients) {
+      for (const char of scenePkg.roadmap.characterIngredients) {
+        const isPet = PET_SUBJECT_REGEX.test(`${char.handle} ${char.label}`);
+        const assetType: LinkedPlateAssetType = isPet ? 'pet' : 'character';
+        if (!plateMap.has(char.handle)) {
+          const linked = findBestLinked(char.handle, assetType, 'OUTFIT');
+          plateMap.set(char.handle, {
+            handle: char.handle,
+            label: char.label,
+            assetType,
+            fullFileName: linked?.filename ?? `${char.handle.replace(/^@/, '')}_Master.png`,
+            isLinked: Boolean(linked),
+            thumbnailDataUrl: linked?.thumbnailDataUrl,
+            linkedRecord: linked ?? undefined,
+          });
+        }
+      }
+    }
+
+    if (scenePkg.roadmap.propIngredients) {
+      for (const prop of scenePkg.roadmap.propIngredients) {
+        const isVeh = isHeroVehicleSubject(prop.handle, prop.label, prop.visualDescriptor);
+        const isPet = !isVeh && PET_SUBJECT_REGEX.test(`${prop.handle} ${prop.label}`);
+        const assetType: LinkedPlateAssetType = isVeh ? 'vehicle' : isPet ? 'pet' : 'props';
+        if (!plateMap.has(prop.handle)) {
+          const linked = findBestLinked(prop.handle, assetType, 'OUTFIT');
+          plateMap.set(prop.handle, {
+            handle: prop.handle,
+            label: prop.label,
+            assetType,
+            fullFileName: linked?.filename ?? `${prop.handle.replace(/^@/, '')}_Master.png`,
+            isLinked: Boolean(linked),
+            thumbnailDataUrl: linked?.thumbnailDataUrl,
+            linkedRecord: linked ?? undefined,
+          });
+        }
+      }
+    }
+  }
+
+  // Group & Order:
+  // 1. Location / Cabin Master ('location')
+  // 2. Characters ('character')
+  // 3. Vehicles & Pets ('vehicle', 'pet')
+  // 4. Hero & Portrait Props ('props')
+  const rank = (type: LinkedPlateAssetType): number => {
+    switch (type) {
+      case 'location':
+        return 1;
+      case 'character':
+        return 2;
+      case 'vehicle':
+      case 'pet':
+        return 3;
+      case 'props':
+        return 4;
+      default:
+        return 5;
+    }
+  };
+
+  return Array.from(plateMap.values()).sort((a, b) => {
+    const rA = rank(a.assetType);
+    const rB = rank(b.assetType);
+    if (rA !== rB) return rA - rB;
+    return a.handle.localeCompare(b.handle);
+  });
+}
+
+/**
+ * Detects co-present onscreen characters mentioned in a shot's action text or dialogue
+ * so that both characters are bound to Flow reference slots (e.g. Esperanza in SC001_SH15).
+ */
+export function detectCoPresentCharactersInShot(params: {
+  actionText: string;
+  dialogueText?: string;
+  characterIngredients: readonly { handle: `@${string}`; label: string; characterKey?: string }[];
+  primaryCharacterHandle?: `@${string}` | null;
+}): { handle: `@${string}`; label: string } | null {
+  const combined = `${params.actionText} ${params.dialogueText ?? ''}`.toLowerCase();
+  for (const cand of params.characterIngredients) {
+    if (params.primaryCharacterHandle && cand.handle === params.primaryCharacterHandle) {
+      continue;
+    }
+    const rawTokens = cand.label
+      .split(/[—(\s]+/)[0]
+      ?.trim()
+      .toLowerCase();
+    const handleStem = cand.handle.replace(/^@/, '').toLowerCase();
+    const aliasGroup = findCanonicalCharacterGroup(`${rawTokens} ${handleStem}`);
+
+    let matches = false;
+    if (rawTokens && rawTokens.length >= 3 && combined.includes(rawTokens)) {
+      matches = true;
+    } else if (aliasGroup && combined.includes(aliasGroup)) {
+      matches = true;
+    }
+    if (matches) {
+      return {
+        handle: cand.handle,
+        label: cand.label,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -914,6 +1192,7 @@ export function build4sPropCutawayInsertSpec(params: {
     label: params.deferredProp.label,
     humanDisplayBadge: `Props Master · ${cleanPropName}`,
     masterFilename: params.deferredProp.propsMasterFilename,
+    fullFileName: params.deferredProp.propsMasterFilename,
     lightingClock: 'OUTFIT',
     isVehicleOrCabinSubject: false,
   };

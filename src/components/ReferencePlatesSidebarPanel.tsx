@@ -708,7 +708,8 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         {linkedList.length > 0 && (
           <div className="space-y-1.5">
             {linkedList.map((plate) => {
-              const thumbUrl = effectiveThumbUrls.get(plate.assetId) ?? null;
+              const thumbUrl =
+                plate.thumbnailDataUrl || effectiveThumbUrls.get(plate.assetId) || null;
               const matchesActiveScene = plate.sceneNumbers.includes(
                 activeScenePackage.sceneNumber,
               );

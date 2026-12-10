@@ -551,12 +551,15 @@ function applyManualOrLinkedOverrideToSlot(
   linkedPlate: LinkedReferencePlateRecord | null,
 ): BoundFlowReferenceSlot {
   if (manualLink) {
+    const fn = manualLink.fullFileName || manualLink.masterFilename;
     return {
       ...slot,
       handle: manualLink.handle,
       label: manualLink.label,
       humanDisplayBadge: manualLink.humanDisplayBadge,
-      masterFilename: manualLink.masterFilename,
+      masterFilename: fn,
+      fullFileName: fn,
+      thumbnailDataUrl: manualLink.thumbnailDataUrl,
       lightingClock: manualLink.lightingClock ?? slot.lightingClock,
       isVehicleOrCabinSubject:
         manualLink.isVehicleOrCabinSubject ?? slot.isVehicleOrCabinSubject,
@@ -571,13 +574,18 @@ function applyManualOrLinkedOverrideToSlot(
       humanDisplayBadge: linkedPlate.humanBadgeLabel,
       plateNumber: linkedPlate.plateNumber ?? slot.plateNumber,
       masterFilename: linkedPlate.filename,
+      fullFileName: linkedPlate.filename,
+      thumbnailDataUrl: linkedPlate.thumbnailDataUrl,
       lightingClock: linkedPlate.lightingClock,
       isLinkedFile: true,
       linkedPlateId: linkedPlate.plateId,
       linkedAssetId: linkedPlate.assetId,
     };
   }
-  return slot;
+  return {
+    ...slot,
+    fullFileName: slot.fullFileName ?? slot.masterFilename,
+  };
 }
 
 /**

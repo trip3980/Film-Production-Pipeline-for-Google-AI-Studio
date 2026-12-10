@@ -306,6 +306,8 @@ export interface LinkedReferencePlateRecord {
   byteSize: number;
   mimeType: string;
   isTallStrip?: boolean;
+  thumbnailDataUrl?: string;
+  thumbnailByteSize?: number;
   updatedAtIso: string;
 }
 
@@ -317,6 +319,8 @@ export interface ManualSlotPlateLink {
   label: string;
   humanDisplayBadge: string;
   masterFilename: string;
+  fullFileName?: string;
+  thumbnailDataUrl?: string;
   lightingClock?: LightingClock | 'OUTFIT';
   isVehicleOrCabinSubject?: boolean;
 }

@@ -1744,6 +1744,13 @@ export function resolveChronologicalSceneRoadmap(sceneNumber: number): Chronolog
     pushChar(transSpec);
   }
 
+  // Scene 1 includes Esperanza packing in the sisters' bedroom (S001-B05 / Cut 11A)
+  if (scene.sceneNumber === 1) {
+    for (const nonFreddie of resolveNonFreddieCharacterIngredients('esperanza', scene)) {
+      pushChar(nonFreddie);
+    }
+  }
+
   // Add Flores Family Cat ONLY on Flores House domestic scenes:
   // Daytime gets Look 01 + 10-pose behavior sheet; nocturnal Scenes 13 & 16-21 get strictly Look 01b.
   if (isFloresHouse) {

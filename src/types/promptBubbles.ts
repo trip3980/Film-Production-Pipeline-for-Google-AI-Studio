@@ -61,6 +61,8 @@ export interface BoundFlowReferenceSlot {
   shortSubjectLabel?: string;
   shortLookOrRoleLabel?: string;
   masterFilename: string;
+  fullFileName?: string;
+  thumbnailDataUrl?: string;
   lightingClock: LightingClock | 'OUTFIT';
   targetAngle: FlowSlotTargetAngle;
   resolvedAngleCue: string;

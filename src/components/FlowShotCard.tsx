@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Plus, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Plus, RotateCcw } from 'lucide-react';
 import {
   type CompiledFlowShot,
   formatShotPromptForCopy,
@@ -172,6 +172,8 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
       shot.isDirectorOverride,
   );
 
+  const [isPlatesExpanded, setIsPlatesExpanded] = useState<boolean>(false);
+
   const promptModeMeta = getPromptModeWorkspaceMeta(promptMode);
   const blenderSummary = summarizeBlenderPrevizSections(shot.blenderSections);
 
@@ -202,7 +204,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   };
 
   const handleSlotDrop = (
-    e: React.DragEvent<HTMLButtonElement>,
+    e: React.DragEvent<HTMLElement>,
     slotNumber: 1 | 2 | 3,
   ) => {
     e.preventDefault();
@@ -522,194 +524,307 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
               </div>
             </div>
 
-            {/* Interactive Linked Plate Slots (Max 3) */}
+            {/* Shot Reference Plates Disclosure Box (CollapsingHeader pattern: #121417, 1px border-white/15, rounded-[3px], isPlatesExpanded = false by default) */}
             <div
-              className="flex flex-wrap items-center gap-2"
+              data-testid={`shot-reference-plates-box-${shot.shotId}`}
               onClick={(e) => e.stopPropagation()}
+              className="rounded-[3px] border border-white/15 bg-[#121417] text-slate-200 overflow-hidden"
             >
-              {slots.map((slot) => {
-                const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
-                const masterKey = `${project.projectId}::MASTER::${masterId}`;
-                const thumbUrl =
-                  (slot.linkedAssetId ? masterThumbUrlsByKey?.get(slot.linkedAssetId) : null) ??
-                  masterThumbUrlsByKey?.get(masterKey) ??
-                  masterThumbUrlsByKey?.get(slot.handle) ??
-                  null;
-                const isDraggingOver = dragOverSlot === slot.slotNumber;
-                const codeKey = `code_${slot.slotNumber}` as 'code_1' | 'code_2' | 'code_3';
-                const flowSearchCode =
-                  slot.plateNumber ??
-                  /#\d+[a-z]?/i.exec(slot.humanDisplayBadge)?.[0] ??
-                  `#${slot.handle.replace(/^@+/, '')}`;
-
-                return (
-                  <div
-                    key={`${shot.shotId}-slot-${slot.slotNumber}`}
-                    className="relative group/slot inline-flex items-stretch min-w-0 max-w-[290px]"
-                  >
-                    <button
-                      type="button"
-                      data-testid={`shot-slot-control-${shot.shotId}-${slot.slotNumber}`}
-                      title={`${slot.humanDisplayBadge} — ${slot.resolvedAngleCue} (Click to swap or drop an image plate)`}
-                      onClick={(e) => {
-                        onSelectShot(shot.shotId);
-                        setActivePopoverSlot({
-                          slotNumber: slot.slotNumber,
-                          rect: e.currentTarget.getBoundingClientRect(),
-                        });
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (dragOverSlot !== slot.slotNumber) setDragOverSlot(slot.slotNumber);
-                      }}
-                      onDragLeave={() => {
-                        setDragOverSlot((cur) => (cur === slot.slotNumber ? null : cur));
-                      }}
-                      onDrop={(e) => handleSlotDrop(e, slot.slotNumber)}
-                      className={`inline-flex items-center gap-2 min-w-0 flex-1 rounded-l-[3px] border px-2 py-1 text-left transition-colors ${
-                        isDraggingOver
-                          ? 'border-[#2d81ff] bg-[#171a1f]'
-                          : 'border-white/15 bg-[#0b0c0e]/85 hover:border-white/30 hover:bg-[#171a1f]'
-                      }`}
-                    >
-                      <div className="w-10 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15">
-                        {thumbUrl ? (
-                          <img
-                            src={thumbUrl}
-                            alt={slot.humanDisplayBadge}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-contain"
-                          />
-                        ) : (
-                          <div className="grid grid-cols-3 grid-rows-2 gap-[1.5px] w-full h-full p-[2px]">
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                            <span className="bg-stone-400/50 rounded-[0.5px]" />
-                          </div>
-                        )}
-                      </div>
-                      <span className="truncate text-[11.5px] font-medium text-slate-200">
-                        {slot.humanDisplayBadge}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`shot-slot-code-${shot.shotId}-${slot.slotNumber}`}
-                      title={`Copy Flow search token (${flowSearchCode})`}
-                      aria-label={`Copy Flow search token ${flowSearchCode}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void triggerCopy(codeKey, flowSearchCode);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-r-[3px] border border-l-0 border-white/15 bg-[#121417] px-1.5 font-mono text-[10px] text-slate-300 hover:border-white/30 hover:bg-[#171a1f] hover:text-white transition-colors shrink-0 max-w-[92px]"
-                    >
-                      {copiedState === codeKey ? (
-                        <Check className="h-2.5 w-2.5 text-emerald-300 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <span className="truncate">{flowSearchCode}</span>
-                      )}
-                    </button>
-
-                    {/* Hover / Focus Thumbnail Preview Popover */}
-                    <div
-                      role="tooltip"
-                      className="pointer-events-none hidden group-hover/slot:block group-focus-within/slot:block absolute left-0 bottom-full z-40 mb-1.5 w-48 rounded-[3px] border border-white/20 bg-[#171a1f] p-1.5 shadow-2xl"
-                    >
-                      <div className="w-full aspect-video rounded-[2px] bg-[#FAF5E8] overflow-hidden border border-black/20 flex items-center justify-center">
-                        {thumbUrl ? (
-                          <img
-                            src={thumbUrl}
-                            alt={`${slot.humanDisplayBadge} preview`}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-contain"
-                          />
-                        ) : (
-                          <span className="font-mono text-[10px] text-stone-600">
-                            Slot {slot.slotNumber} · 16:9 Master
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1.5 space-y-0.5 text-[10.5px] leading-tight">
-                        <div className="font-medium text-white truncate">{slot.humanDisplayBadge}</div>
-                        <div className="text-slate-400 truncate">{slot.resolvedAngleCue}</div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {openSlotNumber && (
-                <button
-                  type="button"
-                  data-testid={`shot-open-slot-${shot.shotId}-${openSlotNumber}`}
-                  onClick={(e) => {
-                    onSelectShot(shot.shotId);
-                    setActivePopoverSlot({
-                      slotNumber: openSlotNumber,
-                      rect: e.currentTarget.getBoundingClientRect(),
-                    });
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (dragOverSlot !== openSlotNumber) setDragOverSlot(openSlotNumber);
-                  }}
-                  onDragLeave={() => {
-                    setDragOverSlot((cur) => (cur === openSlotNumber ? null : cur));
-                  }}
-                  onDrop={(e) => handleSlotDrop(e, openSlotNumber)}
-                  className={`inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border border-dashed px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    dragOverSlot === openSlotNumber
-                      ? 'border-[#2d81ff] bg-[#171a1f] text-white'
-                      : 'border-white/15 bg-transparent text-slate-300 hover:border-white/30 hover:text-white'
-                  }`}
-                >
-                  <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>+ Link Plate</span>
-                </button>
-              )}
-
-              {hasManualShotLinks && onResetShotLinks && (
-                <button
-                  type="button"
-                  data-testid={`reset-shot-links-btn-${shot.shotId}`}
-                  onClick={() => onResetShotLinks(shot.shotId)}
-                  title="Clear manual plate overrides on this shot and restore automatic matching"
-                  className="inline-flex h-[34px] items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2.5 text-[11px] font-medium text-slate-300 hover:border-white/30 hover:text-white transition-colors whitespace-nowrap"
-                >
-                  <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>Reset Shot Links</span>
-                </button>
-              )}
-            </div>
-
-            {/* 4-Bucket Overflow Banner + 1-Click 4s Close-Up Prop Cutaway */}
-            {deferredProp && (
+              {/* Collapsed Bar */}
               <div
-                data-testid={`shot-prop-overflow-${shot.shotId}`}
-                onClick={(e) => e.stopPropagation()}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px]"
+                role="button"
+                tabIndex={0}
+                data-testid={`shot-plates-toggle-${shot.shotId}`}
+                aria-expanded={isPlatesExpanded}
+                onClick={() => setIsPlatesExpanded((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsPlatesExpanded((prev) => !prev);
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => handleSlotDrop(e, openSlotNumber ?? 1)}
+                className="min-h-[34px] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-white/[0.04] transition-colors"
               >
-                <span className="text-amber-200">
-                  <strong className="font-medium">3-Slot Limit: Prop Overflow</strong>
-                  <span className="text-amber-100/80"> · {deferredProp.label}</span>
-                </span>
-                {onInsert4sPropCutaway && (
-                  <button
-                    type="button"
-                    data-testid={`insert-prop-cutaway-btn-${shot.shotId}`}
-                    onClick={() => onInsert4sPropCutaway(shotIndex, deferredProp)}
-                    className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-amber-300/45 bg-[#171a1f] px-2 text-[11px] font-medium text-amber-100 hover:border-amber-200 hover:text-white transition-colors whitespace-nowrap"
+                {/* Left: ▸ Shot Reference Plates (<filled_count>/3 slots) with role chips */}
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${
+                        isPlatesExpanded ? 'rotate-90 text-white' : ''
+                      }`}
+                    />
+                    <span className="text-[11.5px] font-semibold text-slate-100 whitespace-nowrap">
+                      Shot Reference Plates ({slots.length}/3 slots)
+                    </span>
+                  </div>
+
+                  {/* Role chips: Loc: @Cabin, Char: @Lorene, Prop: @Snoopy */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {slots.map((s) => {
+                      const rolePrefix =
+                        s.slotRole === 'location_master'
+                          ? s.isVehicleOrCabinSubject
+                            ? 'Cabin'
+                            : 'Loc'
+                          : s.slotRole === 'character_primary_master'
+                            ? 'Char'
+                            : s.slotRole === 'character_secondary_master'
+                              ? 'Char 2'
+                              : s.isVehicleOrCabinSubject
+                                ? 'Veh'
+                                : 'Prop';
+                      return (
+                        <span
+                          key={s.slotNumber}
+                          title={`${s.roleLabel}: ${s.handle}`}
+                          className="font-mono text-[9.5px] px-1.5 py-0.5 rounded-[2px] bg-[#0b0c0e] border border-white/10 text-slate-300 max-w-[130px] truncate"
+                        >
+                          {rolePrefix}: {s.handle}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right: If overflow occurred, show a calm amber badge: 3-Slot Limit: Prop Overflow */}
+                {deferredProp && (
+                  <span
+                    data-testid={`shot-prop-overflow-badge-${shot.shotId}`}
+                    className="inline-flex items-center gap-1 rounded-[2px] border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-200 shrink-0"
                   >
-                    <span>+ Insert 4s Close-Up Prop Cutaway</span>
-                  </button>
+                    3-Slot Limit: Prop Overflow
+                  </span>
                 )}
               </div>
-            )}
+
+              {/* Expanded Content: Vertical 3-row stack for Slot 1, Slot 2, Slot 3 */}
+              {isPlatesExpanded && (
+                <div
+                  data-testid={`shot-plates-expanded-body-${shot.shotId}`}
+                  className="border-t border-white/10 p-2.5 space-y-2 bg-[#0d0e11]"
+                >
+                  <div className="space-y-1.5">
+                    {([1, 2, 3] as const).map((slotNum) => {
+                      const slot = slots.find((s) => s.slotNumber === slotNum);
+                      if (!slot) {
+                        return (
+                          <div
+                            key={`empty-slot-${slotNum}`}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (dragOverSlot !== slotNum) setDragOverSlot(slotNum);
+                            }}
+                            onDragLeave={() => {
+                              setDragOverSlot((cur) => (cur === slotNum ? null : cur));
+                            }}
+                            onDrop={(e) => handleSlotDrop(e, slotNum)}
+                            className={`flex items-center justify-between gap-2 p-2 rounded-[3px] border border-dashed text-xs transition-colors ${
+                              dragOverSlot === slotNum
+                                ? 'border-[#2d81ff] bg-[#171a1f] text-white'
+                                : 'border-white/15 bg-[#121417]/50 text-slate-400'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-16 aspect-video rounded-[2px] bg-[#0b0c0e] border border-dashed border-white/15 flex items-center justify-center shrink-0">
+                                <span className="font-mono text-[9px] text-slate-500">
+                                  SLOT {slotNum}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[11px] text-slate-400">
+                                Empty Slot {slotNum} · Drag plate here or link
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid={`shot-open-slot-${shot.shotId}-${slotNum}`}
+                              onClick={(e) => {
+                                onSelectShot(shot.shotId);
+                                setActivePopoverSlot({
+                                  slotNumber: slotNum,
+                                  rect: e.currentTarget.getBoundingClientRect(),
+                                });
+                              }}
+                              className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                            >
+                              <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Link Plate</span>
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
+                      const masterKey = `${project.projectId}::MASTER::${masterId}`;
+                      const thumbUrl =
+                        slot.thumbnailDataUrl ||
+                        (slot.linkedAssetId
+                          ? masterThumbUrlsByKey?.get(slot.linkedAssetId)
+                          : null) ||
+                        masterThumbUrlsByKey?.get(masterKey) ||
+                        masterThumbUrlsByKey?.get(slot.handle) ||
+                        null;
+                      const isDraggingOver = dragOverSlot === slot.slotNumber;
+                      const fullFilename = slot.fullFileName || slot.masterFilename;
+                      const isSlotCopied = copiedState === (`code_${slotNum}` as const);
+
+                      return (
+                        <div
+                          key={`active-slot-${slotNum}`}
+                          data-testid={`shot-slot-row-${shot.shotId}-${slotNum}`}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (dragOverSlot !== slotNum) setDragOverSlot(slotNum);
+                          }}
+                          onDragLeave={() => {
+                            setDragOverSlot((cur) => (cur === slotNum ? null : cur));
+                          }}
+                          onDrop={(e) => handleSlotDrop(e, slotNum)}
+                          className={`flex items-start justify-between gap-2.5 p-2 rounded-[3px] border transition-colors ${
+                            isDraggingOver
+                              ? 'border-[#2d81ff] bg-[#171a1f]'
+                              : 'border-white/10 bg-[#14161b] hover:border-white/20'
+                          }`}
+                        >
+                          {/* 64 × 36 (16:9, contain) Thumbnail */}
+                          <div className="w-16 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15">
+                            {thumbUrl ? (
+                              <img
+                                src={thumbUrl}
+                                alt={slot.humanDisplayBadge}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-contain"
+                              />
+                            ) : (
+                              <div className="grid grid-cols-3 grid-rows-2 gap-[1px] w-full h-full p-[2px]">
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                                <span className="bg-stone-400/50 rounded-[0.5px]" />
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Slot Role Badge (Geist Mono) & 100% full untruncated filename */}
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[9.5px] uppercase font-semibold px-1.5 py-0.5 rounded-[2px] bg-[#0b0c0e] border border-white/15 text-slate-300">
+                                SLOT {slotNum} · {slot.roleLabel.toUpperCase()}
+                              </span>
+                              <span className="text-xs font-medium text-slate-100">
+                                {slot.humanDisplayBadge}
+                              </span>
+                            </div>
+
+                            {/* 100% full untruncated filename (break-all whitespace-normal, zero truncate class!) */}
+                            <div className="font-mono text-[11px] text-slate-300 break-all whitespace-normal select-all">
+                              {slot.isLinkedFile ? (
+                                fullFilename
+                              ) : (
+                                <span className="text-amber-200/90">
+                                  Unlinked / Needed: {slot.handle} ({fullFilename})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Actions: [Copy] and [Link / Swap] */}
+                          <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                            <button
+                              type="button"
+                              data-testid={`shot-slot-copy-${shot.shotId}-${slotNum}`}
+                              title={`Copy full filename (${fullFilename})`}
+                              onClick={() =>
+                                void triggerCopy(
+                                  `code_${slotNum}` as 'code_1' | 'code_2' | 'code_3',
+                                  fullFilename,
+                                )
+                              }
+                              className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                            >
+                              {isSlotCopied ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              data-testid={`shot-slot-control-${shot.shotId}-${slotNum}`}
+                              title="Swap or link a different plate to this slot"
+                              onClick={(e) => {
+                                onSelectShot(shot.shotId);
+                                setActivePopoverSlot({
+                                  slotNumber: slotNum,
+                                  rect: e.currentTarget.getBoundingClientRect(),
+                                });
+                              }}
+                              className="inline-flex h-6 items-center rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                            >
+                              Swap
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 4-Bucket Overflow Banner + 1-Click 4s Close-Up Prop Cutaway */}
+                  {deferredProp && (
+                    <div
+                      data-testid={`shot-prop-overflow-${shot.shotId}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="text-amber-200">
+                        <strong className="font-medium">3-Slot Limit: Prop Overflow</strong>
+                        <span className="text-amber-100/80"> · {deferredProp.label}</span>
+                      </span>
+                      {onInsert4sPropCutaway && (
+                        <button
+                          type="button"
+                          data-testid={`insert-prop-cutaway-btn-${shot.shotId}`}
+                          onClick={() => onInsert4sPropCutaway(shotIndex, deferredProp)}
+                          className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-amber-300/45 bg-[#171a1f] px-2 text-[11px] font-medium text-amber-100 hover:border-amber-200 hover:text-white transition-colors whitespace-nowrap"
+                        >
+                          <span>+ Insert 4s Close-Up Prop Cutaway</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {hasManualShotLinks && onResetShotLinks && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        data-testid={`reset-shot-links-btn-${shot.shotId}`}
+                        onClick={() => onResetShotLinks(shot.shotId)}
+                        title="Clear manual plate overrides on this shot and restore automatic matching"
+                        className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-300 hover:border-white/30 hover:text-white transition-colors whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>Reset Shot Links</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Section 3: Clean Visual Action + Verbatim Courier Prime Dialogue or Silent / Action Beat */}

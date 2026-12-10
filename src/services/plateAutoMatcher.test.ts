@@ -31,6 +31,9 @@ import {
 import {
   build4sPropCutawayInsertSpec,
   classifyPropRoutingBucket,
+  collectSceneRequiredPlates,
+  detectCoPresentCharactersInShot,
+  formatUnlinkedPlateDisplay,
   isHeroVehicleSubject,
   matchParsedPlatesToProject,
   parseReferencePlateFilename,
@@ -620,5 +623,196 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(prettifySlugLabelIfNeeded('Canonical Prop Sheet (fh-69-oldsmobile-keys-01)')).toBe(
       'Flores House — 69 Oldsmobile Keys',
     );
+  });
+
+  it('collectSceneRequiredPlates deduplicates plates, respects 4-Bucket ordering, and resolves full untruncated filenames', () => {
+    const mockScenePackage: Parameters<typeof collectSceneRequiredPlates>[0] = {
+      sceneNumber: 1,
+      slugline: 'INT. SISTERS’ BEDROOM — DAY',
+      shots: [
+        {
+          shotId: 'SC001_SH01',
+          flowReferenceSlots: [
+            {
+              slotNumber: 1,
+              slotRole: 'location_master',
+              roleLabel: 'Location Master',
+              handle: '@Scene_Flores_House_Day_01',
+              label: 'Flores House Interior Day',
+              humanDisplayBadge: 'Day Master · Flores House',
+              masterFilename: 'Flores_House_Day_Master.png',
+              fullFileName: 'Flores_House_01_Sc001_004_Day_Master.png',
+              lightingClock: 'DAY',
+              targetAngle: 'auto',
+              resolvedAngleCue: 'standard wide angle',
+              isVehicleOrCabinSubject: false,
+              isLinkedFile: true,
+            },
+            {
+              slotNumber: 2,
+              slotRole: 'character_primary_master',
+              roleLabel: 'Character 1 Outfit Master',
+              handle: '@Lorene_Day_Look',
+              label: 'Lorene Flores (Day Outfit)',
+              humanDisplayBadge: 'Plate #01 · Lorene Flores (Day Outfit)',
+              masterFilename: 'Lorene_Flores_Day_Outfit_Master.png',
+              fullFileName: 'Lorene_Flores_01_Sc001_004_011_1981_Home_And_Travel_Day_Master.png',
+              lightingClock: 'OUTFIT',
+              targetAngle: 'auto',
+              resolvedAngleCue: 'chest medium shot',
+              isVehicleOrCabinSubject: false,
+              isLinkedFile: true,
+            },
+          ],
+        },
+        {
+          shotId: 'SC001_SH15',
+          flowReferenceSlots: [
+            {
+              slotNumber: 1,
+              slotRole: 'location_master',
+              roleLabel: 'Location Master',
+              handle: '@Scene_Flores_House_Day_01',
+              label: 'Flores House Interior Day',
+              humanDisplayBadge: 'Day Master · Flores House',
+              masterFilename: 'Flores_House_Day_Master.png',
+              fullFileName: 'Flores_House_01_Sc001_004_Day_Master.png',
+              lightingClock: 'DAY',
+              targetAngle: 'auto',
+              resolvedAngleCue: 'two-shot wide angle',
+              isVehicleOrCabinSubject: false,
+              isLinkedFile: true,
+            },
+            {
+              slotNumber: 2,
+              slotRole: 'character_primary_master',
+              roleLabel: 'Character 1 Outfit Master',
+              handle: '@Lorene_Day_Look',
+              label: 'Lorene Flores (Day Outfit)',
+              humanDisplayBadge: 'Plate #01 · Lorene Flores (Day Outfit)',
+              masterFilename: 'Lorene_Flores_Day_Outfit_Master.png',
+              fullFileName: 'Lorene_Flores_01_Sc001_004_011_1981_Home_And_Travel_Day_Master.png',
+              lightingClock: 'OUTFIT',
+              targetAngle: 'auto',
+              resolvedAngleCue: 'two-shot left profile',
+              isVehicleOrCabinSubject: false,
+              isLinkedFile: true,
+            },
+            {
+              slotNumber: 3,
+              slotRole: 'character_secondary_master',
+              roleLabel: 'Character 2 Outfit Master',
+              handle: '@Esperanza_01',
+              label: 'Esperanza Flores (Look 01)',
+              humanDisplayBadge: 'Plate #01 · Esperanza Flores (Look 01)',
+              masterFilename: 'Esperanza_Flores_Outfit_Master.png',
+              fullFileName: 'Esperanza_Flores_01_Sc001_004_Look_01_Master.png',
+              lightingClock: 'OUTFIT',
+              targetAngle: 'auto',
+              resolvedAngleCue: 'two-shot right profile',
+              isVehicleOrCabinSubject: false,
+              isLinkedFile: false,
+            },
+          ],
+          stagingGuide: {
+            deferredHandheldProp: {
+              handle: '@Prop_Aviator_Snoopy_01',
+              label: 'Goggled Aviator Snoopy Plush',
+              propsMasterFilename: 'Flores_House_Sc001_Props_Master.png',
+              characterHandle: '@Lorene_Day_Look',
+              characterLabel: 'Lorene Flores',
+            },
+          },
+        },
+      ],
+      roadmap: {
+        propIngredients: [
+          {
+            handle: '@Prop_Aviator_Snoopy_01',
+            label: 'Single Goggled Pilot Snoopy',
+            visualDescriptor: 'Vintage 1980s Peanuts Aviator Snoopy plush with stitched leatherette brown flight goggles',
+          },
+        ],
+      },
+    };
+
+    const plates = collectSceneRequiredPlates(mockScenePackage);
+
+    // Verify deduplication: @Scene_Flores_House_Day_01 appears only once even though present in SH01 and SH15
+    const locPlates = plates.filter((p) => p.handle === '@Scene_Flores_House_Day_01');
+    expect(locPlates.length).toBe(1);
+
+    // Verify ordering: Location -> Character -> Vehicles/Pets -> Props
+    const assetTypes = plates.map((p) => p.assetType);
+    expect(assetTypes).toEqual(['location', 'character', 'character', 'props']);
+
+    // Verify full untruncated filenames (zero bare #01 or ellipsis)
+    const lorenePlate = plates.find((p) => p.handle === '@Lorene_Day_Look');
+    expect(lorenePlate?.fullFileName).toBe(
+      'Lorene_Flores_01_Sc001_004_011_1981_Home_And_Travel_Day_Master.png',
+    );
+    expect(lorenePlate?.fullFileName).not.toContain('…');
+    expect(lorenePlate?.fullFileName).not.toBe('#01');
+
+    const snoopyPlate = plates.find((p) => p.handle === '@Prop_Aviator_Snoopy_01');
+    expect(snoopyPlate).toBeDefined();
+    expect(snoopyPlate?.assetType).toBe('props');
+    expect(snoopyPlate?.fullFileName).toBe('Flores_House_Sc001_Props_Master.png');
+  });
+
+  it('detectCoPresentCharactersInShot detects onscreen acting cast and triggers 3-slot overflow', () => {
+    const characters = [
+      { handle: '@Lorene_Day_Look' as const, label: 'Lorene Flores — 12-Year-Old Sister (Look 01)' },
+      { handle: '@Esperanza_01' as const, label: 'Esperanza Flores — 14-Year-Old Sister (Look 01)' },
+      { handle: '@Freddie_July_01' as const, label: 'Freddie Flores — Protagonist (Look 01)' },
+    ];
+
+    const detected = detectCoPresentCharactersInShot({
+      actionText:
+        'Esperanza (14) kneeling by suitcase left while Lorene (12) hugs single goggled Aviator Snoopy to her chest right',
+      dialogueText: 'LORENE: Just the pilot one, Mama!',
+      characterIngredients: characters,
+      primaryCharacterHandle: '@Lorene_Day_Look',
+    });
+
+    expect(detected).not.toBeNull();
+    expect(detected?.handle).toBe('@Esperanza_01');
+
+    // formatUnlinkedPlateDisplay produces clean untruncated display string
+    const unlinkedDisplay = formatUnlinkedPlateDisplay(
+      '@Esperanza_01',
+      'Esperanza_Flores_01_Sc001_Look_01_Master.png',
+    );
+    expect(unlinkedDisplay).toBe(
+      'Unlinked / Needed: @Esperanza_01 (Esperanza_Flores_01_Sc001_Look_01_Master.png)',
+    );
+    expect(unlinkedDisplay).not.toContain('…');
+    expect(unlinkedDisplay).not.toContain('#01');
+  });
+
+  it('recognizes Esperanza acting in SC001_SH15 and cleanly defers handheld prop without slot collisions', () => {
+    const defaultProject = buildDefaultGoldStandardProjectPack();
+    const sc001Pkg = compileProjectSceneFlowPackage(defaultProject, 1);
+    expect(sc001Pkg).toBeDefined();
+
+    // Find SC001_SH15 (which corresponds to cut 11A in the 17-cut list)
+    const sh15 = sc001Pkg.shots.find((s) => s.shotId === 'SC001_SH15');
+    expect(sh15).toBeDefined();
+
+    if (sh15) {
+      const boundHandles = sh15.flowReferenceSlots.map((s) => s.handle);
+      expect(boundHandles).toContain('@Esperanza_01');
+
+      // 4-Bucket overflow is triggered: Aviator Snoopy is deferred to close-up cutaway
+      expect(sh15.stagingGuide.deferredHandheldProp).not.toBeNull();
+      expect(sh15.stagingGuide.deferredHandheldProp?.handle).toBe('@Aviator_Snoopy_01');
+
+      // The 4s insert spec builds a clean 85mm close-up cutaway without slot collisions
+      const cutawaySpec = build4sPropCutawayInsertSpec({
+        deferredProp: sh15.stagingGuide.deferredHandheldProp!,
+      });
+      expect(cutawaySpec.insertParams.title).toMatch(/Aviator Snoopy|Pilot Beagle/i);
+      expect(cutawaySpec.slot3ManualLink.masterFilename).toContain('Props_Master.png');
+    }
   });
 });

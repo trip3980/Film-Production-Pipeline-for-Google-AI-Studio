@@ -57,7 +57,11 @@ import {
   parseSceneLightingClock,
   resolveShotFlowReferenceSlots,
 } from '../services/flowMasterSheetEngine';
-import { isHeroVehicleSubject, isInteriorVehicleCabinShot } from '../services/plateAutoMatcher';
+import {
+  detectCoPresentCharactersInShot,
+  isHeroVehicleSubject,
+  isInteriorVehicleCabinShot,
+} from '../services/plateAutoMatcher';
 import {
   assignSceneMasterCameraPoolAndTimeline,
   buildBlenderSceneStageSpec,
@@ -1154,20 +1158,52 @@ export function compileSceneFlowPackage(
       .filter((c) => c.handle !== characterIngredient?.handle)
       .map((c) => c.label.split('—')[0].trim());
 
-    const shotCombinedTextLower = `${cut.title} ${settleClean} ${coreClean} ${COMPOSITION_LABELS[cut.composition]}`.toLowerCase();
+    const dialogueLinesForShot =
+      cut.dialogueLines ??
+      options.shotDialogueByShotId?.[shotId] ??
+      options.shotDialogueByShotId?.[legacyShotId] ??
+      [];
+    const dialogueTextForMatch = dialogueLinesForShot
+      .filter((d) => d.deliveryType !== 'offscreen_os' && d.deliveryType !== 'voiceover_vo')
+      .map((d) => `${d.speaker} ${d.text}`)
+      .join(' ');
+
+    const shotCombinedTextLower =
+      `${cut.title} ${cut.settleBeat0to2s} ${cut.coreActionBeat2to13s} ${cut.landingHold13to15s} ${cut.spokenLine ?? ''} ${cut.screenplayBeatRef} ${settleClean} ${coreClean} ${dialogueTextForMatch} ${COMPOSITION_LABELS[cut.composition]}`.toLowerCase();
+    const coPresentChar = characterIngredient
+      ? detectCoPresentCharactersInShot({
+          actionText: `${cut.title} ${cut.settleBeat0to2s} ${cut.coreActionBeat2to13s} ${cut.landingHold13to15s} ${cut.spokenLine ?? ''} ${cut.screenplayBeatRef} ${settleClean} ${coreClean}`,
+          dialogueText: dialogueTextForMatch,
+          characterIngredients: roadmap.characterIngredients,
+          primaryCharacterHandle: characterIngredient.handle,
+        })
+      : null;
+
     const secondaryCharacterCandidate =
       characterIngredient !== null
-        ? (roadmap.characterIngredients.find((c) => {
-            if (c.handle === characterIngredient.handle) return false;
-            const firstName = c.label
-              .split(/[—(\s]+/)[0]
-              ?.trim()
-              .toLowerCase();
-            return (
-              /\b(?:two-shot|over-the-shoulder|ots|ensemble|group)\b/.test(shotCombinedTextLower) ||
-              Boolean(firstName && firstName.length >= 3 && shotCombinedTextLower.includes(firstName))
-            );
-          }) ?? null)
+        ? coPresentChar
+          ? (roadmap.characterIngredients.find((c) => c.handle === coPresentChar.handle) ?? null)
+          : (roadmap.characterIngredients
+              .filter((c) => c.handle !== characterIngredient.handle)
+              .sort((a, b) => {
+                const aIsPet = a.characterKey?.startsWith('flores_cat') ? 1 : 0;
+                const bIsPet = b.characterKey?.startsWith('flores_cat') ? 1 : 0;
+                return aIsPet - bIsPet;
+              })
+              .find((c) => {
+                const firstName = c.label
+                  .split(/[—(\s]+/)[0]
+                  ?.trim()
+                  .toLowerCase();
+                if (c.characterKey?.startsWith('flores_cat')) {
+                  return /\b(?:cat|tabby|chico)\b/.test(shotCombinedTextLower);
+                }
+                return (
+                  /\b(?:two-shot|over-the-shoulder|ots|ensemble|group)\b/.test(shotCombinedTextLower) ||
+                  Boolean(firstName && firstName.length >= 3 && shotCombinedTextLower.includes(firstName)) ||
+                  Boolean(c.characterKey && shotCombinedTextLower.includes(c.characterKey.toLowerCase()))
+                );
+              }) ?? null)
         : null;
 
     const slotTargetAngles =

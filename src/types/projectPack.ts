@@ -292,6 +292,7 @@ export interface LinkedReferencePlateRecord {
   assetId: string;
   filename: string;
   assetType: LinkedPlateAssetType;
+  isPortraitProp?: boolean;
   subjectName: string;
   plateNumber?: string;
   sceneNumbers: number[];
@@ -311,6 +312,7 @@ export interface LinkedReferencePlateRecord {
 export interface ManualSlotPlateLink {
   plateId?: string;
   assetId?: string;
+  linkedAssetId?: string;
   handle: `@${string}`;
   label: string;
   humanDisplayBadge: string;

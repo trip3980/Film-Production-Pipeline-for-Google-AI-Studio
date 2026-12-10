@@ -110,6 +110,8 @@ export function rebindLinkedPlatesToProject(
 
     nextLinked[prev.plateId] = {
       ...prev,
+      assetType: parsed.assetType,
+      ...(parsed.isPortraitProp ? { isPortraitProp: true } : { isPortraitProp: undefined }),
       matchedHandle: fresh.matchedHandle ?? prev.matchedHandle,
       sceneNumbers: Array.from(nextSceneSet).sort((a, b) => a - b),
       updatedAtIso: nowIso,
@@ -290,6 +292,7 @@ export async function ingestLinkedPlatesFromFileList(
       assetId,
       filename: matched.cleanFilename,
       assetType: matched.assetType,
+      ...(matched.isPortraitProp ? { isPortraitProp: true } : {}),
       subjectName: matched.subjectName,
       plateNumber: matched.plateNumber,
       sceneNumbers: matched.resolvedSceneNumbers,

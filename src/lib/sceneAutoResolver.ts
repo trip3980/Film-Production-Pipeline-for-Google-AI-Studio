@@ -1677,6 +1677,8 @@ const FRAMED_PORTRAIT_PROP_BY_SCENE: Record<number, string> = {
   60: 'prop-portrait-wilfredo-matilda-01',
   88: 'prop-portrait-simpson-study-01',
   91: 'prop-portrait-simpson-study-01',
+  95: 'prop-portrait-castillo-01',
+  104: 'prop-portrait-castillo-01',
   120: 'prop-portrait-wilfredo-matilda-01',
   132: 'prop-portrait-wilfredo-matilda-01',
   135: 'prop-portrait-wilfredo-matilda-01',

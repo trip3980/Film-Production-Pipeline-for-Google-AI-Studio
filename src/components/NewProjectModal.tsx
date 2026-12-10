@@ -10,6 +10,7 @@ import {
   extractPdfPagesTextSafely,
   refineProjectPackWithGemini,
 } from '../lib/projectOnboarder';
+import { fdxXmlToFountainText, isLikelyFdxXml } from '../lib/scriptcraft/scriptDoc';
 import { resolveActiveGeminiApiKey } from '../lib/studioSettingsStore';
 import {
   ingestLinkedPlatesFromFileList,
@@ -200,10 +201,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       return;
     }
     try {
-      const txt = await file.text();
+      const rawTxt = await file.text();
+      const txt =
+        file.name.toLowerCase().endsWith('.fdx') || isLikelyFdxXml(rawTxt)
+          ? fdxXmlToFountainText(rawTxt)
+          : rawTxt;
       setter(txt);
       if (inferTitle && !projectTitle.trim()) {
-        const cleanBase = file.name.replace(/\.(?:fountain|txt|md|spmd)$/i, '').replace(/[_-]+/g, ' ');
+        const cleanBase = file.name.replace(/\.(?:fountain|fdx|txt|md|spmd)$/i, '').replace(/[_-]+/g, ' ');
         setProjectTitle(cleanBase.trim());
       }
       setErrorMessage(null);
@@ -506,7 +511,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               <input
                 ref={zipOrMixedRef}
                 type="file"
-                accept=".zip,.fountain,.spmd,.txt,.md,.pdf,.png,.jpg,.jpeg,.webp"
+                accept=".zip,.fountain,.fdx,.spmd,.txt,.md,.pdf,.png,.jpg,.jpeg,.webp"
                 multiple
                 aria-label="Inspect .zip Archive or Project Files"
                 onChange={(e) => {
@@ -668,7 +673,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   <input
                     ref={scriptFileRef}
                     type="file"
-                    accept=".fountain,.txt,.md,.spmd,.zip"
+                    accept=".fountain,.fdx,.txt,.md,.spmd,.zip"
                     onChange={(e) =>
                       void handleLoadTextFile(e.target.files?.[0], setScreenplayText, true)
                     }
@@ -679,7 +684,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                     onClick={() => scriptFileRef.current?.click()}
                     className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-[#182338] whitespace-nowrap shrink-0"
                   >
-                    Upload .fountain / .txt
+                    Upload .fountain / .fdx / .txt
                   </button>
                   <button
                     type="button"
@@ -817,7 +822,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   <input
                     ref={diffFileRef}
                     type="file"
-                    accept=".fountain,.txt,.md,.spmd,.zip"
+                    accept=".fountain,.fdx,.txt,.md,.spmd,.zip"
                     onChange={(e) =>
                       void handleLoadTextFile(e.target.files?.[0], setRevisedScriptText, false)
                     }
@@ -828,7 +833,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                     onClick={() => diffFileRef.current?.click()}
                     className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-[#182338] whitespace-nowrap shrink-0"
                   >
-                    Load Revised .fountain / .zip
+                    Load Revised .fountain / .fdx / .zip
                   </button>
                   <button
                     type="button"

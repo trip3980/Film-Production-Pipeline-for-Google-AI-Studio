@@ -19,6 +19,7 @@ export interface ParsedPlateFilenameInfo {
   cleanFilename: string;
   stem: string;
   assetType: LinkedPlateAssetType;
+  isPortraitProp?: boolean;
   subjectName: string;
   plateNumber?: string;
   sceneNumbers: number[];
@@ -52,6 +53,9 @@ const BAKED_LOCATION_PROP_REGEX =
 
 const PET_SUBJECT_REGEX =
   /\b(?:flores[_\s-]*cat|stray[_\s-]*cat|tabby[_\s-]*cat|cat|kitten|dog|puppy|parrot|canary)\b/i;
+
+const PORTRAIT_PROP_FILENAME_REGEX =
+  /(?:_Framed_[^/]*_Portrait_|_Sepia_Portrait_|_Portrait_(?:Prop_)?Master\b|_Prop_Master\b)/i;
 
 const LOCATION_SUBJECT_REGEX =
   /\b(?:bedroom|bathroom|kitchen|living[_\s-]*room|dining[_\s-]*room|hallway|foyer|porch|driveway|garage|showroom|office|classroom|hospital|church|chapel|street|sidewalk|curb|diner|booth|apartment|lobby|airport|terminal|courtyard|park|studio|basement|attic|barbershop|storefront|motel|hotel|backyard|patio|pier|breakwater|harbor|harbour|dock|alley|alleyway|forest|woods|clearing|cabin|deck|roof|rooftop|bridge|beach|cove|shore|warehouse|cafe|coffeehouse|pub|bar|restaurant|theater|cinema|library|museum|station|garden|yard|meadow|field|desert|canyon|mountain|island|river|lake|pool|stairwell|corridor|balcony|veranda|terrace|plaza|market|square|tunnel|hangar|gym|stage|auditorium)\b/i;
@@ -165,13 +169,24 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
   }
 
   const spacedCheck = stem.replace(/[_-]+/g, ' ');
+  const isPortraitProp =
+    PORTRAIT_PROP_FILENAME_REGEX.test(stem) && !HERO_VEHICLE_REGEX.test(spacedCheck);
   const isPropsGroup =
-    /(?:^|[_-])props?(?:[_-]master)?(?:$|[_-])/i.test(stem) && !HERO_VEHICLE_REGEX.test(spacedCheck);
+    isPortraitProp ||
+    (/(?:^|[_-])props?(?:[_-]master)?(?:$|[_-])/i.test(stem) && !HERO_VEHICLE_REGEX.test(spacedCheck));
 
-  // Clean trailing Master / Outfit / Day / Night / Props tokens
+  // Clean trailing Master / Outfit / Day / Night / Props / Portrait Prop tokens
   const cleanedTokens = working
-    .replace(/(?:^|[_-])(?:outfit[_-]master|props[_-]master|day[_-]master|dusk[_-]master|night[_-]master|master|outfit|3x2|2x2|16x9)(?=$|[_-])/gi, '_')
-    .replace(/(?:^|[_-])(?:day|dusk|night|props?)(?=$|[_-])/gi, '_')
+    .replace(
+      /(?:^|[_-])(?:sepia[_-]portrait[_-]master|framed[_-]portrait[_-]prop[_-]master|portrait[_-]prop[_-]master|portrait[_-]master|prop[_-]master|outfit[_-]master|props[_-]master|day[_-]master|dusk[_-]master|night[_-]master|master|outfit|3x2|2x2|16x9)(?=$|[_-])/gi,
+      '_',
+    )
+    .replace(
+      isPortraitProp
+        ? /(?:^|[_-])(?:day|dusk|night|props?|framed|sepia|portrait)(?=$|[_-])/gi
+        : /(?:^|[_-])(?:day|dusk|night|props?)(?=$|[_-])/gi,
+      '_',
+    )
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');
 
@@ -210,6 +225,8 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
       plateNumber = `#${digits.padStart(2, '0')}${suffix}`;
       parts = parts.filter((_, idx) => idx !== numIdx);
     }
+  } else if (isPortraitProp) {
+    parts = parts.filter((p) => !/^0?[1-9][a-z]?$/i.test(p));
   } else if (assetType !== 'character') {
     // Strip trailing _01 / _02 index tokens from locations/vehicles/pets for cleaner subject labels
     if (parts.length > 1 && /^0?[1-9][a-z]?$/i.test(parts[parts.length - 1])) {
@@ -253,7 +270,9 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
       ? `${prefix} · ${subjectName} (${shortLookLabel})`
       : `${prefix} · ${subjectName}`;
   } else if (assetType === 'props') {
-    humanBadgeLabel = `Props Master · ${subjectName || 'Handheld Scene Props'}`;
+    humanBadgeLabel = isPortraitProp
+      ? `Portrait Prop · ${subjectName || 'Framed Portrait'}`
+      : `Props Master · ${subjectName || 'Handheld Scene Props'}`;
   } else {
     const clockTitle =
       lightingClock === 'NIGHT'
@@ -268,6 +287,7 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
     cleanFilename: baseName,
     stem,
     assetType,
+    ...(isPortraitProp ? { isPortraitProp: true } : {}),
     subjectName,
     plateNumber,
     sceneNumbers,
@@ -367,6 +387,9 @@ export function matchParsedPlatesToProject(
         if (parsed.assetType === 'vehicle' && cand.isVehicle) score += 30;
         if (parsed.assetType === 'location' && cand.kind === 'scene') score += 18;
         if (parsed.assetType === 'props' && cand.kind === 'prop' && !cand.isVehicle) score += 18;
+        if (parsed.isPortraitProp && /^@Portrait_/i.test(cand.handle)) {
+          score += 24;
+        }
         for (const tok of subjectTokens) {
           if (cand.normHandle.includes(tok) || cand.normLabel.includes(tok)) score += 22;
         }
@@ -425,12 +448,18 @@ export function matchParsedPlatesToProject(
   });
 }
 
+const NON_VEHICLE_PROP_OR_BUILDING_REGEX =
+  /\b(?:keys?|keychain|keycard|fob|showroom|dealership|office|storefront|courtyard|plaza)\b/i;
+
 export function isHeroVehicleSubject(
   handle: string,
   label: string,
   _visualDescriptor?: string,
 ): boolean {
   const spaced = `${handle} ${label}`.replace(/[_-]+/g, ' ');
+  if (NON_VEHICLE_PROP_OR_BUILDING_REGEX.test(spaced)) {
+    return false;
+  }
   return HERO_VEHICLE_REGEX.test(spaced);
 }
 
@@ -462,10 +491,10 @@ export function classifyPropRoutingBucket(params: {
   visualDescriptor?: string;
   hasCharactersInFrame: boolean;
 }): PropRoutingBucket {
-  const hay = `${params.handle} ${params.label}`;
-  if (HERO_VEHICLE_REGEX.test(hay)) {
+  if (isHeroVehicleSubject(params.handle, params.label, params.visualDescriptor)) {
     return 'hero_vehicle';
   }
+  const hay = `${params.handle} ${params.label}`;
   if (params.hasCharactersInFrame && BAKED_WEARABLE_PROP_REGEX.test(hay)) {
     return 'baked_on_character';
   }
@@ -530,9 +559,12 @@ export function detectSuppressedInlinePropsInAction(params: {
 export function prettifySlugLabelIfNeeded(rawLabel: string): string {
   const trimmed = rawLabel.trim();
   if (!trimmed) return '';
-  if (!trimmed.includes(' ') && /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(trimmed)) {
-    const cleanedSlug = trimmed
+  const canonicalPropMatch = /^Canonical Prop Sheet\s*\(([^)]+)\)$/i.exec(trimmed);
+  const candidate = canonicalPropMatch ? canonicalPropMatch[1].trim() : trimmed;
+  if (!candidate.includes(' ') && /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(candidate)) {
+    const cleanedSlug = candidate
       .replace(/^fh[-_]/i, 'flores_house_')
+      .replace(/^prop[-_]/i, '')
       .replace(/[-_]0?[1-9][a-z]?$/i, '');
     const title = toTitleWords(cleanedSlug);
     return title.replace(/^Flores House\s+/i, 'Flores House — ');

@@ -6,6 +6,7 @@ import {
   parseFountainSceneToScriptBeats,
 } from '../lib/fountainImporter';
 import type { ScreenplaySceneSpec, ScriptBeatSpec } from '../lib/movieBibleData';
+import { fdxXmlToFountainText, isLikelyFdxXml } from '../lib/scriptcraft/scriptDoc';
 
 const MAX_FOUNTAIN_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -50,11 +51,15 @@ export const FountainImportModal: React.FC<FountainImportModalProps> = ({
       return;
     }
     try {
-      const content = await file.text();
+      const rawContent = await file.text();
+      const content =
+        file.name.toLowerCase().endsWith('.fdx') || isLikelyFdxXml(rawContent)
+          ? fdxXmlToFountainText(rawContent)
+          : rawContent;
       setFountainText(content);
       setErrorMsg(null);
     } catch {
-      setErrorMsg('Unable to read the selected .fountain text file.');
+      setErrorMsg('Unable to read the selected screenplay file.');
     }
   };
 
@@ -140,10 +145,10 @@ export const FountainImportModal: React.FC<FountainImportModalProps> = ({
             <div className="flex items-center gap-2">
               <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-700/90 border border-slate-700/80 rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0">
                 <Upload aria-hidden="true" className="w-3.5 h-3.5 text-indigo-300" />
-                <span>Upload .fountain File</span>
+                <span>Upload .fountain / .fdx</span>
                 <input
                   type="file"
-                  accept=".fountain,.txt,text/plain"
+                  accept=".fountain,.fdx,.txt,text/plain,application/xml,text/xml"
                   onChange={(e) => void handleFileUpload(e.target.files?.[0])}
                   className="sr-only"
                 />

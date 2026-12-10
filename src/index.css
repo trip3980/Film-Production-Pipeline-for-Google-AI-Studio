@@ -5,17 +5,19 @@
   --font-display: "Archivo", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-screenplay: "Courier Prime", "Courier New", Courier, monospace;
 }
 
 :root {
-  --craft-surface-canvas: #0d0e11;
-  --craft-surface-panel: #14161b;
-  --craft-surface-inspector: #1a1d24;
-  --craft-surface-raised: #1a1d24;
-  --craft-border-hairline: rgba(255, 255, 255, 0.12);
+  --craft-surface-canvas: #0b0c0e;
+  --craft-surface-panel: #121417;
+  --craft-surface-inspector: #171a1f;
+  --craft-surface-raised: #171a1f;
+  --craft-border-hairline: rgba(255, 255, 255, 0.15);
   --craft-radius-control: 3px;
-  --craft-radius-popover: 4px;
+  --craft-radius-popover: 3px;
   --craft-accent-primary: #2d81ff;
+  --font-screenplay: "Courier Prime", "Courier New", Courier, monospace;
 
   --st-panel: var(--craft-surface-panel);
   --st-bg: var(--craft-surface-canvas);
@@ -35,7 +37,7 @@
     background-color: var(--craft-surface-canvas);
     letter-spacing: 0.006em;
     scroll-behavior: smooth;
-    scrollbar-color: #2a2e39 #0d0e11;
+    scrollbar-color: #2a2e39 #0b0c0e;
   }
 
   @media (prefers-reduced-motion: reduce) {

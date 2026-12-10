@@ -49,6 +49,7 @@ export interface CraftMenuBarProps {
   onToggleRightInspector: () => void;
   onToggleFlowCollectionDirective: (enabled: boolean) => void;
   onOpenMasterStitcher: () => void;
+  onLinkPlatesFolderTrigger?: () => void;
   onExecuteCommand: (commandId: CraftCommandId) => void;
   recoveryAlertMessage?: string | null;
   onOpenRecoveryHistory?: () => void;
@@ -103,6 +104,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
   onToggleRightInspector,
   onToggleFlowCollectionDirective,
   onOpenMasterStitcher,
+  onLinkPlatesFolderTrigger,
   onExecuteCommand,
   recoveryAlertMessage = null,
   onOpenRecoveryHistory,
@@ -561,7 +563,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
       data-testid="craft-top-bar"
       className="sticky top-0 z-40 h-[38px] min-h-[38px] max-h-[38px] w-full border-b border-[var(--st-border)] bg-[var(--st-panel)] text-[13px] select-none"
     >
-      <div className="flex h-full w-full items-center justify-between gap-3 px-2.5 flex-nowrap">
+      <div className="flex h-full w-full items-center justify-between gap-2 px-2 flex-nowrap">
         {/* Left: App Icon + 4 Compact Menus + Inline Editable Project Title */}
         <div className="flex items-center gap-1 min-w-0 flex-nowrap">
           {!hostFlags.hideTitleBar && (
@@ -607,7 +609,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
                         setOpenMenu(category);
                       }
                     }}
-                    className={`h-7 rounded-[3px] px-2 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`h-7 rounded-[3px] px-1.5 text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isOpen
                         ? 'bg-white/12 text-white'
                         : 'text-slate-300 hover:bg-white/8 hover:text-white'
@@ -622,12 +624,12 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             })}
           </nav>
 
-          <span aria-hidden="true" className="hidden md:inline text-slate-600 px-1">
+          <span aria-hidden="true" className="hidden md:inline text-slate-600 px-0.5">
             /
           </span>
 
           {/* Inline Editable Project Title */}
-          <div className="hidden md:flex items-center min-w-0 max-w-[220px]">
+          <div className="hidden md:flex items-center min-w-0 max-w-[260px]">
             {isEditingTitle ? (
               <input
                 ref={titleInputRef}
@@ -675,9 +677,9 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             data-testid="mode-pill-flow-2d"
             aria-pressed={promptMode === 'flow_2d'}
             onClick={() => onChangePromptMode('flow_2d')}
-            className={`h-6 rounded-[2px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`h-6 rounded-[2px] px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               promptMode === 'flow_2d'
-                ? 'bg-[#222631] text-white border border-white/15'
+                ? 'bg-[#171a1f] text-white border border-white/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -688,9 +690,9 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             data-testid="mode-pill-blender-3d"
             aria-pressed={promptMode === 'blender_3d'}
             onClick={() => onChangePromptMode('blender_3d')}
-            className={`h-6 rounded-[2px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`h-6 rounded-[2px] px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               promptMode === 'blender_3d'
-                ? 'bg-[#222631] text-white border border-white/15'
+                ? 'bg-[#171a1f] text-white border border-white/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -698,9 +700,37 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
           </button>
         </div>
 
-        {/* Right: Compact Search Filter + Conditional Recovery Alert + Left/Right Panel Toggles */}
+        {/* Right: Quick Studio Actions + Compact Search Filter + Conditional Recovery Alert + Left/Right Panel Toggles */}
         <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
-          <div className="hidden lg:block w-44 xl:w-52">
+          <div className="hidden xl:flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="topbar-open-script-btn"
+              onClick={() => runCommand('file.newProject')}
+              className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
+            >
+              Open Script
+            </button>
+            {onLinkPlatesFolderTrigger && (
+              <button
+                type="button"
+                data-testid="topbar-link-plates-btn"
+                onClick={onLinkPlatesFolderTrigger}
+                className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
+              >
+                Link Plates Folder…
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="topbar-export-btn"
+              onClick={() => runCommand('export.allBundle')}
+              className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
+            >
+              Export
+            </button>
+          </div>
+          <div className="hidden lg:block w-36 xl:w-40">
             <label htmlFor="topbar-shot-filter" className="sr-only">
               Filter shots in active scene
             </label>

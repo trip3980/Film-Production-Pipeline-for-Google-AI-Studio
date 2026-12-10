@@ -31,9 +31,11 @@ import {
 import {
   build4sPropCutawayInsertSpec,
   classifyPropRoutingBucket,
+  isHeroVehicleSubject,
   matchParsedPlatesToProject,
   parseReferencePlateFilename,
   parseSceneRangesFromToken,
+  prettifySlugLabelIfNeeded,
 } from './plateAutoMatcher';
 
 describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', () => {
@@ -83,6 +85,41 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(matched[0]?.resolvedSceneNumbers.length).toBeGreaterThan(0);
     expect(matched[1]?.resolvedSceneNumbers.length).toBeGreaterThan(0);
     expect(matched[3]?.assetType).toBe('pet');
+  });
+
+  it('classifies Framed/Sepia Portrait & _Prop_Master plates as props (never living characters) across portrait scenes [6, 20, 24, 53, 95, 104, 132]', () => {
+    const pack = buildDefaultGoldStandardProjectPack();
+    const sepiaPortrait = parseReferencePlateFilename(
+      'Wilfredo_Matilda_Look01_Sepia_Portrait_Master.png',
+    );
+    const schoolPortraits = parseReferencePlateFilename(
+      'Flores_Family_School_Framed_Portrait_Prop_Master.png',
+    );
+    const castilloPortrait = parseReferencePlateFilename(
+      'Castillo_Framed_Office_Portrait_Master.png',
+    );
+
+    expect(sepiaPortrait.assetType).toBe('props');
+    expect(sepiaPortrait.isPortraitProp).toBe(true);
+    expect(sepiaPortrait.humanBadgeLabel).toContain('Portrait Prop');
+
+    expect(schoolPortraits.assetType).toBe('props');
+    expect(schoolPortraits.isPortraitProp).toBe(true);
+
+    expect(castilloPortrait.assetType).toBe('props');
+    expect(castilloPortrait.isPortraitProp).toBe(true);
+
+    const matched = matchParsedPlatesToProject(
+      [sepiaPortrait, schoolPortraits, castilloPortrait],
+      pack,
+    );
+    // Must match @Portrait_* prop masters and NEVER bind to standing character plates
+    expect(matched[0]?.matchedHandle).toBe('@Portrait_Wilfredo_Matilda_01');
+    expect(matched[0]?.resolvedSceneNumbers).toEqual(expect.arrayContaining([6, 24, 132]));
+    expect(matched[1]?.matchedHandle).toBe('@Portrait_Flores_Family_01');
+    expect(matched[1]?.resolvedSceneNumbers).toEqual(expect.arrayContaining([20]));
+    expect(matched[2]?.matchedHandle).toBe('@Portrait_Castillo_Official_01');
+    expect(matched[2]?.resolvedSceneNumbers).toEqual(expect.arrayContaining([53, 95, 104]));
   });
 
   it('routes Bucket A INT. vehicle cabin into Slot 1 (#FAF5E8 window compositing) freeing Slots 2-3 for Driver & Passenger', () => {
@@ -551,6 +588,37 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(restoredProj.sceneManualSlotLinksByScene?.[91]?.[1]?.handle).toBe('@Prop_Corvette_01');
     expect(restoredProj.shotSlotTargetAnglesByShotId?.['SC001_SH01']?.[1]).toBe(
       'interior_cabin',
+    );
+  });
+
+  it('keeps vehicle-named keys and dealership locations out of Hero Vehicles and prettifies Canonical Prop Sheet slugs', () => {
+    expect(
+      isHeroVehicleSubject(
+        '@Prop_69_Oldsmobile_Keys_01',
+        'Canonical Prop Sheet (fh-69-oldsmobile-keys-01)',
+      ),
+    ).toBe(false);
+    expect(
+      isHeroVehicleSubject(
+        '@Grober_Chevrolet_01',
+        'Grober Chevrolet Showroom, Office & Harbor Blvd Lot',
+      ),
+    ).toBe(false);
+    expect(
+      isHeroVehicleSubject(
+        '@Corvette_Stingray_Yellow_01',
+        '1981 Canary Yellow Corvette Stingray',
+      ),
+    ).toBe(true);
+    expect(
+      classifyPropRoutingBucket({
+        handle: '@Prop_69_Oldsmobile_Keys_01',
+        label: 'Canonical Prop Sheet (fh-69-oldsmobile-keys-01)',
+        hasCharactersInFrame: true,
+      }),
+    ).toBe('handheld_prop');
+    expect(prettifySlugLabelIfNeeded('Canonical Prop Sheet (fh-69-oldsmobile-keys-01)')).toBe(
+      'Flores House — 69 Oldsmobile Keys',
     );
   });
 });

@@ -273,4 +273,39 @@ Elena walks along the wet granite blocks beside the sea wall.`;
       `${commitRes.updatedProject.projectId}::PLATE::harbor_drafting_studio_day_master`,
     );
   });
+
+  it('parses Final Draft .fdx XML screenplays in projectFolderInspector and links matched plates automatically', async () => {
+    const fdxXml = `<?xml version="1.0" encoding="UTF-8" ?>
+<FinalDraft DocumentType="Script" Template="No" Version="5">
+  <TitlePage><Content><Paragraph><Text>Lighthouse Shift</Text></Paragraph></Content></TitlePage>
+  <Content>
+    <Paragraph Type="Scene Heading"><Text>INT. LANTERN ROOM - NIGHT</Text></Paragraph>
+    <Paragraph Type="Action"><Text>CLARA adjusts the brass lens while fog horns echo outside.</Text></Paragraph>
+    <Paragraph Type="Character"><Text>CLARA</Text></Paragraph>
+    <Paragraph Type="Dialogue"><Text>Hold the beam steady on the outer buoy.</Text></Paragraph>
+  </Content>
+</FinalDraft>`;
+
+    const fdxFile = new File([fdxXml], 'lighthouse_shift.fdx', { type: 'application/xml' });
+    const plateFile = new File([TINY_PNG_BYTES], 'Lantern_Room_Night_Master.png', {
+      type: 'image/png',
+    });
+
+    const inspected = await inspectProjectAssets([fdxFile, plateFile]);
+    expect(inspected.primaryScreenplayFile?.name).toBe('lighthouse_shift.fdx');
+    expect(inspected.inferredProjectTitle).toBe('Lighthouse Shift');
+    expect(inspected.detectedSceneCount).toBe(1);
+    expect(inspected.screenplayText).toContain('INT. LANTERN ROOM - NIGHT');
+
+    let pack = buildProjectPackFromScreenplayAndPdfs({
+      projectTitle: inspected.inferredProjectTitle,
+      screenplayText: inspected.screenplayText,
+    });
+    const ingest = await ingestLinkedPlatesFromFileList(inspected.plateImageFiles, pack);
+    pack = mergeLinkedPlatesIntoProject(pack, ingest.linkedRecords);
+    const sc1 = compileProjectSceneFlowPackage(pack, 1);
+    expect(sc1.shots[0]?.flowReferenceSlots[0]?.linkedAssetId).toBe(
+      `${pack.projectId}::PLATE::lantern_room_night_master`,
+    );
+  });
 });

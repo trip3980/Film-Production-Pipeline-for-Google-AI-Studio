@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CHARACTER_REFERENCE_BIBLE, type ScriptBeatSpec } from './movieBibleData';
 import { SpeechMode, VOICE_PROFILES } from './pipelineRules';
+import { fdxXmlToFountainText, isLikelyFdxXml } from './scriptcraft/scriptDoc';
 
 export interface ParsedFountainSceneResult {
   slugline: string | null;
@@ -148,7 +149,10 @@ export function parseFountainSceneToScriptBeats(
 ): ParsedFountainSceneResult {
   const prefix = `S${String(options.sceneNumber ?? 1).padStart(3, '0')}`;
   const preferredKeys = options.preferredCharacterKeys ?? [];
-  const rawLines = fountainText.replace(/\r\n/g, '\n').split('\n');
+  const normalizedInput = isLikelyFdxXml(fountainText)
+    ? fdxXmlToFountainText(fountainText)
+    : fountainText;
+  const rawLines = normalizedInput.replace(/\r\n/g, '\n').split('\n');
 
   let slugline: string | null = null;
   const beats: ScriptBeatSpec[] = [];

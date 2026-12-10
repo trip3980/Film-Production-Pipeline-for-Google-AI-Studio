@@ -16,6 +16,19 @@ export interface NavigatorSceneRow {
   hasFountainOverride: boolean;
   hasDirectorOverride: boolean;
   pacingMode: ScenePacingMode;
+  eighthsLabel?: string;
+  hasLinkedPlates?: boolean;
+}
+
+function parseIntExtBadge(slugline: string): 'INT.' | 'EXT.' | 'INT./EXT.' {
+  const upper = slugline.trim().toUpperCase();
+  if (/^(?:INT\.?\s*\/\s*EXT\.?|EXT\.?\s*\/\s*INT\.?|I\/E\.?)/.test(upper)) {
+    return 'INT./EXT.';
+  }
+  if (/^EXT\b/.test(upper)) {
+    return 'EXT.';
+  }
+  return 'INT.';
 }
 
 interface SceneNavigatorSidebarProps {
@@ -179,7 +192,9 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
         ) : (
           filteredRows.map((row) => {
             const isSelected = row.scene.sceneNumber === selectedSceneNumber;
+            const sceneCode = `SC${String(row.scene.sceneNumber).padStart(3, '0')}`;
             const shortLocation = formatShortSceneLocation(row.scene.slugline);
+            const intExtTag = parseIntExtBadge(row.scene.slugline);
             const lightingClock = parseSceneLightingClock(
               row.scene.slugline,
               row.scene.era,
@@ -189,6 +204,7 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
               row.cutCount > 0 && row.completedShotsCount >= row.cutCount;
             const isStarted = row.completedShotsCount > 0 && !isComplete;
             const isEdited = row.hasDirectorOverride || row.hasFountainOverride;
+            const platesReady = Boolean(row.hasLinkedPlates);
 
             return (
               <button
@@ -198,24 +214,35 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
                 data-scene-row="true"
                 onClick={() => onSelectScene(row.scene.sceneNumber)}
                 aria-current={isSelected ? 'true' : undefined}
-                title={row.scene.slugline}
+                title={`${sceneCode} · ${row.scene.slugline} · ${platesReady ? 'Plates linked' : 'No plates linked yet'}`}
                 className={`w-full text-left px-3 py-2.5 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#2d81ff] ${
                   isSelected
-                    ? 'bg-[#1c2230] text-white'
-                    : 'bg-transparent hover:bg-[#14161b] text-slate-300'
+                    ? 'bg-[#171a1f] text-white'
+                    : 'bg-transparent hover:bg-[#121417] text-slate-300'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 min-w-0">
-                  <div className="min-w-0 truncate text-[12.5px] leading-snug tabular-nums">
+                  <div className="min-w-0 flex items-center gap-1.5 text-[12.5px] leading-snug tabular-nums">
                     <span
-                      className={`font-semibold ${
-                        isSelected ? 'text-[#60a5fa]' : 'text-slate-200'
+                      aria-label={platesReady ? 'Plates linked' : 'Plates not linked'}
+                      title={platesReady ? 'Plates linked' : 'Plates not linked'}
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        platesReady ? 'bg-emerald-400' : 'bg-white/20'
+                      }`}
+                    />
+                    <span
+                      className={`font-mono text-[11px] font-semibold shrink-0 ${
+                        isSelected ? 'text-white' : 'text-slate-300'
                       }`}
                     >
-                      Sc. {row.scene.sceneNumber}
+                      {sceneCode}
                     </span>
-                    <span className="text-slate-500"> · </span>
-                    <span className={isSelected ? 'text-white font-medium' : 'text-slate-200'}>
+                    <span className="text-slate-600 shrink-0">·</span>
+                    <span
+                      className={`truncate ${
+                        isSelected ? 'text-white font-medium' : 'text-slate-200'
+                      }`}
+                    >
                       {shortLocation}
                     </span>
                   </div>
@@ -226,7 +253,7 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
                         isComplete
                           ? 'text-emerald-300'
                           : isStarted
-                            ? 'text-[#60a5fa]'
+                            ? 'text-sky-300'
                             : 'text-slate-400'
                       }`}
                     >
@@ -239,7 +266,11 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
                   )}
                 </div>
 
-                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                <div className="mt-1 pl-3.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                  <span className="font-mono text-[10px] text-slate-300">{intExtTag}</span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
                   <span
                     className={
                       lightingClock === 'NIGHT'
@@ -251,6 +282,16 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
                   >
                     {lightingClock}
                   </span>
+                  {row.eighthsLabel && (
+                    <>
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                      <span className="font-mono text-[10.5px] text-slate-300">
+                        {row.eighthsLabel}
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-slate-600">
                     ·
                   </span>

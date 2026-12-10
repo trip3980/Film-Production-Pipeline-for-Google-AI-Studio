@@ -136,11 +136,22 @@ import type {
   StudioPromptMode,
   VoiceoverFlowMode,
 } from './types/promptBubbles';
+import { buildSceneDocumentFromBibleSpec } from './lib/scriptcraft/scriptDoc';
+import {
+  createScriptCraftCommandSpecs,
+  dispatchScriptCraftCommand,
+} from './lib/scriptcraft/commandRegistry';
+import { parseNumericStartPage } from './lib/scriptcraft/scriptGeom';
+import {
+  type PaginatedScenePreview,
+  paginateSingleScene,
+} from './lib/scriptcraft/scriptLayout';
 import type { BubbleEditScope } from './components/bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
 import { FlowShotCard } from './components/FlowShotCard';
 import type { ProjectModalTab } from './components/NewProjectModal';
 import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
+import { SceneScriptPreviewPane } from './components/SceneScriptPreviewPane';
 import { SelectedShotInspector } from './components/SelectedShotInspector';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import { useModalFocusRestore } from './hooks/useModalFocusRestore';
@@ -283,10 +294,14 @@ export function App(): React.ReactElement {
   const [blobCacheVersion, setBlobCacheVersion] = useState<number>(0);
   const [activeNleSuite, setActiveNleSuite] = useState<EditorialNleSuiteId>('adobe_premiere');
 
-  // Calm Progressive-Disclosure Workspace State
+  // Calm Progressive-Disclosure Workspace State (Mutually Exclusive Right Rail)
   const [shotSearchQuery, setShotSearchQuery] = useState<string>('');
   const [showRemainingOnly, setShowRemainingOnly] = useState<boolean>(false);
-  const [isRightInspectorOpen, setIsRightInspectorOpen] = useState<boolean>(true);
+  const [rightRailMode, setRightRailMode] = useState<'inspector' | 'script_preview' | null>(
+    'inspector',
+  );
+  const [scriptPreviewSceneNumber, setScriptPreviewSceneNumber] = useState<number | null>(null);
+  const [showScriptNotes, setShowScriptNotes] = useState<boolean>(false);
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [isSceneBubblesOpen, setIsSceneBubblesOpen] = useState<boolean>(false);
   const [isSceneBatchMenuOpen, setIsSceneBatchMenuOpen] = useState<boolean>(false);
@@ -348,6 +363,7 @@ export function App(): React.ReactElement {
   const [isFlowWorkspaceModalOpen, setIsFlowWorkspaceModalOpen] = useState<boolean>(false);
   const packImportInputRef = useRef<HTMLInputElement | null>(null);
   const globalIngredientsInputRef = useRef<HTMLInputElement | null>(null);
+  const globalPlatesFolderInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -883,7 +899,59 @@ export function App(): React.ReactElement {
 
   const activeRawCuts = activeScenePackage.rawCuts;
 
+  // Deterministic US Letter ScriptCraft slices, start pages & eighths per scene (< 2 ms)
+  const sceneScriptSlicesByNumber = useMemo(() => {
+    const slices: Record<
+      number,
+      {
+        slice: ReturnType<typeof buildSceneDocumentFromBibleSpec>;
+        startPage: number;
+        eighthsLabel: string;
+      }
+    > = {};
+    let runningStartPage = 1;
+    for (const scene of activeProject.scenes) {
+      const startPage = parseNumericStartPage(scene.pages, runningStartPage);
+      const slice = buildSceneDocumentFromBibleSpec(scene, {
+        charactersByKey: activeProject.charactersByKey,
+        overrideBeats: customBeatsByScene[scene.sceneNumber],
+      });
+      const basePreview = paginateSingleScene(slice, {
+        startPage,
+        showNotes: false,
+      });
+      slices[scene.sceneNumber] = {
+        slice,
+        startPage,
+        eighthsLabel: basePreview.eighthsLabel,
+      };
+      runningStartPage = startPage + Math.max(1, basePreview.pageCount);
+    }
+    return slices;
+  }, [activeProject.scenes, activeProject.charactersByKey, customBeatsByScene]);
+
+  const activeScriptPreview: PaginatedScenePreview | null = useMemo(() => {
+    if (rightRailMode !== 'script_preview') return null;
+    const targetNum = scriptPreviewSceneNumber ?? clampedSelectedSceneNumber;
+    const entry = sceneScriptSlicesByNumber[targetNum];
+    if (!entry) return null;
+    return paginateSingleScene(entry.slice, {
+      startPage: entry.startPage,
+      showNotes: showScriptNotes,
+    });
+  }, [
+    rightRailMode,
+    scriptPreviewSceneNumber,
+    clampedSelectedSceneNumber,
+    sceneScriptSlicesByNumber,
+    showScriptNotes,
+  ]);
+
   const navigatorRows: NavigatorSceneRow[] = useMemo(() => {
+    const linkedPlates = Object.values(activeProject.linkedPlatesById ?? {});
+    const flowMasters = Object.values(activeProject.flowMasterSheetsById ?? {});
+    const masterHandles = new Set(flowMasters.map((m) => m.handle));
+
     return activeProject.scenes.map((scene) => {
       const pad3 = String(scene.sceneNumber).padStart(3, '0');
       const cutCount = globalSummary.cutCountByScene[scene.sceneNumber] ?? 0;
@@ -899,14 +967,23 @@ export function App(): React.ReactElement {
       const pState = activeProject.isBuiltInGoldStandard
         ? getPhysicalSceneState(scene.sceneNumber)
         : buildProjectPhysicalSceneState(activeProject, scene.sceneNumber);
+      const roadmap = allRoadmaps[scene.sceneNumber];
+      const hasLinkedFolderPlate = linkedPlates.some((pl) =>
+        pl.sceneNumbers.includes(scene.sceneNumber),
+      );
+      const hasStitchedMaster = Boolean(
+        roadmap?.allSceneIngredients.some((ing) => masterHandles.has(ing.handle)),
+      );
       return {
         scene,
-        roadmap: allRoadmaps[scene.sceneNumber],
+        roadmap,
         cutCount,
         completedShotsCount: completedCount,
         hasFountainOverride: Boolean(customBeatsByScene[scene.sceneNumber]?.length),
         hasDirectorOverride: Boolean(directorOverridesByScene[scene.sceneNumber]?.length),
         pacingMode: pState.effectivePacingMode,
+        eighthsLabel: sceneScriptSlicesByNumber[scene.sceneNumber]?.eighthsLabel,
+        hasLinkedPlates: hasLinkedFolderPlate || hasStitchedMaster,
       };
     });
   }, [
@@ -916,6 +993,7 @@ export function App(): React.ReactElement {
     completedShotIds,
     customBeatsByScene,
     directorOverridesByScene,
+    sceneScriptSlicesByNumber,
   ]);
 
   const filteredShotEntries = useMemo(() => {
@@ -1373,6 +1451,21 @@ export function App(): React.ReactElement {
     setStudioStatusBanner(
       `Inserted ${newShotId} (4s 85mm Close-Up Prop Cutaway for ${deferredProp.label}).`,
     );
+  };
+
+  const handleResetShotLinks = (shotId: string) => {
+    updateActiveProject(`Reset Shot Links (${shotId})`, (proj) => {
+      const nextAngles = { ...(proj.shotSlotTargetAnglesByShotId ?? {}) };
+      const nextSlotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
+      delete nextAngles[shotId];
+      delete nextSlotLinks[shotId];
+      return {
+        ...proj,
+        shotSlotTargetAnglesByShotId: nextAngles,
+        shotManualSlotLinksByShotId: nextSlotLinks,
+      };
+    });
+    setStudioStatusBanner(`Restored automatic plate linking on ${shotId}.`);
   };
 
   const handleResetAllShotEdits = (shotId: string) => {
@@ -2250,7 +2343,7 @@ export function App(): React.ReactElement {
         setShowRemainingOnly((v) => !v);
         break;
       case 'view.toggleCompactRendered':
-        setIsRightInspectorOpen((v) => !v);
+        setRightRailMode((cur) => (cur === null ? 'inspector' : null));
         break;
       case 'app.stressTestAudit':
         closeAllStudioModals();
@@ -2323,6 +2416,12 @@ export function App(): React.ReactElement {
     if (e.key === 'Escape' && anyModalOpen) {
       e.preventDefault();
       closeAllStudioModals();
+      return;
+    }
+    if (e.key === 'Escape' && rightRailMode === 'script_preview') {
+      e.preventDefault();
+      setRightRailMode(null);
+      setScriptPreviewSceneNumber(null);
       return;
     }
 
@@ -2556,6 +2655,48 @@ export function App(): React.ReactElement {
   const primarySceneButtonLabel = firstBatch
     ? `Copy Scene Batch 1 (${firstBatch.startShotNumber}–${firstBatch.endShotNumber})`
     : `Copy Scene Batch (${activeScenePackage.totalCuts})`;
+  const activeSceneScriptMeta = sceneScriptSlicesByNumber[activeScenePackage.sceneNumber];
+  const isCurrentSceneScriptPreviewOpen =
+    rightRailMode === 'script_preview' &&
+    scriptPreviewSceneNumber === activeScenePackage.sceneNumber;
+
+  const latestResetShotLinksRef = useRef(handleResetShotLinks);
+  latestResetShotLinksRef.current = handleResetShotLinks;
+
+  const scriptCraftCommandRegistry = useMemo(
+    () =>
+      createScriptCraftCommandSpecs({
+        onOpenScriptPreview: (sceneNum) => {
+          setScriptPreviewSceneNumber(sceneNum);
+          setRightRailMode('script_preview');
+        },
+        onCloseScriptPreview: () => {
+          setRightRailMode(null);
+          setScriptPreviewSceneNumber(null);
+        },
+        onLinkPlatesFolder: () => {
+          globalPlatesFolderInputRef.current?.click();
+        },
+        onResetShotLinks: (shotId) => latestResetShotLinksRef.current(shotId),
+      }),
+    [],
+  );
+
+  const handleToggleSceneScriptPreview = (sceneNum: number) => {
+    if (rightRailMode === 'script_preview' && scriptPreviewSceneNumber === sceneNum) {
+      void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'scene.closeScriptPreview');
+    } else {
+      void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'scene.openScriptPreview', {
+        sceneNumber: sceneNum,
+      });
+    }
+  };
+
+  const castSummaryNames = activeScenePackage.roadmap.characterIngredients
+    .map((c) => c.label.split('—')[0].trim())
+    .slice(0, 4)
+    .join(', ');
+  const activeLocationSummary = activeScenePackage.roadmap.primarySceneIngredient.label;
 
   return (
     <div
@@ -2599,6 +2740,24 @@ export function App(): React.ReactElement {
         }}
       />
 
+      {/* Hidden directory input for Top Bar -> Link Plates Folder… */}
+      <input
+        ref={globalPlatesFolderInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        className="sr-only"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (picked.length > 0) {
+            setActiveRailTab('INGREDIENTS');
+            void handleLinkPlatesFolder(picked);
+          }
+        }}
+      />
+
       {/* ZONE 1 — Strictly ONE Single 38px Application Top Bar */}
       <CraftMenuBar
         hostFlags={hostFlags}
@@ -2614,7 +2773,7 @@ export function App(): React.ReactElement {
         shotSearchQuery={shotSearchQuery}
         isBackstageOpen={isBackstageOpen}
         isSidebarCollapsed={isSidebarCollapsed}
-        isRightInspectorOpen={isRightInspectorOpen}
+        isRightInspectorOpen={rightRailMode === 'inspector'}
         showRemainingOnly={showRemainingOnly}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -2626,9 +2785,14 @@ export function App(): React.ReactElement {
         onChangePromptMode={setPromptMode}
         onChangeShotSearchQuery={setShotSearchQuery}
         onToggleLeftSidebar={() => setIsSidebarCollapsed((c) => !c)}
-        onToggleRightInspector={() => setIsRightInspectorOpen((v) => !v)}
+        onToggleRightInspector={() =>
+          setRightRailMode((cur) => (cur === 'inspector' ? null : 'inspector'))
+        }
         onToggleFlowCollectionDirective={handleToggleFlowCollectionDirective}
         onOpenMasterStitcher={() => handleOpenMasterStitcher()}
+        onLinkPlatesFolderTrigger={() =>
+          void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'plates.linkFolder')
+        }
         onExecuteCommand={executeCraftCommand}
         recoveryAlertMessage={crashRecoveryBanner}
         onOpenRecoveryHistory={() => setIsHistoryDrawerOpen(true)}
@@ -2663,6 +2827,9 @@ export function App(): React.ReactElement {
             onSelectScene={(num) => {
               setSelectedSceneNumber(num);
               setShotSearchQuery('');
+              if (rightRailMode === 'script_preview') {
+                setScriptPreviewSceneNumber(num);
+              }
             }}
             onSelectProject={handleSelectProject}
             onJumpToHistoryIndex={handleJumpToHistoryIndex}
@@ -2768,21 +2935,35 @@ export function App(): React.ReactElement {
             </div>
           )}
 
-          {/* Calm Scene Header Bar (Strictly ONE Primary #2d81ff Action: [Copy Scene Batch ▾]) */}
+          {/* Calm Scene Header Box (Strictly ONE Primary #2d81ff Action + Lower-Right Script Preview Button) */}
           <section
             id="section-exports"
             aria-labelledby="active-scene-heading"
-            className="bg-[#14161b] border border-[var(--st-border)] rounded-[4px]"
+            data-testid="scene-header-box"
+            className="bg-[#121417] border border-white/15 rounded-[3px]"
           >
             <div className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1 min-w-0 flex-1">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 tabular-nums">
-                  <span className="font-mono font-semibold text-slate-200">
+                  <span className="font-mono font-semibold text-white">
                     {activeScenePackage.sceneCode}
                   </span>
                   <span aria-hidden="true" className="text-slate-600">
                     ·
                   </span>
+                  {activeSceneScriptMeta && (
+                    <>
+                      <span
+                        data-testid="scene-header-eighths"
+                        className="font-mono text-slate-300"
+                      >
+                        p. {activeSceneScriptMeta.startPage} · {activeSceneScriptMeta.eighthsLabel}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                    </>
+                  )}
                   <span>
                     Scene {activeScenePackage.sceneNumber} of {totalScenesInProject}
                   </span>
@@ -2808,7 +2989,7 @@ export function App(): React.ReactElement {
                   <button
                     type="button"
                     onClick={handleToggleAllActiveSceneRendered}
-                    className="text-[#60a5fa] hover:underline whitespace-nowrap"
+                    className="text-sky-300 hover:underline whitespace-nowrap"
                   >
                     {activeSceneCompletedCount === activeScenePackage.totalCuts &&
                     activeScenePackage.totalCuts > 0
@@ -2841,25 +3022,31 @@ export function App(): React.ReactElement {
 
                 <h1
                   id="active-scene-heading"
-                  className="text-lg font-semibold tracking-tight text-white text-balance break-words"
+                  className="text-lg font-semibold uppercase tracking-tight text-white text-balance break-words"
                 >
                   {activeScenePackage.slugline}
                 </h1>
 
-                <p className="text-[13px] text-slate-300 max-w-3xl">
-                  {activeScenePackage.title}
+                <p className="text-[12.5px] text-slate-300 max-w-3xl">
+                  {castSummaryNames
+                    ? `${castSummaryNames} · ${activeLocationSummary}`
+                    : activeLocationSummary}
                 </p>
               </div>
 
               {/* Prev/Next Scene Navigation + ONE Primary #2d81ff [Copy Scene Batch ▾] Split Control */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="inline-flex items-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11]">
+                <div className="inline-flex items-center rounded-[3px] border border-white/15 bg-[#0b0c0e]">
                   <button
                     type="button"
                     disabled={clampedSelectedSceneNumber <= 1}
                     onClick={() => {
-                      setSelectedSceneNumber((n) => Math.max(1, n - 1));
+                      const nextNum = Math.max(1, clampedSelectedSceneNumber - 1);
+                      setSelectedSceneNumber(nextNum);
                       setShotSearchQuery('');
+                      if (rightRailMode === 'script_preview') {
+                        setScriptPreviewSceneNumber(nextNum);
+                      }
                     }}
                     aria-label="Previous scene"
                     title="Previous scene ( [ )"
@@ -2873,8 +3060,12 @@ export function App(): React.ReactElement {
                     type="button"
                     disabled={clampedSelectedSceneNumber >= totalScenesInProject}
                     onClick={() => {
-                      setSelectedSceneNumber((n) => Math.min(totalScenesInProject, n + 1));
+                      const nextNum = Math.min(totalScenesInProject, clampedSelectedSceneNumber + 1);
+                      setSelectedSceneNumber(nextNum);
                       setShotSearchQuery('');
+                      if (rightRailMode === 'script_preview') {
+                        setScriptPreviewSceneNumber(nextNum);
+                      }
                     }}
                     aria-label="Next scene"
                     title="Next scene ( ] )"
@@ -3068,9 +3259,26 @@ export function App(): React.ReactElement {
               </div>
             </div>
 
+            {/* Dedicated Uncluttered Lower-Right Anchor: Script Preview for Scene <N> */}
+            <div className="px-4 pb-3 pt-1 flex items-center justify-end">
+              <button
+                type="button"
+                data-testid="scene-script-preview-btn"
+                aria-pressed={isCurrentSceneScriptPreviewOpen}
+                onClick={() => handleToggleSceneScriptPreview(activeScenePackage.sceneNumber)}
+                className={`inline-flex h-7 items-center rounded-[3px] border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isCurrentSceneScriptPreviewOpen
+                    ? 'border-white/30 bg-[#171a1f] text-white'
+                    : 'border-white/15 bg-[#171a1f] text-slate-200 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                Script Preview for Scene {activeScenePackage.sceneNumber}
+              </button>
+            </div>
+
             {/* Progressive-Disclosure Scene-Wide Direction Bubbles Drawer */}
             {isSceneBubblesOpen && (
-              <div className="px-4 py-3 border-t border-[var(--st-border)] bg-[#0d0e11]/70">
+              <div className="px-4 py-3 border-t border-[var(--st-border)] bg-[#0b0c0e]/70">
                 <CascadingBubbleBar
                   scopeLabel="Scene Direction"
                   defaultScope="scene"
@@ -3123,11 +3331,12 @@ export function App(): React.ReactElement {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {filteredShotEntries.map(({ shot, rawCut }) => (
+                  {filteredShotEntries.map(({ shot, rawCut, index: rawShotIndex }) => (
                     <FlowShotCard
                       key={shot.shotId}
                       shot={shot}
                       rawCut={rawCut}
+                      shotIndex={rawShotIndex}
                       sceneNumber={clampedSelectedSceneNumber}
                       project={activeProject}
                       promptMode={promptMode}
@@ -3137,12 +3346,18 @@ export function App(): React.ReactElement {
                       masterThumbUrlsByKey={masterThumbUrlsByKey}
                       onSelectShot={(shotId) => {
                         setSelectedShotId(shotId);
-                        if (!isRightInspectorOpen) {
-                          setIsRightInspectorOpen(true);
-                        }
+                        setRightRailMode('inspector');
                       }}
                       onToggleComplete={handleToggleShotComplete}
                       onResetAllShotEdits={handleResetAllShotEdits}
+                      onResetShotLinks={(shotId) =>
+                        void dispatchScriptCraftCommand(
+                          scriptCraftCommandRegistry,
+                          'shot.resetLinks',
+                          { shotId },
+                        )
+                      }
+                      onInsert4sPropCutaway={handleInsert4sPropCutaway}
                       onLinkSlotPlate={handleLinkSlotPlate}
                       onDropFilesOnSlot={(sid, slotNum, files, scope) =>
                         void handleDropFilesOnSlot(sid, slotNum, files, scope)
@@ -3156,77 +3371,100 @@ export function App(): React.ReactElement {
           </StudioErrorBoundary>
         </main>
 
-        {/* ZONE 4 — Focused Right Selected-Shot Inspector (368px, Progressive Disclosure) */}
+        {/* ZONE 4 — Single Mutually-Exclusive Right-Docked Rail (Shot Inspector OR Single-Scene Script Preview) */}
         <StudioErrorBoundary
           compact
-          boundaryTitle="Selected Shot Inspector"
-          resetKey={`${activeProject.projectId}-${selectedShotEntry?.shot.shotId ?? 'none'}`}
+          boundaryTitle={
+            rightRailMode === 'script_preview'
+              ? 'Single-Scene Script Preview'
+              : 'Selected Shot Inspector'
+          }
+          resetKey={`${activeProject.projectId}-${rightRailMode ?? 'closed'}-${
+            rightRailMode === 'script_preview'
+              ? (scriptPreviewSceneNumber ?? clampedSelectedSceneNumber)
+              : (selectedShotEntry?.shot.shotId ?? 'none')
+          }`}
         >
-          <SelectedShotInspector
-            isOpen={isRightInspectorOpen}
-            shot={selectedShotEntry?.shot ?? null}
-            rawCut={selectedShotEntry?.rawCut ?? null}
-            shotIndex={selectedShotEntry?.index ?? 0}
-            totalSceneShots={activeScenePackage.totalCuts}
-            sceneNumber={clampedSelectedSceneNumber}
-            project={activeProject}
-            roadmap={activeScenePackage.roadmap}
-            promptMode={promptMode}
-            flowMode={flowMode}
-            voFlowMode={activeProject.voFlowMode ?? 'nle_track'}
-            includePlateHandlesOnCopy={includePlateHandlesOnCopy}
-            isCompleted={Boolean(
-              selectedShotEntry && completedShotIds[selectedShotEntry.shot.shotId],
-            )}
-            projectId={activeProject.projectId}
-            projectTitle={activeProject.projectTitle}
-            sceneContext={`${activeScenePackage.sceneCode} · ${activeScenePackage.slugline}`}
-            aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
-            customBubblePresets={activeProject.customBubblePresets ?? []}
-            masterThumbUrlsByKey={masterThumbUrlsByKey}
-            onClose={() => setIsRightInspectorOpen(false)}
-            onSelectPrevShot={() => {
-              if (!selectedShotEntry || selectedShotEntry.index <= 0) return;
-              const prev = activeScenePackage.shots[selectedShotEntry.index - 1];
-              if (prev) setSelectedShotId(prev.shotId);
-            }}
-            onSelectNextShot={() => {
-              if (
-                !selectedShotEntry ||
-                selectedShotEntry.index >= activeScenePackage.shots.length - 1
-              ) {
-                return;
+          {rightRailMode === 'script_preview' && activeScriptPreview ? (
+            <SceneScriptPreviewPane
+              preview={activeScriptPreview}
+              showNotes={showScriptNotes}
+              hideMenuBar={hostFlags.hideMenuBar}
+              onToggleShowNotes={() => setShowScriptNotes((v) => !v)}
+              onClose={() =>
+                void dispatchScriptCraftCommand(
+                  scriptCraftCommandRegistry,
+                  'scene.closeScriptPreview',
+                )
               }
-              const next = activeScenePackage.shots[selectedShotEntry.index + 1];
-              if (next) setSelectedShotId(next.shotId);
-            }}
-            onChangeFlowMode={setFlowMode}
-            onChangeVoFlowMode={handleSetVoFlowMode}
-            onToggleIncludePlateHandlesOnCopy={handleToggleIncludePlateHandlesOnCopy}
-            onChangeSlotTargetAngle={handleChangeSlotTargetAngle}
-            onLinkSlotPlate={handleLinkSlotPlate}
-            onDropFilesOnSlot={(sid, slotNum, files, scope) =>
-              void handleDropFilesOnSlot(sid, slotNum, files, scope)
-            }
-            onClearManualSlotLink={handleClearManualSlotLink}
-            onInsert4sPropCutaway={handleInsert4sPropCutaway}
-            onOpenMasterStitcher={handleOpenMasterStitcher}
-            onChangeFraming={handleChangeFraming}
-            onEditShot={handleEditShot}
-            onSplitBeat={handleSplitBeat}
-            onInsertShotBelow={handleInsertShotBelow}
-            onMoveShot={handleMoveShot}
-            onDeleteShot={handleDeleteShot}
-            onToggleComplete={handleToggleShotComplete}
-            onUpsertBubble={handleUpsertBubble}
-            onDeleteBubble={handleDeleteBubble}
-            onSaveBubblePreset={handleSaveBubblePreset}
-            onResetShotBubbles={handleResetShotBubbles}
-            onSaveShotDialogueLines={handleSaveShotDialogueLines}
-            onResetShotDialogueLines={handleResetShotDialogueLines}
-            onSaveCustomCompiledPrompt={handleSaveCustomCompiledPrompt}
-            onResetAllShotEdits={handleResetAllShotEdits}
-          />
+            />
+          ) : (
+            <SelectedShotInspector
+              isOpen={rightRailMode === 'inspector'}
+              shot={selectedShotEntry?.shot ?? null}
+              rawCut={selectedShotEntry?.rawCut ?? null}
+              shotIndex={selectedShotEntry?.index ?? 0}
+              totalSceneShots={activeScenePackage.totalCuts}
+              sceneNumber={clampedSelectedSceneNumber}
+              project={activeProject}
+              roadmap={activeScenePackage.roadmap}
+              promptMode={promptMode}
+              flowMode={flowMode}
+              voFlowMode={activeProject.voFlowMode ?? 'nle_track'}
+              includePlateHandlesOnCopy={includePlateHandlesOnCopy}
+              isCompleted={Boolean(
+                selectedShotEntry && completedShotIds[selectedShotEntry.shot.shotId],
+              )}
+              projectId={activeProject.projectId}
+              projectTitle={activeProject.projectTitle}
+              sceneContext={`${activeScenePackage.sceneCode} · ${activeScenePackage.slugline}`}
+              aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
+              customBubblePresets={activeProject.customBubblePresets ?? []}
+              masterThumbUrlsByKey={masterThumbUrlsByKey}
+              onClose={() => setRightRailMode(null)}
+              onSelectPrevShot={() => {
+                if (!selectedShotEntry || selectedShotEntry.index <= 0) return;
+                const prev = activeScenePackage.shots[selectedShotEntry.index - 1];
+                if (prev) setSelectedShotId(prev.shotId);
+              }}
+              onSelectNextShot={() => {
+                if (
+                  !selectedShotEntry ||
+                  selectedShotEntry.index >= activeScenePackage.shots.length - 1
+                ) {
+                  return;
+                }
+                const next = activeScenePackage.shots[selectedShotEntry.index + 1];
+                if (next) setSelectedShotId(next.shotId);
+              }}
+              onChangeFlowMode={setFlowMode}
+              onChangeVoFlowMode={handleSetVoFlowMode}
+              onToggleIncludePlateHandlesOnCopy={handleToggleIncludePlateHandlesOnCopy}
+              onChangeSlotTargetAngle={handleChangeSlotTargetAngle}
+              onLinkSlotPlate={handleLinkSlotPlate}
+              onDropFilesOnSlot={(sid, slotNum, files, scope) =>
+                void handleDropFilesOnSlot(sid, slotNum, files, scope)
+              }
+              onClearManualSlotLink={handleClearManualSlotLink}
+              onInsert4sPropCutaway={handleInsert4sPropCutaway}
+              onOpenMasterStitcher={handleOpenMasterStitcher}
+              onChangeFraming={handleChangeFraming}
+              onEditShot={handleEditShot}
+              onSplitBeat={handleSplitBeat}
+              onInsertShotBelow={handleInsertShotBelow}
+              onMoveShot={handleMoveShot}
+              onDeleteShot={handleDeleteShot}
+              onToggleComplete={handleToggleShotComplete}
+              onUpsertBubble={handleUpsertBubble}
+              onDeleteBubble={handleDeleteBubble}
+              onSaveBubblePreset={handleSaveBubblePreset}
+              onResetShotBubbles={handleResetShotBubbles}
+              onSaveShotDialogueLines={handleSaveShotDialogueLines}
+              onResetShotDialogueLines={handleResetShotDialogueLines}
+              onSaveCustomCompiledPrompt={handleSaveCustomCompiledPrompt}
+              onResetAllShotEdits={handleResetAllShotEdits}
+            />
+          )}
         </StudioErrorBoundary>
       </div>
 

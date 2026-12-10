@@ -7,6 +7,7 @@
  * Reference `.pdf` sheets, and Flow-ready `.png`/`.jpg`/`.webp` Reference Image Plates while
  * ignoring OS junk (`.DS_Store`, `__MACOSX`, `._*`, `Thumbs.db`, unrecognized files).
  */
+import { fdxXmlToFountainText, isLikelyFdxXml } from '../lib/scriptcraft/scriptDoc';
 import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 import {
   inspectAndExtractZipFile,
@@ -51,7 +52,7 @@ export function getFileDisplayPath(file: File): string {
 
 function cleanHumanTitleFromSlugOrFilename(rawName: string): string {
   return rawName
-    .replace(/\.(?:zip|fountain|spmd|txt|md)$/i, '')
+    .replace(/\.(?:zip|fountain|fdx|spmd|txt|md)$/i, '')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -265,20 +266,22 @@ export async function inspectProjectAssets(
     }
 
     const isFountainExt = lowerName.endsWith('.fountain') || lowerName.endsWith('.spmd');
+    const isFdxExt = lowerName.endsWith('.fdx');
     const isPlainTextExt = lowerName.endsWith('.txt') || lowerName.endsWith('.md');
 
-    if (isFountainExt || isPlainTextExt) {
+    if (isFountainExt || isFdxExt || isPlainTextExt) {
       if (file.size > MAX_TEXT_SCRIPT_INSPECT_BYTES) {
         ignoredFiles.push(`${relPath} (text file > 5 MB)`);
         continue;
       }
       try {
-        const text = await file.text();
+        const rawText = await file.text();
+        const text = isFdxExt || isLikelyFdxXml(rawText) ? fdxXmlToFountainText(rawText) : rawText;
         const sluglineCount = countScreenplaySluglines(text);
         const hasTitleHeader = /^\s*Title\s*:/im.test(text.slice(0, 600));
         const hasFadeIn = /^\s*FADE\s+IN\b/im.test(text.slice(0, 600));
 
-        if (!isFountainExt) {
+        if (!isFountainExt && !isFdxExt) {
           if (
             NON_SCRIPT_TEXT_NAME_REGEX.test(file.name) &&
             sluglineCount === 0
@@ -292,7 +295,7 @@ export async function inspectProjectAssets(
           }
         }
 
-        let score = isFountainExt ? 120 : 50;
+        let score = isFountainExt || isFdxExt ? 120 : 50;
         score += sluglineCount * 10;
         if (hasTitleHeader) score += 15;
         if (hasFadeIn) score += 15;

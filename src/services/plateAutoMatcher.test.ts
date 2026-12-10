@@ -2,10 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   compileProjectSceneFlowPackage,
+  compileStandaloneSceneFlowQueueList,
   formatScenePacketForCopy,
   formatShotPromptForCopy,
 } from '../lib/googleFlowCompiler';
 import { buildDefaultGoldStandardProjectPack } from '../lib/projectOnboarder';
+import {
+  buildSlotRecordFromSnapshot,
+  exportSaveSlotToJson,
+  parseImportedSaveSlotJson,
+} from '../lib/saveSlotStore';
 import {
   STATIC_CHARACTER_SHEET_PDF_CODE,
   STATIC_FLOW_MASTER_16X9_PILLOW_CODE,
@@ -354,5 +360,197 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(STATIC_FLOW_MASTER_16X9_PILLOW_CODE).toContain('def compose_flow_master_grid_3x2_16x9(');
     expect(STATIC_CHARACTER_SHEET_PDF_CODE).toContain('def build_character_reference_pdf(');
     expect(STATIC_SCENE_SHEET_PDF_CODE).toContain('def build_scene_reference_pdf(');
+  });
+
+  it('forwards linkedPlatesById, manual slot links, and target angles through compileProjectSceneFlowPackage and honors includePlateHandlesOnCopy in standalone queue list', () => {
+    const pack = buildDefaultGoldStandardProjectPack();
+    const basePkg = compileProjectSceneFlowPackage(pack, 1);
+    const firstShot = basePkg.shots[0]!;
+
+    const updatedPack = {
+      ...pack,
+      includePlateHandlesOnCopy: false,
+      linkedPlatesById: {
+        'linked-freddie-plate': {
+          plateId: 'linked-freddie-plate',
+          assetId: `${pack.projectId}::PLATE::linked-freddie-plate`,
+          filename: 'Freddie_Plate19_Sc001_Makeover_Outfit_Master.png',
+          humanBadgeLabel: 'Plate #19 · Freddie (Makeover)',
+          assetType: 'character' as const,
+          subjectName: 'Freddie',
+          shortLookLabel: 'Makeover',
+          lightingClock: 'OUTFIT' as const,
+          plateNumber: '#19',
+          sceneNumbers: [1],
+          matchedHandle: '@Freddie_July_01' as const,
+          width: 3840,
+          height: 2160,
+          byteSize: 2_400_000,
+          mimeType: 'image/png',
+          updatedAtIso: '2026-12-09T00:00:00.000Z',
+        },
+      },
+      shotManualSlotLinksByShotId: {
+        [firstShot.shotId]: {
+          2: {
+            handle: '@Freddie_July_01' as const,
+            label: 'Freddie Plate #19 Custom',
+            humanDisplayBadge: 'Plate #19 · Freddie (Makeover)',
+            masterFilename: 'Freddie_Plate19_Sc001_Makeover_Outfit_Master.png',
+            lightingClock: 'OUTFIT' as const,
+            linkedAssetId: `${pack.projectId}::PLATE::linked-freddie-plate`,
+            isVehicleOrCabinSubject: false,
+          },
+        },
+      },
+      sceneManualSlotLinksByScene: {
+        2: {
+          1: {
+            handle: '@Scene_Flores_Kitchen_01' as const,
+            label: 'Flores Kitchen Custom',
+            humanDisplayBadge: 'Day Master · Flores Kitchen',
+            masterFilename: 'Flores_Kitchen_Day_Master.png',
+            lightingClock: 'DAY' as const,
+            isVehicleOrCabinSubject: false,
+          },
+        },
+      },
+      shotSlotTargetAnglesByShotId: {
+        [firstShot.shotId]: {
+          1: 'all_open_rig' as const,
+        },
+      },
+    };
+
+    const pkg1 = compileProjectSceneFlowPackage(updatedPack, 1);
+    const shot1 = pkg1.shots[0]!;
+    expect(shot1.hasArtistEdits).toBe(true);
+    expect(shot1.flowReferenceSlots[1]?.humanDisplayBadge).toBe('Plate #19 · Freddie (Makeover)');
+    expect(shot1.flowReferenceSlots[1]?.masterFilename).toBe(
+      'Freddie_Plate19_Sc001_Makeover_Outfit_Master.png',
+    );
+    expect(shot1.flowReferenceSlots[0]?.targetAngle).toBe('all_open_rig');
+
+    const copyWithHandles = formatShotPromptForCopy(shot1, {
+      promptMode: 'flow_2d',
+      includePlateHandlesOnCopy: true,
+    });
+    expect(copyWithHandles).toContain('Plate #19 · Freddie (Makeover)');
+
+    const queueOff = compileStandaloneSceneFlowQueueList(pkg1, undefined, {
+      includePlateHandlesOnCopy: false,
+    });
+    expect(queueOff).not.toMatch(/\.(?:png|jpe?g|webp|pdf)\b/i);
+    expect(queueOff).not.toMatch(/@[A-Za-z0-9_]+/);
+
+    const pkg2 = compileProjectSceneFlowPackage(updatedPack, 2);
+    expect(pkg2.shots[0]?.flowReferenceSlots[0]?.humanDisplayBadge).toBe(
+      'Day Master · Flores Kitchen',
+    );
+  });
+
+  it('routes SC085 Day Corvette cabin and SC091 Night Corvette cabin with #FAF5E8 compositing and strict Day vs Night plates', () => {
+    const pack = buildDefaultGoldStandardProjectPack();
+    const pkg85 = compileProjectSceneFlowPackage(pack, 85);
+    const pkg91 = compileProjectSceneFlowPackage(pack, 91);
+
+    expect(pkg85.lightingClock).toBe('DAY');
+    expect(pkg91.lightingClock).toBe('NIGHT');
+
+    const shot85 = pkg85.shots[0]!;
+    const shot91 = pkg91.shots[0]!;
+    expect(shot85.flowReferenceSlots[0]?.isVehicleOrCabinSubject).toBe(true);
+    expect(shot85.flowReferenceSlots[0]?.masterFilename.endsWith('_Day_Master.png')).toBe(true);
+    expect(shot85.stagingGuide.windowCompositingCue).toContain('#FAF5E8');
+
+    expect(shot91.flowReferenceSlots[0]?.isVehicleOrCabinSubject).toBe(true);
+    expect(shot91.flowReferenceSlots[0]?.masterFilename.endsWith('_Night_Master.png')).toBe(true);
+    expect(shot91.stagingGuide.windowCompositingCue).toContain('#FAF5E8');
+  });
+
+  it('round-trips linkedPlatesById, manual slot links, target angles, and includePlateHandlesOnCopy through saveSlotStore export/import', () => {
+    const pack = buildDefaultGoldStandardProjectPack();
+    const customizedPack = {
+      ...pack,
+      includePlateHandlesOnCopy: false,
+      linkedPlatesById: {
+        'plate-1': {
+          plateId: 'plate-1',
+          assetId: `${pack.projectId}::PLATE::plate-1`,
+          filename: 'Corvette_Night_Master.png',
+          humanBadgeLabel: 'Night Master · Corvette',
+          assetType: 'vehicle' as const,
+          subjectName: 'Corvette',
+          shortLookLabel: '',
+          lightingClock: 'NIGHT' as const,
+          sceneNumbers: [85, 91],
+          matchedHandle: '@Prop_Corvette_01' as const,
+          width: 3840,
+          height: 2160,
+          byteSize: 2_200_000,
+          mimeType: 'image/png',
+          updatedAtIso: '2026-12-09T00:00:00.000Z',
+        },
+      },
+      shotManualSlotLinksByShotId: {
+        SC001_SH01: {
+          1: {
+            handle: '@Prop_Corvette_01' as const,
+            label: 'Corvette Night Master',
+            humanDisplayBadge: 'Night Master · Corvette',
+            masterFilename: 'Corvette_Night_Master.png',
+            lightingClock: 'NIGHT' as const,
+            isVehicleOrCabinSubject: true,
+          },
+        },
+      },
+      sceneManualSlotLinksByScene: {
+        91: {
+          1: {
+            handle: '@Prop_Corvette_01' as const,
+            label: 'Corvette Night Master',
+            humanDisplayBadge: 'Night Master · Corvette',
+            masterFilename: 'Corvette_Night_Master.png',
+            lightingClock: 'NIGHT' as const,
+            isVehicleOrCabinSubject: true,
+          },
+        },
+      },
+      shotSlotTargetAnglesByShotId: {
+        SC001_SH01: {
+          1: 'interior_cabin' as const,
+        },
+      },
+    };
+
+    const slotRecord = buildSlotRecordFromSnapshot({
+      slotId: 'slot-1',
+      slotLabel: 'Slot 1',
+      saveName: 'Roundtrip Audit Save',
+      snapshot: {
+        schemaVersion: '2.2.0',
+        activeProjectId: customizedPack.projectId,
+        selectedSceneNumber: 91,
+        flowMode: 'OMNI_FLASH_15S_720P',
+        projects: [customizedPack],
+        savedAtIso: '2026-12-09T00:00:00.000Z',
+      },
+    });
+
+    const json = exportSaveSlotToJson(slotRecord);
+    const parsed = parseImportedSaveSlotJson(json);
+    const restoredProj = parsed.snapshot.projects[0]!;
+
+    expect(restoredProj.includePlateHandlesOnCopy).toBe(false);
+    expect(restoredProj.linkedPlatesById?.['plate-1']?.humanBadgeLabel).toBe(
+      'Night Master · Corvette',
+    );
+    expect(restoredProj.shotManualSlotLinksByShotId?.['SC001_SH01']?.[1]?.masterFilename).toBe(
+      'Corvette_Night_Master.png',
+    );
+    expect(restoredProj.sceneManualSlotLinksByScene?.[91]?.[1]?.handle).toBe('@Prop_Corvette_01');
+    expect(restoredProj.shotSlotTargetAnglesByShotId?.['SC001_SH01']?.[1]).toBe(
+      'interior_cabin',
+    );
   });
 });

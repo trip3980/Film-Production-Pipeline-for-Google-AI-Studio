@@ -128,7 +128,7 @@ export interface SelectedShotInspectorProps {
     mode: StudioPromptMode,
     text: string,
   ) => void;
-  onResetCustomCompiledPrompt: (shotId: string, mode?: StudioPromptMode) => void;
+  onResetAllShotEdits: (shotId: string) => void;
 }
 
 export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
@@ -177,7 +177,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   onSaveShotDialogueLines,
   onResetShotDialogueLines,
   onSaveCustomCompiledPrompt,
-  onResetCustomCompiledPrompt,
+  onResetAllShotEdits,
 }) => {
   const [openSections, setOpenSections] = useState<{
     slots: boolean;
@@ -390,11 +390,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   };
 
   const handleResetEverythingOnShot = () => {
-    onResetCustomCompiledPrompt(shot.shotId);
-    onResetShotBubbles(shot.shotId);
-    if (shot.hasDialogueEdits) {
-      onResetShotDialogueLines(shot.shotId);
-    }
+    onResetAllShotEdits(shot.shotId);
   };
 
   return (
@@ -1048,6 +1044,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                 {hasEditedByYouLock && (
                   <button
                     type="button"
+                    data-testid="inspector-reset-to-auto-btn"
                     onClick={handleResetEverythingOnShot}
                     className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
                   >

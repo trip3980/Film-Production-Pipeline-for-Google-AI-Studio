@@ -28,6 +28,7 @@ import {
 import {
   formatPlainHumanPlateBadge,
   linkedPlateToManualSlotLink,
+  prettifySlugLabelIfNeeded,
 } from '../services/plateAutoMatcher';
 import type {
   FlowMasterSheetRecord,
@@ -334,7 +335,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
 
       targetAngles.push({
         handle: entry.handle,
-        label: entry.label,
+        label: prettifySlugLabelIfNeeded(entry.label),
         isCached: blobByKey.has(entry.handle),
       });
     }
@@ -562,7 +563,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             <div className="flex items-center gap-1.5 text-[10.5px] text-slate-400 truncate">
               <span>{entry.lightingClock === 'OUTFIT' ? 'Outfit' : entry.lightingClock}</span>
               <span aria-hidden="true">·</span>
-              <span className="truncate">{entry.label}</span>
+              <span className="truncate">{prettifySlugLabelIfNeeded(entry.label)}</span>
             </div>
           </div>
         </div>
@@ -697,7 +698,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-2"
       >
         <p className="text-[11px] text-slate-300 leading-snug">
-          3840×2160 Master PNGs (`#FAF5E8`) · Auto-matches filenames across all {project.scenes.length}{' '}
+          3840×2160 Master PNGs (#FAF5E8) · Auto-matches filenames across all {project.scenes.length}{' '}
           scenes
         </p>
 

@@ -57,6 +57,7 @@ import {
   parseSceneLightingClock,
   resolveShotFlowReferenceSlots,
 } from '../services/flowMasterSheetEngine';
+import { isHeroVehicleSubject, isInteriorVehicleCabinShot } from '../services/plateAutoMatcher';
 import type {
   BlenderPrevizSections,
   BoundFlowReferenceSlot,
@@ -1098,6 +1099,18 @@ export function compileSceneFlowPackage(
       options.shotManualSlotLinksByShotId?.[legacyShotId];
     const sceneManualSlotLinks = options.sceneManualSlotLinksByScene?.[sceneNumber];
 
+    const isSceneVehicleCabin = isInteriorVehicleCabinShot(scene.slugline, '');
+    const isPortraitInsertCut = /\bframed\s+portrait\s+insert\b/i.test(cut.title);
+    const sceneHeroVehicle = isSceneVehicleCabin && !isPortraitInsertCut
+      ? roadmap.propIngredients.find((p) =>
+          isHeroVehicleSubject(p.handle, p.label, p.visualDescriptor),
+        )
+      : undefined;
+    const slotCandidateSceneAndProps =
+      sceneHeroVehicle && !sceneIngredients.some((i) => i.handle === sceneHeroVehicle.handle)
+        ? [...sceneIngredients, sceneHeroVehicle]
+        : sceneIngredients;
+
     const { slots: flowReferenceSlots, stagingGuide } = resolveShotFlowReferenceSlots({
       sceneNumber,
       slugline: scene.slugline,
@@ -1107,7 +1120,7 @@ export function compileSceneFlowPackage(
       actionText: `${settleClean} ${coreClean}`,
       primaryCharacter: characterIngredient,
       secondaryCharacter: secondaryCharacterCandidate,
-      sceneAndPropIngredients: sceneIngredients,
+      sceneAndPropIngredients: slotCandidateSceneAndProps,
       slotTargetAngles,
       availableMasterSheets: options.flowMasterSheetsById,
       linkedPlatesById: options.linkedPlatesById,
@@ -1878,9 +1891,14 @@ function buildDeduplicatedSceneFlowPacketInternal(
             .slice(0, 3)
             .map((h) => `${h} (${handleToImagePlateFilename(h)})`)
             .join(', ');
-    const actionDelta = rawCut
+    const defaultActionDelta = rawCut
       ? `${sanitizeFlowNaturalProse(rawCut.settleBeat0to2s)} -> ${sanitizeFlowNaturalProse(rawCut.coreActionBeat2to13s)} -> ${sanitizeFlowNaturalProse(rawCut.landingHold13to15s)}`
       : sh.title;
+    const editedPlainMatch = sh.customFlowPromptText?.trim()
+      ? sh.plainDirectionPrompt.match(/^ACTION:\s*(.+)$/m)?.[1]?.trim() ||
+        sh.plainDirectionPrompt.replace(/\n+/g, ' ').trim()
+      : null;
+    const actionDelta = editedPlainMatch || defaultActionDelta;
     const firstLine = sh.dialogueLines[0];
 
     let audioDelta: string;
@@ -1944,16 +1962,29 @@ function buildDeduplicatedSceneFlowPacketInternal(
 function buildStandaloneSceneFlowQueueListInternal(
   pkg: PartialScenePacketSource,
   batchRange?: SixShotBatchRange,
+  options?: { includePlateHandlesOnCopy?: boolean },
 ): string {
+  const includeHandles = options?.includePlateHandlesOnCopy !== false;
   const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
   return targetShots
-    .map((sh) =>
-      [
+    .map((sh) => {
+      if (!includeHandles) {
+        return [
+          `--- ${sh.shotId} (${sh.editorialDurationSec.toFixed(1)}s) ---`,
+          formatShotPromptForCopy(sh, {
+            promptMode: 'flow_2d',
+            includePlateHandlesOnCopy: false,
+          }),
+        ].join('\n');
+      }
+      return [
         `--- ${sh.shotId} (${sh.dailyFilename} · ${sh.editorialDurationSec.toFixed(1)}s · Attach Image Plates: ${sh.allHandles.map((h) => handleToImagePlateFilename(h)).join(', ')}) ---`,
-        sh.compiledFlowPrompt,
-        ...(sh.veoExtend7sPrompt ? [sh.veoExtend7sPrompt] : []),
-      ].join('\n'),
-    )
+        formatShotPromptForCopy(sh, {
+          promptMode: 'flow_2d',
+          includePlateHandlesOnCopy: true,
+        }),
+      ].join('\n');
+    })
     .join('\n\n');
 }
 
@@ -2049,9 +2080,13 @@ export function compileDeduplicatedSceneFlowPacket(
 export function compileStandaloneSceneFlowQueueList(
   pkg: CompiledSceneFlowPackage,
   batchRange?: SixShotBatchRange,
+  options?: { includePlateHandlesOnCopy?: boolean },
 ): string {
-  if (!batchRange) return pkg.standaloneFlowQueueList;
-  return buildStandaloneSceneFlowQueueListInternal(pkg, batchRange);
+  const includeHandles = options?.includePlateHandlesOnCopy !== false;
+  if (!batchRange && includeHandles) return pkg.standaloneFlowQueueList;
+  return buildStandaloneSceneFlowQueueListInternal(pkg, batchRange, {
+    includePlateHandlesOnCopy: includeHandles,
+  });
 }
 
 /**
@@ -2159,9 +2194,13 @@ export function formatScenePacketForCopy(
   for (const sh of targetShots) {
     const pad2 = String(sh.shotNumber).padStart(2, '0');
     const scaleShort = sh.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+    const veoTail = sh.veoExtend7sPrompt
+      ? stripPlateFilenamesAndHandlesFromProse(sh.veoExtend7sPrompt)
+      : null;
     lines.push(
       `SHOT ${pad2} (${sh.shotId} · ${scaleShort} · ${sh.editorialDurationSec.toFixed(1)}s)`,
       sh.plainDirectionPrompt,
+      ...(veoTail ? [veoTail] : []),
       '',
     );
   }

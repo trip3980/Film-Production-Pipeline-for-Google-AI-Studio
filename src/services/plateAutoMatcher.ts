@@ -424,12 +424,15 @@ export function isHeroVehicleSubject(
   label: string,
   _visualDescriptor?: string,
 ): boolean {
-  return HERO_VEHICLE_REGEX.test(`${handle} ${label}`);
+  const spaced = `${handle} ${label}`.replace(/[_-]+/g, ' ');
+  return HERO_VEHICLE_REGEX.test(spaced);
 }
 
 export function isInteriorVehicleCabinShot(slugline: string, actionText: string): boolean {
   const trimmedSlug = slugline.trim();
-  const isIntSlug = /^(?:INT\.\/EXT\.|EXT\.\/INT\.|I\/E\.|INT\.)\b/i.test(trimmedSlug);
+  const isIntSlug = /^(?:INT\.\s*\/\s*EXT\.|EXT\.\s*\/\s*INT\.|I\/E\.|INT\.)(?=\s|$)/i.test(
+    trimmedSlug,
+  );
   if (isIntSlug && VEHICLE_SLUGLINE_REGEX.test(trimmedSlug)) {
     return true;
   }

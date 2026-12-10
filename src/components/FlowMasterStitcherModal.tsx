@@ -548,7 +548,7 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
                 </>
               ) : (
                 <>
-                  Drop 2 to 6 pure-artwork angle plates (`.png`, `.jpg`, `.webp`) for{' '}
+                  Drop 2 to 6 pure-artwork angle plates (.png, .jpg, .webp) for{' '}
                   <span className="font-medium text-white">{effectiveClock}</span> lighting only.
                 </>
               )}

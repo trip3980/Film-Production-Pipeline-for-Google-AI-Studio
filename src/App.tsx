@@ -927,7 +927,9 @@ export function App(): React.ReactElement {
   };
 
   const handleCopyStandaloneFlowQueueList = async () => {
-    const queueText = compileStandaloneSceneFlowQueueList(activeScenePackage);
+    const queueText = compileStandaloneSceneFlowQueueList(activeScenePackage, undefined, {
+      includePlateHandlesOnCopy,
+    });
     const ok = await copyTextSafe(queueText);
     if (ok) {
       flashSceneCopyLabel(`Copied Queue (${activeScenePackage.totalCuts})`);
@@ -1072,24 +1074,6 @@ export function App(): React.ReactElement {
         [shotId]: cleaned,
       },
     }));
-  };
-
-  const handleResetCustomCompiledPrompt = (shotId: string, mode?: StudioPromptMode) => {
-    updateActiveProject(`Reset Compiled Prompt Override (${shotId})`, (proj) => {
-      const nextFlow = { ...(proj.customFlowPromptByShotId ?? {}) };
-      const nextBlender = { ...(proj.customBlenderPromptByShotId ?? {}) };
-      if (!mode || mode === 'flow_2d') {
-        delete nextFlow[shotId];
-      }
-      if (!mode || mode === 'blender_3d') {
-        delete nextBlender[shotId];
-      }
-      return {
-        ...proj,
-        customFlowPromptByShotId: nextFlow,
-        customBlenderPromptByShotId: nextBlender,
-      };
-    });
   };
 
   const handleToggleIncludePlateHandlesOnCopy = (enabled: boolean) => {
@@ -3097,7 +3081,7 @@ export function App(): React.ReactElement {
             onSaveShotDialogueLines={handleSaveShotDialogueLines}
             onResetShotDialogueLines={handleResetShotDialogueLines}
             onSaveCustomCompiledPrompt={handleSaveCustomCompiledPrompt}
-            onResetCustomCompiledPrompt={handleResetCustomCompiledPrompt}
+            onResetAllShotEdits={handleResetAllShotEdits}
           />
         </StudioErrorBoundary>
       </div>

@@ -2,6 +2,7 @@
 import type {
   BlenderCameraRigMode,
   BlenderPrevizSections,
+  BoundFlowReferenceSlot,
   BubbleAuthorityMode,
   ChunkedDualCompileProgress,
   DialogueDeliveryType,
@@ -20,6 +21,7 @@ import {
   findFilmDiscipline,
   matchFilmDisciplinesForScene,
 } from './bubbleCatalog';
+import { buildMasterSheetViewSelectionClause } from './flowMasterSheetEngine';
 import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
   pyLiteral,
@@ -78,6 +80,7 @@ export interface DualCompileShotInput {
   pacingMode?: string;
   bubbles?: PromptBubble[];
   hasArtistEdits?: boolean;
+  flowReferenceSlots?: BoundFlowReferenceSlot[];
 }
 
 export interface SixShotBatchRange {
@@ -867,7 +870,22 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     overflowPlainDescriptions.length > 0
       ? ` with additional ${overflowPlainDescriptions.slice(0, 3).join(', ')} softly visible in background depth`
       : '';
+  const keptMasterSlots = (rawInput.flowReferenceSlots ?? [])
+    .filter((s) => activeHandles.includes(s.handle))
+    .slice(0, 3);
   const buildIngLine = (withBrief: boolean): string => {
+    if (keptMasterSlots.length > 0) {
+      const masterClause = buildMasterSheetViewSelectionClause(keptMasterSlots, !withBrief);
+      const briefTail =
+        withBrief && charHandle && charBrief
+          ? ` ${charHandle} (${charBrief})${ensembleSuffix}.`
+          : ensembleSuffix
+            ? ` Stage${ensembleSuffix}.`
+            : '';
+      const masterFiles = keptMasterSlots.map((s) => s.masterFilename).join(', ');
+      const bodyOnly = masterClause.replace(/^Attach Image Plates \([^)]*\):\s*/i, '');
+      return `INGREDIENTS: Attach Image Plates (${masterFiles}): ${cleanFlexibleText(`${bodyOnly}${briefTail}`)}`;
+    }
     const plateList = (activeHandles.length > 0 ? activeHandles : [roomHandle])
       .map((h) => handleToImagePlateFilename(h, 'png'))
       .join(', ');
@@ -1128,6 +1146,10 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       `STYLE & CONTINUITY LOCK: ${compactStyleParts.join(' ')}`,
       audioLine,
     ];
+    compiledFlowPrompt = lines.join('\n');
+    flowWordCount = countWords(compiledFlowPrompt);
+  } else if (flowWordCount > 155 && countWords(ingredientsLine) > 26) {
+    lines[1] = buildIngLine(false);
     compiledFlowPrompt = lines.join('\n');
     flowWordCount = countWords(compiledFlowPrompt);
   }

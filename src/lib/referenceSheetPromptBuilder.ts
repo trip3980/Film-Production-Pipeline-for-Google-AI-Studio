@@ -398,6 +398,71 @@ def build_scene_reference_pdf(location_title: str, entries: list[dict], output_p
         print(f"Wrote {out_path.with_suffix('.html')} (install weasyprint or print to Letter Landscape PDF).")
 `;
 
+/**
+ * Pure-Artwork 16:9 Google Flow Master PNG Stitcher (`PIL.Image` / Pillow).
+ * Stitches 2-6 pure-artwork `#FAF5E8` angle plates for a single lighting clock (`_Day_Master.png`,
+ * `_Night_Master.png`, or `_Outfit_Master.png`) into a `3840 x 2160` (`16:9`, `< 10 MB`) sheet
+ * with `32px` `#FAF5E8` gutters, zero text captions, zero tables, and zero divider lines.
+ */
+export const STATIC_FLOW_MASTER_16X9_PILLOW_CODE: string = `from pathlib import Path
+from PIL import Image
+
+
+def compose_flow_master_grid_16x9(
+    plate_paths: list[str],
+    out_path: str,
+    cols: int = 3,
+    rows: int = 2,
+    size: tuple[int, int] = (3840, 2160),
+    bg: tuple[int, int, int] = (250, 245, 232),
+) -> str:
+    """
+    Composes 2-6 pure-artwork angle plates into a single 3840x2160 (16:9) Google Flow Master .png
+    on solid #FAF5E8 (rgb(250, 245, 232)) with 32px breathing gutters and ZERO text, borders, or rules.
+    NEVER mix sunny DAY plates and nocturnal NIGHT plates on the same Master sheet:
+      - Characters -> <Character>_Outfit_Master.png
+      - Locations / Vehicles (Day) -> <Asset>_Day_Master.png
+      - Locations / Vehicles (Night) -> <Asset>_Night_Master.png
+    """
+    valid_paths = [Path(p) for p in plate_paths[: cols * rows] if Path(p).exists()]
+    if not valid_paths:
+        raise ValueError("compose_flow_master_grid_16x9 requires at least 1 existing image plate.")
+
+    eff_cols = 2 if len(valid_paths) <= 4 and cols >= 2 else cols
+    eff_rows = rows
+    gutter = 32
+
+    def _render_sheet(canvas_size: tuple[int, int], g: int) -> Image.Image:
+        cw, ch = canvas_size
+        sheet = Image.new("RGB", (cw, ch), bg)
+        cell_w = max(1, (cw - g * (eff_cols + 1)) // eff_cols)
+        cell_h = max(1, (ch - g * (eff_rows + 1)) // eff_rows)
+        for idx, img_path in enumerate(valid_paths[: eff_cols * eff_rows]):
+            r, c = divmod(idx, eff_cols)
+            with Image.open(img_path) as src:
+                rgb = src.convert("RGB")
+                scale = min(cell_w / max(1, rgb.width), cell_h / max(1, rgb.height))
+                dw = max(1, round(rgb.width * scale))
+                dh = max(1, round(rgb.height * scale))
+                resized = rgb.resize((dw, dh), Image.Resampling.LANCZOS)
+                dx = g + c * (cell_w + g) + (cell_w - dw) // 2
+                dy = g + r * (cell_h + g) + (cell_h - dh) // 2
+                sheet.paste(resized, (dx, dy))
+        return sheet
+
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    master = _render_sheet(size, gutter)
+    master.save(target, format="PNG", optimize=True)
+
+    # Enforce < 10 MB crisp PNG target for Google Flow Reference Slots
+    if target.stat().st_size > 10 * 1024 * 1024:
+        fallback = _render_sheet((3200, 1800), 28)
+        fallback.save(target, format="PNG", optimize=True)
+
+    return str(target)
+`;
+
 // ============================================================================
 // DYNAMIC SCRIPT SCANNER, BUBBLE PROMPT BUILDER & CHAT PROMPT PACKAGE BUILDERS
 // ============================================================================
@@ -542,6 +607,7 @@ export interface ReferenceSheetChatPromptPackage {
   sceneNumbers: number[];
   dynamicPromptHalf: string;
   staticPdfCodeHalf: string;
+  flowMasterPillowCode: string;
   combinedCopyForChatText: string;
   blenderTurnaroundPrompt: string;
   usedGeminiEnrichment: boolean;
@@ -1858,6 +1924,12 @@ function composeCombinedChatPayload(dynamicPromptHalf: string, staticPdfCodeHalf
     '```python',
     staticPdfCodeHalf,
     '```',
+    '',
+    '---',
+    '### 16:9 PURE-ARTWORK GOOGLE FLOW MASTER .PNG STITCHER (`3840x2160`, `#FAF5E8`, `< 10 MB`, ZERO TEXT/BORDERS — DELIVER ALONGSIDE PDF)',
+    '```python',
+    STATIC_FLOW_MASTER_16X9_PILLOW_CODE,
+    '```',
   ].join('\n');
 }
 
@@ -2418,24 +2490,24 @@ export function buildCharacterPromptFromBubbles(
 
   previewLines.push(lineText('blank-5', ''));
   previewLines.push(
-    lineText('sec-5-h', '## 5. Deliverable Execution Instructions for Gemini Chat'),
+    lineText('sec-5-h', '## 5. Dual-Deliverable Execution Instructions for Gemini Chat (PDF Packet + 16:9 Pure-Artwork Flow Master PNGs)'),
   );
   previewLines.push(
     lineText(
       'sec-5-1',
-      `1. Generate each image listed in Sections 2 and 3 at 16:9 high resolution on solid \`${NEUTRAL_PLATE_HEX}\`.`,
+      `1. Generate each character turnaround, 2x2 expression bust, and prop plate in Sections 2 and 3 at 16:9 high resolution on solid \`${NEUTRAL_PLATE_HEX}\` (\`rgb(250, 245, 232)\`) with zero text labels or borders inside the artwork.`,
     ),
   );
   previewLines.push(
     lineText(
       'sec-5-2',
-      '2. Populate `entries = [...]` and execute the **verbatim static Python PDF builder script below** without changing its CSS margins, `#fcfaf5`/`#faf5e8` hex palette, `114mm` artwork frame, or Page-1 `Look Label | Look ID | Category | Scenes | Page` index columns.',
+      '2. **Deliverable A — Printable Human Reference `.pdf` Packet**: Populate `entries = [...]` and execute the **verbatim static Python PDF builder script below** without changing its CSS margins, `#fcfaf5`/`#faf5e8` hex palette, `114mm` artwork frame, or Page-1 `Look Label | Look ID | Category | Scenes | Page` index columns.',
     ),
   );
   previewLines.push(
     lineText(
       'sec-5-3',
-      '3. Drop the exported `.pdf` directly into **Google Flow Studio -> + Add Ingredients (Single or Batch)** to slice and auto-wire every look and prop automatically.',
+      `3. **Deliverable B — Pure-Artwork \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Google Flow Master \`.png\` Sheet(s)**: Call \`compose_flow_master_grid_16x9(...)\` below to export one pure-artwork \`<CharacterLook>_Outfit_Master.png\` per costume on solid \`${NEUTRAL_PLATE_HEX}\` with \`32px\` gutters, **zero text captions, zero index tables, and zero border lines** (plus separate \`_Day_Master.png\` and \`_Night_Master.png\` sheets for any nocturnal look counterpart — never mix Day and Night lighting on the same sheet).`,
     ),
   );
 
@@ -2476,6 +2548,7 @@ export function buildCharacterPromptFromBubbles(
     sceneNumbers: [...draft.sceneNumbers],
     dynamicPromptHalf,
     staticPdfCodeHalf: STATIC_CHARACTER_SHEET_PDF_CODE,
+    flowMasterPillowCode: STATIC_FLOW_MASTER_16X9_PILLOW_CODE,
     combinedCopyForChatText: composeCombinedChatPayload(
       dynamicPromptHalf,
       STATIC_CHARACTER_SHEET_PDF_CODE,
@@ -2981,23 +3054,28 @@ export function buildScenePromptFromBubbles(
   }
 
   previewLines.push(lineText('sc-b6', ''));
-  previewLines.push(lineText('sc-s6-h', '## 6. Deliverable Execution Instructions for Gemini Chat'));
+  previewLines.push(
+    lineText(
+      'sc-s6-h',
+      '## 6. Dual-Deliverable Execution Instructions for Gemini Chat (PDF Packet + 16:9 Pure-Artwork Day/Night Flow Master PNGs)',
+    ),
+  );
   previewLines.push(
     lineText(
       'sc-s6-1',
-      '1. Render each character-free wall/cutaway/POV plate and `#FAF5E8` prop study above.',
+      `1. Render each character-free wall/cutaway/POV plate and \`${NEUTRAL_PLATE_HEX}\` hero vehicle/prop study above with zero text captions or borders inside the artwork.`,
     ),
   );
   previewLines.push(
     lineText(
       'sc-s6-2',
-      '2. Stitch the 4 separate `N/E/S/W` wall renders via `compose_room_360_2x2_grid(...)` and run `build_scene_reference_pdf(...)` using the **verbatim frozen Python code below** without altering its CSS, `#fcfaf5`/`#faf5e8` hex values, `114mm` frame, or Page-1 `Look Label | Look ID | Category | Scenes | Page` columns.',
+      '2. **Deliverable A — Printable Human Reference `.pdf` Packet**: Stitch the 4 separate `N/E/S/W` wall renders via `compose_room_360_2x2_grid(...)` and run `build_scene_reference_pdf(...)` using the **verbatim frozen Python code below** without altering its CSS, `#fcfaf5`/`#faf5e8` hex values, `114mm` frame, or Page-1 `Look Label | Look ID | Category | Scenes | Page` columns.',
     ),
   );
   previewLines.push(
     lineText(
       'sc-s6-3',
-      '3. Drop the finished `.pdf` into **Google Flow Studio -> + Add Ingredients (Single or Batch)**.',
+      `3. **Deliverable B — Strictly Separated Day vs. Night \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Pure-Artwork Flow Master \`.png\` Sheets**: Call \`compose_flow_master_grid_16x9(...)\` below to export **\`${slugBase.replace(/-/g, '_')}_Day_Master.png\`** (daytime plates ONLY) and, when nocturnal scenes exist, a separate **\`${slugBase.replace(/-/g, '_')}_Night_Master.png\`** (nighttime / glowing-headlight plates ONLY) on solid \`${NEUTRAL_PLATE_HEX}\` (\`rgb(250, 245, 232)\`) with \`32px\` gutters, **zero text, zero tables, and zero divider lines** — NEVER mix Day and Night renders on the same Master sheet.`,
     ),
   );
 
@@ -3038,6 +3116,7 @@ export function buildScenePromptFromBubbles(
     sceneNumbers: [...draft.sceneNumbers],
     dynamicPromptHalf,
     staticPdfCodeHalf: STATIC_SCENE_SHEET_PDF_CODE,
+    flowMasterPillowCode: STATIC_FLOW_MASTER_16X9_PILLOW_CODE,
     combinedCopyForChatText: composeCombinedChatPayload(
       dynamicPromptHalf,
       STATIC_SCENE_SHEET_PDF_CODE,

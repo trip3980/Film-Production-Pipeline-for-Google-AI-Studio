@@ -27,6 +27,34 @@ export type DialogueDeliveryType = 'onscreen' | 'offscreen_os' | 'voiceover_vo' 
 
 export type VoiceoverFlowMode = 'nle_track' | 'scratch_flow';
 
+export type StudioPromptMode = 'flow_2d' | 'blender_3d';
+
+export type LightingClock = 'DAY' | 'DUSK' | 'NIGHT';
+
+export type FlowSlotTargetAngle =
+  | 'auto'
+  | 'exterior_closed'
+  | 'all_open_rig'
+  | 'interior_cabin'
+  | 'closeup_detail';
+
+export interface BoundFlowReferenceSlot {
+  slotNumber: 1 | 2 | 3;
+  slotRole:
+    | 'location_master'
+    | 'character_primary_master'
+    | 'character_secondary_master'
+    | 'vehicle_or_prop_master';
+  roleLabel: string;
+  handle: `@${string}`;
+  label: string;
+  masterFilename: string;
+  lightingClock: LightingClock | 'OUTFIT';
+  targetAngle: FlowSlotTargetAngle;
+  resolvedAngleCue: string;
+  isVehicleOrCabinSubject: boolean;
+}
+
 export interface ShotDialogueLine {
   id: string;
   speaker: string;

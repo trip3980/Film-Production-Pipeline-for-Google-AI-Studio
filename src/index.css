@@ -8,18 +8,20 @@
 }
 
 :root {
-  --craft-surface-canvas: #121316;
-  --craft-surface-panel: #101014;
-  --craft-surface-raised: #1e1f22;
-  --craft-border-hairline: rgba(255, 255, 255, 0.15);
+  --craft-surface-canvas: #0d0e11;
+  --craft-surface-panel: #14161b;
+  --craft-surface-inspector: #1a1d24;
+  --craft-surface-raised: #1a1d24;
+  --craft-border-hairline: rgba(255, 255, 255, 0.12);
   --craft-radius-control: 3px;
-  --craft-radius-popover: 6px;
+  --craft-radius-popover: 4px;
   --craft-accent-primary: #2d81ff;
 
   --st-panel: var(--craft-surface-panel);
   --st-bg: var(--craft-surface-canvas);
+  --st-inspector: var(--craft-surface-inspector);
   --st-raised: var(--craft-surface-raised);
-  --st-border: #252830;
+  --st-border: var(--craft-border-hairline);
   --st-accent: var(--craft-accent-primary);
   --st-chrome-h: 38px;
 }
@@ -31,9 +33,9 @@
     font-size: 16px;
     color: #f1f5f9;
     background-color: var(--craft-surface-canvas);
-    letter-spacing: 0.004em;
+    letter-spacing: 0.006em;
     scroll-behavior: smooth;
-    scrollbar-color: #334155 #101014;
+    scrollbar-color: #2a2e39 #0d0e11;
   }
 
   @media (prefers-reduced-motion: reduce) {

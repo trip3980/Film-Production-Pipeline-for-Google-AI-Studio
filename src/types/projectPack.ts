@@ -9,6 +9,8 @@ import type {
 import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
 import type {
+  FlowSlotTargetAngle,
+  LightingClock,
   PromptBubble,
   ShotDialogueLine,
   VoiceoverFlowMode,
@@ -267,6 +269,22 @@ export interface ProjectBubbleConfigs {
   scenes?: Record<string, SceneBubbleDraftState>;
 }
 
+export interface FlowMasterSheetRecord {
+  masterId: string;
+  handle: `@${string}`;
+  masterFilename: string;
+  assetGroupKind: 'character' | 'location' | 'vehicle_prop';
+  label: string;
+  lightingClock: LightingClock | 'OUTFIT';
+  gridLayout: '2x2' | '3x2';
+  plateCount: number;
+  width: number;
+  height: number;
+  byteSize: number;
+  mimeType: 'image/png' | 'image/webp';
+  updatedAtIso: string;
+}
+
 export interface ProjectPack {
   projectId: string;
   projectTitle: string;
@@ -297,6 +315,13 @@ export interface ProjectPack {
   shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
   shotDialogueDirtyByShotId?: Record<string, boolean>;
   includeFlowAgentCollectionDirective?: boolean;
+  flowMasterSheetsById?: Record<string, FlowMasterSheetRecord>;
+  shotSlotTargetAnglesByShotId?: Record<
+    string,
+    Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>
+  >;
+  customFlowPromptByShotId?: Record<string, string>;
+  customBlenderPromptByShotId?: Record<string, string>;
 }
 
 export function manifestCharacterToIngredient(

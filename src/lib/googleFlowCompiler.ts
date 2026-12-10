@@ -25,6 +25,7 @@ import {
 } from './shotDecisionEngine';
 import {
   type CameraLockPresetId,
+  type FlowMasterSheetRecord,
   type ProjectPack,
   type VisualStylePresetId,
   getCameraLockPresetSpec,
@@ -48,10 +49,17 @@ import {
   sanitizeQuoteFreeDialogue,
   splitSpokenDialogueForWordCap,
 } from '../services/dualPromptCompiler';
+import {
+  parseSceneLightingClock,
+  resolveShotFlowReferenceSlots,
+} from '../services/flowMasterSheetEngine';
 import type {
   BlenderPrevizSections,
+  BoundFlowReferenceSlot,
   DialogueDeliveryType,
   DualCompiledScenePrompts,
+  FlowSlotTargetAngle,
+  LightingClock,
   PromptBubble,
   RenderSafetyReport,
   ShotDialogueLine,
@@ -95,6 +103,10 @@ export interface CompiledFlowShot {
   transitionLockNote: string | null;
   isDirectorOverride: boolean;
   customFlowPromptText: string | null;
+  customBlenderPromptText: string | null;
+  hasPromptOverrideEdits?: boolean;
+  lightingClock: LightingClock;
+  flowReferenceSlots: BoundFlowReferenceSlot[];
   // 1. Character Sheet (@Handle) — max 1 chronological character sheet (or null on room/prop plates)
   characterIngredient: FlowIngredientSpec | null;
   // 2. Scene / Prop Sheet(s) (@Handle) — 1-2 room/prop sheets (strictly <= 3 total ingredients per shot)
@@ -142,6 +154,7 @@ export interface CompiledSceneFlowPackage {
   pages: string;
   slugline: string;
   title: string;
+  lightingClock: LightingClock;
   editorialLens: EditorialLens;
   scenePacingMode: ScenePacingMode;
   flowMode: FlowGenerationMode;
@@ -678,6 +691,10 @@ export function compileSceneFlowPackage(
     shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
     shotDialogueDirtyByShotId?: Record<string, boolean>;
     includeFlowAgentCollectionDirective?: boolean;
+    flowMasterSheetsById?: Record<string, FlowMasterSheetRecord>;
+    shotSlotTargetAnglesByShotId?: Record<string, Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>>;
+    customFlowPromptByShotId?: Record<string, string>;
+    customBlenderPromptByShotId?: Record<string, string>;
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
@@ -717,6 +734,11 @@ export function compileSceneFlowPackage(
   const pad3 = String(sceneNumber).padStart(3, '0');
   const sceneCode = `SC${pad3}`;
   const eraYear = extractEraYearLabel(scene.era);
+  const sceneLightingClock = parseSceneLightingClock(
+    scene.slugline,
+    scene.era,
+    roadmap.isNocturnalFloresHouse,
+  );
 
   const hydratedEntries = hydrateAndSplitDialogueCutsForMode({
     baseCuts,
@@ -756,8 +778,6 @@ export function compileSceneFlowPackage(
 
     const characterIngredient = resolveCharacterIngredientForCut(cut, roadmap);
     const sceneIngredients = resolveSceneAndPropIngredientsForCut(cut, roadmap);
-    const totalIngredientCount =
-      (characterIngredient ? 1 : 0) + sceneIngredients.length;
 
     if (characterIngredient) {
       usedIngredientsMap.set(characterIngredient.handle, characterIngredient);
@@ -1042,6 +1062,61 @@ export function compileSceneFlowPackage(
       .filter((c) => c.handle !== characterIngredient?.handle)
       .map((c) => c.label.split('—')[0].trim());
 
+    const shotCombinedTextLower = `${cut.title} ${settleClean} ${coreClean} ${COMPOSITION_LABELS[cut.composition]}`.toLowerCase();
+    const secondaryCharacterCandidate =
+      characterIngredient !== null && sceneIngredients.length < 2
+        ? (roadmap.characterIngredients.find((c) => {
+            if (c.handle === characterIngredient.handle) return false;
+            const firstName = c.label
+              .split(/[—(\s]+/)[0]
+              ?.trim()
+              .toLowerCase();
+            return (
+              /\b(?:two-shot|over-the-shoulder|ots|ensemble|group)\b/.test(shotCombinedTextLower) ||
+              Boolean(firstName && firstName.length >= 3 && shotCombinedTextLower.includes(firstName))
+            );
+          }) ?? null)
+        : null;
+
+    const slotTargetAngles =
+      options.shotSlotTargetAnglesByShotId?.[shotId] ??
+      options.shotSlotTargetAnglesByShotId?.[legacyShotId];
+
+    const { slots: flowReferenceSlots } = resolveShotFlowReferenceSlots({
+      slugline: scene.slugline,
+      era: scene.era,
+      isNocturnalHint: roadmap.isNocturnalFloresHouse,
+      shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
+      actionText: `${settleClean} ${coreClean}`,
+      primaryCharacter: characterIngredient,
+      secondaryCharacter: secondaryCharacterCandidate,
+      sceneAndPropIngredients: sceneIngredients,
+      slotTargetAngles,
+      availableMasterSheets: options.flowMasterSheetsById,
+    });
+
+    const secondaryCharacterBoundInSlot = Boolean(
+      secondaryCharacterCandidate &&
+        flowReferenceSlots.some((s) => s.handle === secondaryCharacterCandidate.handle),
+    );
+    const hasFreddieInAnySlot = Boolean(
+      characterIngredient?.characterKey?.startsWith('freddie_') ||
+        (secondaryCharacterBoundInSlot &&
+          secondaryCharacterCandidate?.characterKey?.startsWith('freddie_')),
+    );
+
+    const allHandlesWithSlots: `@${string}`[] = Array.from(
+      new Set<`@${string}`>([
+        ...allHandles,
+        ...flowReferenceSlots.map((s) => s.handle),
+      ]),
+    ).slice(0, 3);
+    for (const sl of flowReferenceSlots) {
+      if (!usedIngredientsMap.has(sl.handle) && secondaryCharacterCandidate?.handle === sl.handle) {
+        usedIngredientsMap.set(sl.handle, secondaryCharacterCandidate);
+      }
+    }
+
     const dualResult = compileDualShotPrompts({
       shotId,
       sceneNumber,
@@ -1062,10 +1137,15 @@ export function compileSceneFlowPackage(
       characterHandle: characterIngredient?.handle ?? null,
       characterLabel: characterIngredient?.label ?? null,
       characterVisualDescriptor: characterIngredient?.visualDescriptor ?? null,
-      sceneHandles: sceneIngredients.map((s) => s.handle),
+      sceneHandles: [
+        ...sceneIngredients.map((s) => s.handle),
+        ...(secondaryCharacterBoundInSlot && secondaryCharacterCandidate
+          ? [secondaryCharacterCandidate.handle]
+          : []),
+      ],
       sceneLabels: sceneIngredients.map((s) => s.label),
       ensembleCastLabels:
-        allHandles.length >= 3 || roadmap.characterIngredients.length >= 3
+        allHandlesWithSlots.length >= 3 || roadmap.characterIngredients.length >= 3
           ? ensembleCastLabels
           : undefined,
       settleBeat0to2s: settleClean,
@@ -1093,12 +1173,36 @@ export function compileSceneFlowPackage(
       painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
       eyelineLock: cut.eyelineLock ?? null,
       freddieWatchAllowed: roadmap.freddieWatchAllowed,
-      hasFreddieInShot: Boolean(characterIngredient?.characterKey?.startsWith('freddie_')),
+      hasFreddieInShot: hasFreddieInAnySlot,
       isNocturnal: roadmap.isNocturnalFloresHouse,
       pacingMode: cut.scenePacingMode,
       bubbles: shotSpecificBubbles ?? mergedSceneOverlayBubbles,
       hasArtistEdits: hasShotEdits || hasSceneEdits,
+      flowReferenceSlots,
     });
+
+    const explicitFlowOverride =
+      options.customFlowPromptByShotId?.[shotId] ??
+      options.customFlowPromptByShotId?.[legacyShotId] ??
+      null;
+    const explicitBlenderOverride =
+      options.customBlenderPromptByShotId?.[shotId] ??
+      options.customBlenderPromptByShotId?.[legacyShotId] ??
+      null;
+    const hasPromptOverrideEdits = Boolean(
+      explicitFlowOverride?.trim() ||
+        explicitBlenderOverride?.trim() ||
+        cut.customFlowPromptText?.trim(),
+    );
+
+    const finalCompiledFlowPrompt = explicitFlowOverride?.trim()
+      ? explicitFlowOverride.trim()
+      : cut.customFlowPromptText?.trim()
+        ? flowPrompt
+        : dualResult.compiledFlowPrompt;
+    const finalCompiledBlenderPrompt = explicitBlenderOverride?.trim()
+      ? explicitBlenderOverride.trim()
+      : dualResult.compiledBlenderPrompt;
 
     return {
       sceneNumber,
@@ -1125,11 +1229,15 @@ export function compileSceneFlowPackage(
       eyelineLock: cut.eyelineLock ?? null,
       transitionLockNote: cut.transitionLockNote ?? null,
       isDirectorOverride: Boolean(cut.isDirectorOverride),
-      customFlowPromptText: cut.customFlowPromptText ?? null,
+      customFlowPromptText: explicitFlowOverride?.trim() || cut.customFlowPromptText || null,
+      customBlenderPromptText: explicitBlenderOverride?.trim() || null,
+      hasPromptOverrideEdits,
+      lightingClock: sceneLightingClock,
+      flowReferenceSlots,
       characterIngredient,
       sceneIngredients,
-      totalIngredientCount,
-      allHandles,
+      totalIngredientCount: (characterIngredient ? 1 : 0) + sceneIngredients.length,
+      allHandles: allHandlesWithSlots,
       flowMode,
       voFlowMode,
       deliveryType,
@@ -1152,11 +1260,14 @@ export function compileSceneFlowPackage(
       sanitizedSpokenDialogue: fullSpokenClean ?? sanitizedSpoken,
       screenplayBeatRef: cut.screenplayBeatRef,
       bubbles: dualResult.bubbles,
-      compiledFlowPrompt: dualResult.compiledFlowPrompt,
-      compiledBlenderPrompt: dualResult.compiledBlenderPrompt,
+      compiledFlowPrompt: finalCompiledFlowPrompt,
+      compiledBlenderPrompt: finalCompiledBlenderPrompt,
       blenderSections: dualResult.blenderSections,
       renderSafetyReport: dualResult.renderSafetyReport,
-      hasArtistEdits: hasShotEdits,
+      hasArtistEdits:
+        hasShotEdits ||
+        hasPromptOverrideEdits ||
+        Boolean(slotTargetAngles && Object.values(slotTargetAngles).some((a) => a && a !== 'auto')),
     };
   });
 
@@ -1212,6 +1323,7 @@ export function compileSceneFlowPackage(
     pages: scene.pages,
     slugline: scene.slugline,
     title: scene.title,
+    lightingClock: sceneLightingClock,
     editorialLens,
     scenePacingMode,
     flowMode,
@@ -1409,6 +1521,10 @@ export function compileProjectSceneFlowPackage(
       shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
       shotDialogueByShotId: project.shotDialogueByShotId,
       shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
+      flowMasterSheetsById: project.flowMasterSheetsById,
+      shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
+      customFlowPromptByShotId: project.customFlowPromptByShotId,
+      customBlenderPromptByShotId: project.customBlenderPromptByShotId,
     });
   }
 
@@ -1438,6 +1554,10 @@ export function compileProjectSceneFlowPackage(
       shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
       shotDialogueByShotId: project.shotDialogueByShotId,
       shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
+      flowMasterSheetsById: project.flowMasterSheetsById,
+      shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
+      customFlowPromptByShotId: project.customFlowPromptByShotId,
+      customBlenderPromptByShotId: project.customBlenderPromptByShotId,
     });
   }
 
@@ -1463,6 +1583,10 @@ export function compileProjectSceneFlowPackage(
     shotBubbleDirtyByShotId: project.shotBubbleDirtyByShotId,
     shotDialogueByShotId: project.shotDialogueByShotId,
     shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
+    flowMasterSheetsById: project.flowMasterSheetsById,
+    shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
+    customFlowPromptByShotId: project.customFlowPromptByShotId,
+    customBlenderPromptByShotId: project.customBlenderPromptByShotId,
     triggerOptions: {
       isCustomProject: true,
       customPhysicalState: physicalState,
@@ -1701,10 +1825,16 @@ function buildDeduplicatedSceneFlowPacketInternal(
     const pad2 = String(sh.shotNumber).padStart(2, '0');
     const rawCut = pkg.rawCuts[sh.shotNumber - 1];
     const scaleShort = sh.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
-    const plateStr = sh.allHandles
-      .slice(0, 3)
-      .map((h) => `${h} (${handleToImagePlateFilename(h)})`)
-      .join(', ');
+    const plateStr =
+      sh.flowReferenceSlots.length > 0
+        ? sh.flowReferenceSlots
+            .slice(0, 3)
+            .map((sl) => `Slot ${sl.slotNumber} ${sl.handle} (${sl.masterFilename} — ${sl.resolvedAngleCue})`)
+            .join(' · ')
+        : sh.allHandles
+            .slice(0, 3)
+            .map((h) => `${h} (${handleToImagePlateFilename(h)})`)
+            .join(', ');
     const actionDelta = rawCut
       ? `${sanitizeFlowNaturalProse(rawCut.settleBeat0to2s)} -> ${sanitizeFlowNaturalProse(rawCut.coreActionBeat2to13s)} -> ${sanitizeFlowNaturalProse(rawCut.landingHold13to15s)}`
       : sh.title;

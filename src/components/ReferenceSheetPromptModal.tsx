@@ -123,6 +123,7 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
   const [isDirty, setIsDirty] = useState(false);
 
   const [pane1View, setPane1View] = useState<'slots' | 'raw' | 'blender'>('slots');
+  const [pane2View, setPane2View] = useState<'pdf' | 'pillow'>('pdf');
   const [activeSlot, setActiveSlot] = useState<PromptInlineSlot | null>(null);
   const [slotEditValue, setSlotEditValue] = useState('');
 
@@ -131,7 +132,9 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
   const [isEnriching, setIsEnriching] = useState(false);
   const [isAutoFilling, setIsAutoFilling] = useState(false);
   const [builderNotice, setBuilderNotice] = useState<string | null>(null);
-  const [copiedPart, setCopiedPart] = useState<'combined' | 'dynamic' | 'blender' | 'static' | null>(null);
+  const [copiedPart, setCopiedPart] = useState<
+    'combined' | 'dynamic' | 'blender' | 'static' | 'pillow' | null
+  >(null);
 
   // Add-on micro form state
   const [newExprByLook, setNewExprByLook] = useState<Record<number, string>>({});
@@ -448,7 +451,10 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
     }
   };
 
-  const handleCopy = async (part: 'combined' | 'dynamic' | 'blender' | 'static', text: string) => {
+  const handleCopy = async (
+    part: 'combined' | 'dynamic' | 'blender' | 'static' | 'pillow',
+    text: string,
+  ) => {
     const ok = await copyTextSafe(text);
     if (ok) {
       setCopiedPart(part);
@@ -2503,27 +2509,69 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
               )}
             </div>
 
-            {/* Pane 2: 100% Static Frozen PDF Builder Code */}
+            {/* Pane 2: 100% Static Frozen PDF Builder Code + 16:9 Flow Master PNG Pillow Stitcher */}
             <div className="flex flex-col overflow-hidden rounded-lg border border-[#1e2b44] bg-[#090d16]">
-              <div className="flex items-center justify-between gap-2 border-b border-[#1b273d] px-4 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1b273d] px-4 py-2">
                 <div>
                   <h3 className="text-xs font-semibold text-slate-200">
-                    2. Frozen Static Universal PDF Builder Code
+                    {pane2View === 'pdf'
+                      ? '2. Frozen Static Universal PDF Builder Code'
+                      : '2B. 16:9 Pure-Artwork Flow Master PNG Stitcher (Pillow)'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
-                    100% immutable constant · Letter Landscape · 114mm #FAF5E8 frame · Page-1 Index
+                    {pane2View === 'pdf'
+                      ? '100% immutable constant · Letter Landscape · 114mm #FAF5E8 frame · Page-1 Index'
+                      : '3840x2160 (16:9) · #FAF5E8 rgb(250,245,232) · 32px gutters · < 10 MB · Day/Night separated'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopy('static', activePackage.staticPdfCodeHalf)}
-                  className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  {copiedPart === 'static' ? 'Copied Static Code' : 'Copy Code Only'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <div className="flex rounded border border-[#24334f] bg-[#0d1422] p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setPane2View('pdf')}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        pane2View === 'pdf'
+                          ? 'bg-emerald-400/20 text-emerald-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Frozen PDF Code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPane2View('pillow')}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        pane2View === 'pillow'
+                          ? 'bg-emerald-400/20 text-emerald-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      16:9 Master PNG Code
+                    </button>
+                  </div>
+                  {pane2View === 'pdf' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('static', activePackage.staticPdfCodeHalf)}
+                      className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      {copiedPart === 'static' ? 'Copied Static Code' : 'Copy PDF Code'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('pillow', activePackage.flowMasterPillowCode)}
+                      className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      {copiedPart === 'pillow' ? 'Copied 16:9 Stitcher' : 'Copy 16:9 PNG Code'}
+                    </button>
+                  )}
+                </div>
               </div>
               <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-emerald-200/90 whitespace-pre">
-                {activePackage.staticPdfCodeHalf}
+                {pane2View === 'pdf'
+                  ? activePackage.staticPdfCodeHalf
+                  : activePackage.flowMasterPillowCode}
               </pre>
             </div>
           </div>

@@ -424,6 +424,39 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
       if (typeof rawProj.includeFlowAgentCollectionDirective === 'boolean') {
         baseGold.includeFlowAgentCollectionDirective = rawProj.includeFlowAgentCollectionDirective;
       }
+      if (typeof rawProj.projectTitle === 'string' && rawProj.projectTitle.trim()) {
+        baseGold.projectTitle = rawProj.projectTitle.trim();
+      }
+      if (rawProj.flowMasterSheetsById && typeof rawProj.flowMasterSheetsById === 'object') {
+        baseGold.flowMasterSheetsById = deepCloneJson(rawProj.flowMasterSheetsById);
+      }
+      if (
+        rawProj.shotSlotTargetAnglesByShotId &&
+        typeof rawProj.shotSlotTargetAnglesByShotId === 'object'
+      ) {
+        baseGold.shotSlotTargetAnglesByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotSlotTargetAnglesByShotId),
+          migrationCounter,
+        );
+      }
+      if (
+        rawProj.customFlowPromptByShotId &&
+        typeof rawProj.customFlowPromptByShotId === 'object'
+      ) {
+        baseGold.customFlowPromptByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.customFlowPromptByShotId),
+          migrationCounter,
+        );
+      }
+      if (
+        rawProj.customBlenderPromptByShotId &&
+        typeof rawProj.customBlenderPromptByShotId === 'object'
+      ) {
+        baseGold.customBlenderPromptByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.customBlenderPromptByShotId),
+          migrationCounter,
+        );
+      }
       if (rawProj.shotDialogueByShotId && typeof rawProj.shotDialogueByShotId === 'object') {
         baseGold.shotDialogueByShotId = countAndMigrateShotMap(
           deepCloneJson(rawProj.shotDialogueByShotId),
@@ -523,6 +556,24 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
       if (clonedCustom.shotDialogueDirtyByShotId) {
         clonedCustom.shotDialogueDirtyByShotId = countAndMigrateShotMap(
           clonedCustom.shotDialogueDirtyByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotSlotTargetAnglesByShotId) {
+        clonedCustom.shotSlotTargetAnglesByShotId = countAndMigrateShotMap(
+          clonedCustom.shotSlotTargetAnglesByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.customFlowPromptByShotId) {
+        clonedCustom.customFlowPromptByShotId = countAndMigrateShotMap(
+          clonedCustom.customFlowPromptByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.customBlenderPromptByShotId) {
+        clonedCustom.customBlenderPromptByShotId = countAndMigrateShotMap(
+          clonedCustom.customBlenderPromptByShotId,
           migrationCounter,
         );
       }

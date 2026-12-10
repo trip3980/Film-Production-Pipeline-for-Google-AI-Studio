@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: Apache-2.0
+import { deflateRawSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { compileProjectSceneFlowPackage } from '../lib/googleFlowCompiler';
+import { buildFlowIngredientsZip } from '../lib/pdfIngredientSlicer';
+import { commitRevisedScreenplayToProject } from '../lib/projectCommitDiff';
+import { buildProjectPackFromScreenplayAndPdfs } from '../lib/projectOnboarder';
+import {
+  ingestLinkedPlatesFromFileList,
+  mergeLinkedPlatesIntoProject,
+} from './plateLinkingService';
+import { inspectProjectAssets } from './projectFolderInspector';
+import { inspectAndExtractZipFile, readZipEntries } from '../utils/zipReader';
+
+const TINY_PNG_BYTES = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+  0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+  0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+]);
+
+const SAMPLE_FOUNTAIN_TEXT = `Title: Harbor Light Study
+
+INT. HARBOR DRAFTING STUDIO - MORNING
+
+ELENA sits at a wide pine drafting table overlooking the foggy pier.
+
+ELENA
+Every tide leaves a clean line on the pilings.
+
+MARCUS enters carrying two ceramic mugs.
+
+EXT. STONE BREAKWATER PIER - DAY
+
+Elena walks along the wet granite blocks beside the sea wall.`;
+
+function buildCustomDeflatedZip(
+  entries: Array<{ path: string; data: Uint8Array; flags?: number; useDeflate?: boolean }>,
+): Uint8Array<ArrayBuffer> {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const item of entries) {
+    const nameBytes = encoder.encode(item.path);
+    const useDeflate = item.useDeflate ?? true;
+    const payload = useDeflate ? new Uint8Array(deflateRawSync(item.data)) : item.data;
+    const method = useDeflate ? 8 : 0;
+    const flags = item.flags ?? 0x0808; // UTF-8 + bit 3 data descriptor flag
+
+    // Deliberately write 0 sizes in Local Header when bit 3 is set to verify Central Dir wins
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, flags, true);
+    lv.setUint16(8, method, true);
+    lv.setUint32(18, (flags & 0x0008) !== 0 ? 0 : payload.length, true);
+    lv.setUint32(22, (flags & 0x0008) !== 0 ? 0 : item.data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
+    cv.setUint16(10, method, true);
+    cv.setUint32(20, payload.length, true);
+    cv.setUint32(24, item.data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+
+    localParts.push(lh, payload);
+    centralParts.push(ch);
+    offset += lh.length + payload.length;
+  }
+
+  const centralStart = offset;
+  const centralSize = centralParts.reduce((acc, p) => acc + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, centralStart, true);
+
+  const out = new Uint8Array(new ArrayBuffer(offset + centralSize + 22));
+  let cursor = 0;
+  for (const p of [...localParts, ...centralParts, eocd]) {
+    out.set(p, cursor);
+    cursor += p.length;
+  }
+  return out;
+}
+
+describe('Zero-API ZIP Reader, Folder Inspector & Automatic Script/Plate Population', () => {
+  it('round-trips both STORE and DEFLATE ZIP archives while skipping __MACOSX, dotfiles, and traversal entries', async () => {
+    const encoder = new TextEncoder();
+    const storeZip = buildFlowIngredientsZip([
+      { filename: 'Elena_Outfit_Master.png', data: TINY_PNG_BYTES },
+      { filename: 'Manifest.txt', data: encoder.encode('Title: Store Test') },
+    ]);
+    const parsedStore = await readZipEntries(storeZip);
+    expect(parsedStore.entries).toHaveLength(2);
+    expect(parsedStore.entries[0]?.name).toBe('Elena_Outfit_Master.png');
+
+    const deflateZipBytes = buildCustomDeflatedZip([
+      {
+        path: 'HarborLight/harbor_script.fountain',
+        data: encoder.encode(SAMPLE_FOUNTAIN_TEXT),
+        useDeflate: true,
+      },
+      {
+        path: 'HarborLight/Plates/Harbor_Drafting_Studio_Day_Master.png',
+        data: TINY_PNG_BYTES,
+        useDeflate: true,
+      },
+      {
+        path: '__MACOSX/HarborLight/._harbor_script.fountain',
+        data: encoder.encode('junk'),
+      },
+      {
+        path: 'HarborLight/.DS_Store',
+        data: encoder.encode('junk'),
+      },
+      {
+        path: '../../etc/passwd',
+        data: encoder.encode('blocked'),
+      },
+      {
+        path: 'HarborLight/secret.png',
+        data: TINY_PNG_BYTES,
+        flags: 0x0001, // encrypted flag
+      },
+    ]);
+
+    const zipFile = new File([deflateZipBytes], 'HarborLight.zip', { type: 'application/zip' });
+    const extracted = await inspectAndExtractZipFile(zipFile);
+
+    expect(extracted.files.map((f) => f.name)).toEqual([
+      'harbor_script.fountain',
+      'Harbor_Drafting_Studio_Day_Master.png',
+    ]);
+    expect(extracted.skippedEntries).toHaveLength(4);
+    expect(await extracted.files[0]!.text()).toContain('INT. HARBOR DRAFTING STUDIO');
+  });
+
+  it('deterministically inspects a project .zip, classifies screenplay/PDFs/plates with 0 AI calls, and auto-populates scene & shot slots', async () => {
+    const encoder = new TextEncoder();
+    const fakePdfBytes = encoder.encode('%PDF-1.4\n%fake');
+    const archiveBytes = buildCustomDeflatedZip([
+      {
+        path: 'HarborStudy/README.txt',
+        data: encoder.encode('Production notes — do not treat as screenplay.'),
+      },
+      {
+        path: 'HarborStudy/harbor_light.fountain',
+        data: encoder.encode(SAMPLE_FOUNTAIN_TEXT),
+      },
+      {
+        path: 'HarborStudy/Refs/Characters_Look_Bible.pdf',
+        data: fakePdfBytes,
+      },
+      {
+        path: 'HarborStudy/Refs/Location_Room_Sheets.pdf',
+        data: fakePdfBytes,
+      },
+      {
+        path: 'HarborStudy/Plates/Elena_Outfit_Master.png',
+        data: TINY_PNG_BYTES,
+      },
+      {
+        path: 'HarborStudy/Plates/Harbor_Drafting_Studio_Day_Master.png',
+        data: TINY_PNG_BYTES,
+      },
+      {
+        path: 'HarborStudy/Plates/Stone_Breakwater_Pier_Day_Master.png',
+        data: TINY_PNG_BYTES,
+      },
+      {
+        path: 'HarborStudy/scratch.bin',
+        data: new Uint8Array([1, 2, 3, 4]),
+      },
+    ]);
+
+    const zipFile = new File([archiveBytes], 'HarborStudy.zip', { type: 'application/zip' });
+    const inspected = await inspectProjectAssets([zipFile]);
+
+    expect(inspected.expandedZipCount).toBe(1);
+    expect(inspected.primaryScreenplayFile?.name).toBe('harbor_light.fountain');
+    expect(inspected.inferredProjectTitle).toBe('Harbor Light Study');
+    expect(inspected.detectedSceneCount).toBe(2);
+    expect(inspected.characterPdfFiles.map((f) => f.name)).toEqual(['Characters_Look_Bible.pdf']);
+    expect(inspected.scenePdfFiles.map((f) => f.name)).toEqual(['Location_Room_Sheets.pdf']);
+    expect(inspected.plateImageFiles.map((f) => f.name)).toEqual([
+      'Elena_Outfit_Master.png',
+      'Harbor_Drafting_Studio_Day_Master.png',
+      'Stone_Breakwater_Pier_Day_Master.png',
+    ]);
+    expect(inspected.ignoredFiles).toEqual(['HarborStudy/README.txt', 'HarborStudy/scratch.bin']);
+
+    // Build ProjectPack + ingest image plates -> shots auto-populate with matched plates
+    let pack = buildProjectPackFromScreenplayAndPdfs({
+      projectTitle: inspected.inferredProjectTitle,
+      screenplayText: inspected.screenplayText,
+    });
+    const plateIngest = await ingestLinkedPlatesFromFileList(inspected.plateImageFiles, pack);
+    pack = mergeLinkedPlatesIntoProject(pack, plateIngest.linkedRecords);
+
+    expect(plateIngest.linkedRecords).toHaveLength(3);
+    expect(plateIngest.matchedSceneCount).toBe(2);
+
+    const sc1 = compileProjectSceneFlowPackage(pack, 1);
+    const sc2 = compileProjectSceneFlowPackage(pack, 2);
+
+    expect(sc1.shots[0]?.flowReferenceSlots[0]?.linkedAssetId).toBe(
+      `${pack.projectId}::PLATE::harbor_drafting_studio_day_master`,
+    );
+    expect(sc1.shots[0]?.flowReferenceSlots[1]?.linkedAssetId).toBe(
+      `${pack.projectId}::PLATE::elena_outfit_master`,
+    );
+    expect(sc2.shots[0]?.flowReferenceSlots[0]?.linkedAssetId).toBe(
+      `${pack.projectId}::PLATE::stone_breakwater_pier_day_master`,
+    );
+
+    // Committing a revised screenplay that inserts a new opening scene shifts Scene 1 -> 2 and auto-rebinds plates!
+    const revisedScript = `Title: Harbor Light Study
+
+INT. BOATHOUSE LOCKER - DAWN
+
+ELENA checks her satchel and brass lamp before stepping outside.
+
+INT. HARBOR DRAFTING STUDIO - MORNING
+
+ELENA sits at a wide pine drafting table overlooking the foggy pier.
+
+ELENA
+Every tide leaves a clean line on the pilings.
+
+MARCUS enters carrying two ceramic mugs.
+
+EXT. STONE BREAKWATER PIER - DAY
+
+Elena walks along the wet granite blocks beside the sea wall.`;
+
+    const commitRes = await commitRevisedScreenplayToProject({
+      currentProject: pack,
+      revisedScreenplayText: revisedScript,
+    });
+
+    expect(commitRes.insertedSceneNumbers).toEqual([1]);
+    expect(commitRes.unchangedSceneNumbers).toEqual([2, 3]);
+
+    const studioPlateAfterCommit =
+      commitRes.updatedProject.linkedPlatesById?.['harbor_drafting_studio_day_master'];
+    expect(studioPlateAfterCommit?.sceneNumbers).toEqual([2]);
+
+    const elenaPlateAfterCommit = commitRes.updatedProject.linkedPlatesById?.['elena_outfit_master'];
+    expect(elenaPlateAfterCommit?.sceneNumbers).toEqual([1, 2, 3]);
+
+    const updatedSc2 = compileProjectSceneFlowPackage(commitRes.updatedProject, 2);
+    expect(updatedSc2.shots[0]?.flowReferenceSlots[0]?.linkedAssetId).toBe(
+      `${commitRes.updatedProject.projectId}::PLATE::harbor_drafting_studio_day_master`,
+    );
+  });
+});

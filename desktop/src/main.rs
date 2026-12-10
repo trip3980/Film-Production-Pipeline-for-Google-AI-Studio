@@ -279,7 +279,6 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<HostRuntimeState>();
                 if state.allow_window_close.load(Ordering::SeqCst) {
-                    stamp_native_clean_exit(&state);
                     return;
                 }
 

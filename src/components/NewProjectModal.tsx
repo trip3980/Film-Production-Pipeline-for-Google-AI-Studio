@@ -12,12 +12,23 @@ import {
 } from '../lib/projectOnboarder';
 import { resolveActiveGeminiApiKey } from '../lib/studioSettingsStore';
 import {
+  ingestLinkedPlatesFromFileList,
+  mergeLinkedPlatesIntoProject,
+} from '../services/plateLinkingService';
+import {
+  getFileDisplayPath,
+  inspectProjectAssets,
+  readDroppedDataTransferFiles,
+} from '../services/projectFolderInspector';
+import {
   CAMERA_LOCK_PRESETS,
   type CameraLockPresetId,
   type ProjectPack,
   VISUAL_STYLE_PRESETS,
   type VisualStylePresetId,
 } from '../types/projectPack';
+import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
+import { isZipArchiveFile } from '../utils/zipReader';
 
 export type ProjectModalTab = 'NEW_PROJECT' | 'COMMIT_DIFF';
 
@@ -51,6 +62,18 @@ EXT. STONE BREAKWATER PIER - DAY
 
 Elena walks along the wet granite blocks holding the sketchbook closed against the sea breeze.`;
 
+function deduplicateFiles(files: readonly File[]): File[] {
+  const seen = new Set<string>();
+  const out: File[] = [];
+  for (const f of files) {
+    const key = `${getFileDisplayPath(f).toLowerCase()}::${f.size}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(f);
+  }
+  return out;
+}
+
 export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   isOpen,
   initialTab,
@@ -74,10 +97,15 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [screenplayText, setScreenplayText] = useState('');
   const [charPdfFiles, setCharPdfFiles] = useState<File[]>([]);
   const [scenePdfFiles, setScenePdfFiles] = useState<File[]>([]);
+  const [plateImageFiles, setPlateImageFiles] = useState<File[]>([]);
+  const [inspectionSummary, setInspectionSummary] = useState<string | null>(null);
+  const [inspectionWarnings, setInspectionWarnings] = useState<string[]>([]);
+  const [isDragOverAssets, setIsDragOverAssets] = useState(false);
   const [runGeminiOnboard, setRunGeminiOnboard] = useState(false);
 
   // Commit Diff state
   const [revisedScriptText, setRevisedScriptText] = useState('');
+  const [commitExtraPlateFiles, setCommitExtraPlateFiles] = useState<File[]>([]);
   const [runTargetedGeminiDiff, setRunTargetedGeminiDiff] = useState(false);
 
   const [isBusy, setIsBusy] = useState(false);
@@ -85,7 +113,10 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const scriptFileRef = useRef<HTMLInputElement | null>(null);
+  const folderInspectRef = useRef<HTMLInputElement | null>(null);
+  const zipOrMixedRef = useRef<HTMLInputElement | null>(null);
   const diffFileRef = useRef<HTMLInputElement | null>(null);
+  const commitPlatesRef = useRef<HTMLInputElement | null>(null);
   const asyncAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -96,8 +127,10 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     setTab(initialTab);
     setErrorMessage(null);
     setProgressNote(null);
+    setIsDragOverAssets(false);
     if (initialTab === 'COMMIT_DIFF') {
       setRevisedScriptText(exportProjectPackAsEditableFountainText(activeProject));
+      setCommitExtraPlateFiles([]);
     }
   }, [isOpen, initialTab, activeProject]);
 
@@ -111,12 +144,61 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
   const canUseAiModels = aiModelsEnabled && Boolean(resolveActiveGeminiApiKey().apiKey);
 
+  const handleInspectAssetFiles = async (rawFiles: FileList | readonly File[] | null) => {
+    if (!rawFiles || rawFiles.length === 0) return;
+    setErrorMessage(null);
+    setInspectionWarnings([]);
+    setProgressNote('Inspecting folder / .zip assets (0 AI calls)...');
+
+    try {
+      const inspected = await inspectProjectAssets(rawFiles);
+      if (inspected.primaryScreenplayFile && inspected.screenplayText.trim()) {
+        if (tab === 'COMMIT_DIFF') {
+          setRevisedScriptText(inspected.screenplayText);
+        } else {
+          setScreenplayText(inspected.screenplayText);
+          if (!projectTitle.trim() && inspected.inferredProjectTitle) {
+            setProjectTitle(inspected.inferredProjectTitle);
+          }
+        }
+      }
+
+      if (tab === 'COMMIT_DIFF') {
+        if (inspected.plateImageFiles.length > 0) {
+          setCommitExtraPlateFiles((prev) => deduplicateFiles([...prev, ...inspected.plateImageFiles]));
+        }
+      } else {
+        setCharPdfFiles(inspected.characterPdfFiles);
+        setScenePdfFiles(inspected.scenePdfFiles);
+        setPlateImageFiles(inspected.plateImageFiles);
+        if (!projectTitle.trim() && inspected.inferredProjectTitle) {
+          setProjectTitle(inspected.inferredProjectTitle);
+        }
+      }
+
+      setInspectionSummary(inspected.summaryText);
+      setInspectionWarnings(inspected.warnings);
+
+      if (inspected.warnings.length > 0 && inspected.totalInspectedCount === 0) {
+        setErrorMessage(inspected.warnings.join(' '));
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to inspect selected folder or .zip archive.');
+    } finally {
+      setProgressNote(null);
+    }
+  };
+
   const handleLoadTextFile = async (
     file: File | undefined,
     setter: (text: string) => void,
     inferTitle?: boolean,
   ) => {
     if (!file) return;
+    if (isZipArchiveFile(file)) {
+      await handleInspectAssetFiles([file]);
+      return;
+    }
     try {
       const txt = await file.text();
       setter(txt);
@@ -130,10 +212,18 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     }
   };
 
+  const handleClearDetectedAssets = () => {
+    setCharPdfFiles([]);
+    setScenePdfFiles([]);
+    setPlateImageFiles([]);
+    setInspectionSummary(null);
+    setInspectionWarnings([]);
+  };
+
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!screenplayText.trim()) {
-      setErrorMessage('Paste a .fountain / .txt screenplay or load a sample script first.');
+      setErrorMessage('Paste a .fountain / .txt screenplay, inspect a project folder/.zip, or load the sample script first.');
       return;
     }
 
@@ -146,9 +236,22 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     setProgressNote('Extracting optional reference PDF index tables...');
 
     try {
+      const charOnlyPdfs = charPdfFiles.filter(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+      );
+      const sceneOnlyPdfs = scenePdfFiles.filter(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+      );
+      const allPdfFiles = deduplicateFiles([...charOnlyPdfs, ...sceneOnlyPdfs]);
+      const allImagePlates = deduplicateFiles([
+        ...plateImageFiles,
+        ...charPdfFiles.filter((f) => isAllowedFlowImagePlateFile(f)),
+        ...scenePdfFiles.filter((f) => isAllowedFlowImagePlateFile(f)),
+      ]);
+
       const [characterPdfPages, scenePdfPages] = await Promise.all([
-        extractPdfPagesTextSafely(charPdfFiles),
-        extractPdfPagesTextSafely(scenePdfFiles),
+        extractPdfPagesTextSafely(charOnlyPdfs),
+        extractPdfPagesTextSafely(sceneOnlyPdfs),
       ]);
       if (controller.signal.aborted) return;
 
@@ -163,25 +266,50 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
         scenePdfPages,
       });
 
-      const allBinaryFiles = [...charPdfFiles, ...scenePdfFiles];
-      if (allBinaryFiles.length > 0) {
-        setProgressNote('Slicing reference plates sequentially into IndexedDB...');
+      let linkedPlatesCount = 0;
+      let linkedPlatesScenes = 0;
+      let didUpdateBlobs = false;
+
+      if (allPdfFiles.length > 0) {
+        setProgressNote('Slicing reference PDF plates sequentially into IndexedDB...');
         const ingested = await ingestSingleOrBatchIngredients({
-          files: allBinaryFiles,
+          files: allPdfFiles,
           project: builtPack,
           activeSceneNumber: 1,
           renderScale: pdfRenderScale,
           allowAiModels: aiModelsEnabled,
           signal: controller.signal,
           onFileProgress: (idx, total, name) =>
-            setProgressNote(`Slicing ingredient sheet ${idx}/${total}: ${name}...`),
+            setProgressNote(`Slicing ingredient PDF ${idx}/${total}: ${name}...`),
         });
         if (controller.signal.aborted) return;
         builtPack = ingested.updatedProject;
+        didUpdateBlobs = true;
+      }
+
+      if (allImagePlates.length > 0) {
+        setProgressNote(
+          `Auto-matching & linking ${allImagePlates.length} reference image plates across ${builtPack.scenes.length} scenes (0 AI calls)...`,
+        );
+        const plateResult = await ingestLinkedPlatesFromFileList(allImagePlates, builtPack);
+        if (controller.signal.aborted) return;
+        if (plateResult.linkedRecords.length > 0) {
+          builtPack = mergeLinkedPlatesIntoProject(builtPack, plateResult.linkedRecords);
+          linkedPlatesCount = plateResult.linkedRecords.length;
+          linkedPlatesScenes = plateResult.matchedSceneCount;
+          didUpdateBlobs = true;
+        }
+      }
+
+      if (didUpdateBlobs) {
         onBlobCacheChanged();
       }
 
-      let statusBanner = `Created "${builtPack.projectTitle}" (${builtPack.scenes.length} scenes ready for Google Flow).`;
+      let statusBanner =
+        linkedPlatesCount > 0
+          ? `Created "${builtPack.projectTitle}" (${builtPack.scenes.length} scenes · auto-linked ${linkedPlatesCount} reference plate${linkedPlatesCount === 1 ? '' : 's'} across ${linkedPlatesScenes} scene${linkedPlatesScenes === 1 ? '' : 's'}).`
+          : `Created "${builtPack.projectTitle}" (${builtPack.scenes.length} scenes ready for Google Flow).`;
+
       if (runGeminiOnboard && canUseAiModels && !controller.signal.aborted) {
         setProgressNote('Running Gemini Smart-Bible pass in 20-scene batches...');
         const refined = await refineProjectPackWithGemini(builtPack, {
@@ -222,7 +350,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
     setIsBusy(true);
     setErrorMessage(null);
-    setProgressNote('Running Git-style LCS scene fingerprint diff...');
+    setProgressNote('Running Git-style LCS scene fingerprint diff & rebinding reference plates...');
 
     try {
       const diffResult = await commitRevisedScreenplayToProject({
@@ -232,9 +360,27 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       });
       if (controller.signal.aborted) return;
 
+      let committedPack = diffResult.updatedProject;
+      let extraPlatesBanner = '';
+
+      if (commitExtraPlateFiles.length > 0) {
+        setProgressNote(
+          `Linking ${commitExtraPlateFiles.length} updated reference plates onto revised scenes...`,
+        );
+        const linkedRes = await ingestLinkedPlatesFromFileList(commitExtraPlateFiles, committedPack);
+        if (controller.signal.aborted) return;
+        if (linkedRes.linkedRecords.length > 0) {
+          committedPack = mergeLinkedPlatesIntoProject(committedPack, linkedRes.linkedRecords);
+          onBlobCacheChanged();
+          extraPlatesBanner = ` · +${linkedRes.linkedRecords.length} plate${
+            linkedRes.linkedRecords.length === 1 ? '' : 's'
+          } linked`;
+        }
+      }
+
       onProjectCommitted(
-        diffResult.updatedProject,
-        `Script Commit (${activeProject.projectTitle}): ${diffResult.commitSummaryBanner}`,
+        committedPack,
+        `Script Commit (${activeProject.projectTitle}): ${diffResult.commitSummaryBanner}${extraPlatesBanner}`,
       );
       onClose();
     } catch (err) {
@@ -323,6 +469,113 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
         {tab === 'NEW_PROJECT' ? (
           <form onSubmit={handleCreateProject} className="flex-1 space-y-4 overflow-y-auto p-6">
+            {/* Zero-API Project Folder / .zip Inspector Dropzone */}
+            <div
+              data-testid="project-asset-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOverAssets(true);
+              }}
+              onDragLeave={() => setIsDragOverAssets(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragOverAssets(false);
+                void readDroppedDataTransferFiles(e.dataTransfer).then((files) =>
+                  handleInspectAssetFiles(files),
+                );
+              }}
+              className={`rounded-lg border border-dashed p-3.5 transition-colors ${
+                isDragOverAssets
+                  ? 'border-indigo-400 bg-indigo-950/35'
+                  : 'border-[#2b3c5c] bg-[#090d16]'
+              }`}
+            >
+              <input
+                ref={folderInspectRef}
+                type="file"
+                multiple
+                {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                aria-label="Inspect Project Folder"
+                onChange={(e) => {
+                  const picked = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  void handleInspectAssetFiles(picked);
+                }}
+                className="hidden"
+              />
+              <input
+                ref={zipOrMixedRef}
+                type="file"
+                accept=".zip,.fountain,.spmd,.txt,.md,.pdf,.png,.jpg,.jpeg,.webp"
+                multiple
+                aria-label="Inspect .zip Archive or Project Files"
+                onChange={(e) => {
+                  const picked = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  void handleInspectAssetFiles(picked);
+                }}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-slate-100">
+                    Auto-Inspect Project Folder or .zip Archive (No API Key Required)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Drop or browse a folder or .zip — automatically detects your screenplay, reference PDFs, and .png/.jpg/.webp plates, links shots &amp; scenes, and skips unrelated files.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => folderInspectRef.current?.click()}
+                    className="rounded-md border border-[#2c4063] bg-[#142038] px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-[#1b2b4a] whitespace-nowrap shrink-0"
+                  >
+                    Inspect Folder…
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => zipOrMixedRef.current?.click()}
+                    className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 whitespace-nowrap shrink-0"
+                  >
+                    Inspect .zip / Mixed Files…
+                  </button>
+                </div>
+              </div>
+
+              {(inspectionSummary ||
+                plateImageFiles.length > 0 ||
+                charPdfFiles.length > 0 ||
+                scenePdfFiles.length > 0) && (
+                <div
+                  data-testid="project-inspection-summary"
+                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-200"
+                >
+                  <span>
+                    {inspectionSummary ??
+                      `Ready to auto-populate: ${charPdfFiles.length} Character sheet(s) · ${scenePdfFiles.length} Scene sheet(s) · ${plateImageFiles.length} Reference Image Plate(s).`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleClearDetectedAssets}
+                    className="text-[11px] font-medium text-slate-300 hover:text-white underline shrink-0"
+                  >
+                    Clear attached assets
+                  </button>
+                </div>
+              )}
+
+              {inspectionWarnings.length > 0 && (
+                <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-950/35 px-3 py-1.5 text-[11px] text-amber-200">
+                  {inspectionWarnings.join(' ')}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label
@@ -415,7 +668,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   <input
                     ref={scriptFileRef}
                     type="file"
-                    accept=".fountain,.txt,.md,.spmd"
+                    accept=".fountain,.txt,.md,.spmd,.zip"
                     onChange={(e) =>
                       void handleLoadTextFile(e.target.files?.[0], setScreenplayText, true)
                     }
@@ -442,7 +695,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               </div>
               <textarea
                 id="new-project-fountain"
-                rows={8}
+                rows={7}
                 value={screenplayText}
                 onChange={(e) => setScreenplayText(e.target.value)}
                 placeholder="Paste your .fountain or standard INT./EXT. screenplay here..."
@@ -452,15 +705,22 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-lg border border-[#1f2c44] bg-[#090d16] p-3.5">
-                <label className="block text-xs font-semibold text-slate-200">
-                  Optional Character Reference PDFs / PNGs
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-200">
+                    Optional Character Reference PDFs / PNGs
+                  </label>
+                  {charPdfFiles.length > 0 && (
+                    <span className="text-[11px] font-medium text-emerald-300 tabular-nums">
+                      {charPdfFiles.length} queued
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  Auto-parses Page-1 Look Index &amp; caches #FAF5E8 plates in IndexedDB
+                  Auto-parses Page-1 Look Index &amp; auto-links .png/.jpg/.webp plates to Character shots
                 </p>
                 <input
                   type="file"
-                  accept=".pdf,.png,.jpg,.jpeg"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp"
                   multiple
                   aria-label="Upload Character Reference PDFs"
                   onChange={(e) => setCharPdfFiles(Array.from(e.target.files ?? []))}
@@ -469,15 +729,23 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               </div>
 
               <div className="rounded-lg border border-[#1f2c44] bg-[#090d16] p-3.5">
-                <label className="block text-xs font-semibold text-slate-200">
-                  Optional Scene, 360° &amp; Prop Reference PDFs / PNGs
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-200">
+                    Optional Scene, 360° &amp; Prop Reference PDFs / PNGs
+                  </label>
+                  {(scenePdfFiles.length > 0 || plateImageFiles.length > 0) && (
+                    <span className="text-[11px] font-medium text-emerald-300 tabular-nums">
+                      {scenePdfFiles.length} PDF · {plateImageFiles.length} plate
+                      {plateImageFiles.length === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  Wires room plates &amp; bundled props directly to matching scenes
+                  Auto-wires room plates &amp; Flow slots across every matching screenplay scene
                 </p>
                 <input
                   type="file"
-                  accept=".pdf,.png,.jpg,.jpeg"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp"
                   multiple
                   aria-label="Upload Scene Reference PDFs"
                   onChange={(e) => setScenePdfFiles(Array.from(e.target.files ?? []))}
@@ -532,8 +800,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               <p className="mt-1 text-slate-400">
                 Matches scenes by normalized slugline + content fingerprint rather than naive scene
                 number. Inserting or deleting an early scene shifts downstream scene numbers while
-                preserving 100% of unchanged scenes’ custom shots, rendered checkmarks, and
-                @Ingredient bindings.
+                preserving custom shots, rendered checkmarks, @Ingredient bindings, and auto-rebinding
+                linked Reference Plates onto updated scenes.
               </p>
             </div>
 
@@ -543,13 +811,13 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   htmlFor="commit-diff-textarea"
                   className="text-xs font-semibold text-slate-300"
                 >
-                  Revised Full Screenplay (.fountain / .txt)
+                  Revised Full Screenplay (.fountain / .txt or .zip)
                 </label>
                 <div className="flex items-center gap-2">
                   <input
                     ref={diffFileRef}
                     type="file"
-                    accept=".fountain,.txt,.md,.spmd"
+                    accept=".fountain,.txt,.md,.spmd,.zip"
                     onChange={(e) =>
                       void handleLoadTextFile(e.target.files?.[0], setRevisedScriptText, false)
                     }
@@ -560,7 +828,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                     onClick={() => diffFileRef.current?.click()}
                     className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-[#182338] whitespace-nowrap shrink-0"
                   >
-                    Load Revised .fountain File
+                    Load Revised .fountain / .zip
                   </button>
                   <button
                     type="button"
@@ -575,11 +843,57 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               </div>
               <textarea
                 id="commit-diff-textarea"
-                rows={12}
+                rows={11}
                 value={revisedScriptText}
                 onChange={(e) => setRevisedScriptText(e.target.value)}
                 className="w-full rounded-lg border border-[#24324c] bg-[#090d16] p-3 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
               />
+            </div>
+
+            <div className="rounded-lg border border-[#1f2c44] bg-[#090d16] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-200">
+                    Optional Additional Reference Plates (.png / .jpg / .webp or .zip)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Existing linked plates automatically rebind to shifted/new scenes; attach any new plates here too.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={commitPlatesRef}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.zip"
+                    multiple
+                    aria-label="Attach Updated Reference Plates"
+                    onChange={(e) => {
+                      const picked = e.target.files ? Array.from(e.target.files) : [];
+                      e.target.value = '';
+                      if (picked.length > 0) {
+                        void handleInspectAssetFiles(picked);
+                      }
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => commitPlatesRef.current?.click()}
+                    className="rounded-md border border-[#263552] bg-[#121a2b] px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-[#182338] whitespace-nowrap shrink-0"
+                  >
+                    Attach Plates / .zip…
+                  </button>
+                  {commitExtraPlateFiles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCommitExtraPlateFiles([])}
+                      className="text-[11px] text-slate-400 hover:text-white underline"
+                    >
+                      Clear ({commitExtraPlateFiles.length})
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             {canUseAiModels && (

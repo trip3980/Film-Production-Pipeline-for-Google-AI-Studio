@@ -12,6 +12,7 @@ import {
 } from './projectOnboarder';
 import type { TheatricalCutDescriptor } from './shotDecisionEngine';
 import { craftAiCore, Type } from '../craft/craftAiCore';
+import { rebindLinkedPlatesToProject } from '../services/plateLinkingService';
 import { resolveActiveGeminiApiKey } from './studioSettingsStore';
 import {
   type CustomTriggerPropSpec,
@@ -182,6 +183,44 @@ function remapCompletedShotIds(
     if (mapped && mapped.status === 'unchanged') {
       const padNew = String(mapped.newSceneNumber).padStart(3, '0');
       next[`SC${padNew}_SH${shotNumPad}`] = true;
+    }
+  }
+  return next;
+}
+
+function remapShotKeyedRecord<V>(
+  source: Record<string, V> | undefined,
+  oldToNewMap: Map<number, { newSceneNumber: number; status: 'unchanged' | 'modified' }>,
+): Record<string, V> | undefined {
+  if (!source) return undefined;
+  const next: Record<string, V> = {};
+  const shotKeyRegex = /^SC(\d{3,})_(?:SH|SHOT)(\d{2,})$/i;
+
+  for (const [shotId, val] of Object.entries(source)) {
+    const match = shotKeyRegex.exec(shotId.trim());
+    if (!match) continue;
+    const oldSceneNum = Number(match[1]);
+    const shotNumPad = match[2];
+    const mapped = oldToNewMap.get(oldSceneNum);
+    if (mapped && mapped.status === 'unchanged') {
+      const padNew = String(mapped.newSceneNumber).padStart(3, '0');
+      next[`SC${padNew}_SH${shotNumPad}`] = val;
+    }
+  }
+  return next;
+}
+
+function remapSceneKeyedRecord<V>(
+  source: Record<number, V> | undefined,
+  oldToNewMap: Map<number, { newSceneNumber: number; status: 'unchanged' | 'modified' }>,
+): Record<number, V> | undefined {
+  if (!source) return undefined;
+  const next: Record<number, V> = {};
+  for (const [rawKey, val] of Object.entries(source)) {
+    const oldSceneNum = Number(rawKey);
+    const mapped = oldToNewMap.get(oldSceneNum);
+    if (mapped) {
+      next[mapped.newSceneNumber] = val;
     }
   }
   return next;
@@ -530,6 +569,29 @@ export async function commitRevisedScreenplayToProject(params: {
       }
     }
 
+    const revSceneProse = [
+      revScene.slugline,
+      revScene.establishingBeat,
+      revScene.stagingActionBeat,
+      revScene.closingCoda ?? '',
+    ].join(' ');
+    for (const existingChar of mergedCharManifest) {
+      if (resolvedCharKeys.includes(existingChar.characterKey)) continue;
+      const firstWord = existingChar.characterName.split(/\s+/)[0]?.trim() ?? '';
+      if (firstWord.length < 3) continue;
+      const escapedWord = firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escapedWord}\\b`, 'i').test(revSceneProse)) {
+        resolvedCharKeys.push(existingChar.characterKey);
+        if (
+          existingChar.sceneNumbers.length > 0 &&
+          !existingChar.sceneNumbers.includes(newNum)
+        ) {
+          existingChar.sceneNumbers.push(newNum);
+          existingChar.sceneNumbers.sort((a, b) => a - b);
+        }
+      }
+    }
+
     // Merge any candidate trigger props wired to revScene.sceneNumber
     for (const candProp of candidatePack.customTriggerProps) {
       if (!candProp.sceneNumbers?.includes(newNum)) continue;
@@ -589,6 +651,23 @@ export async function commitRevisedScreenplayToProject(params: {
     currentProject.completedShotIds,
     oldToNewMap,
   );
+  const remappedSceneManualLinks = remapSceneKeyedRecord(
+    currentProject.sceneManualSlotLinksByScene,
+    oldToNewMap,
+  );
+  const remappedShotManualLinks = remapShotKeyedRecord(
+    currentProject.shotManualSlotLinksByShotId,
+    oldToNewMap,
+  );
+  const remappedShotTargetAngles = remapShotKeyedRecord(
+    currentProject.shotSlotTargetAnglesByShotId,
+    oldToNewMap,
+  );
+
+  const plainOldToNewSceneNumberMap = new Map<number, number>();
+  for (const [oldNum, mapping] of oldToNewMap.entries()) {
+    plainOldToNewSceneNumberMap.set(oldNum, mapping.newSceneNumber);
+  }
 
   const isNoOpDiff =
     unchangedSceneNumbers.length === currentProject.scenes.length &&
@@ -615,7 +694,11 @@ export async function commitRevisedScreenplayToProject(params: {
     customFountainBeatsByScene: nextCustomBeats,
     fountainNoticeByScene: nextFountainNotices,
     completedShotIds: remappedCompletions,
+    sceneManualSlotLinksByScene: remappedSceneManualLinks,
+    shotManualSlotLinksByShotId: remappedShotManualLinks,
+    shotSlotTargetAnglesByShotId: remappedShotTargetAngles,
   };
+  updatedProject = rebindLinkedPlatesToProject(updatedProject, plainOldToNewSceneNumberMap);
 
   // Optional targeted @google/genai enrichment strictly on modified & inserted scenes!
   let usedTargetedGemini = false;
@@ -803,13 +886,16 @@ Changed Scenes JSON: ${JSON.stringify(compact)}`,
           }
         }
 
-        updatedProject = {
-          ...updatedProject,
-          scenes: nextScenesCopy,
-          characterManifest: nextCharCopy,
-          sceneSheetManifest: nextSheetCopy,
-          customTriggerProps: nextPropsCopy,
-        };
+        updatedProject = rebindLinkedPlatesToProject(
+          {
+            ...updatedProject,
+            scenes: nextScenesCopy,
+            characterManifest: nextCharCopy,
+            sceneSheetManifest: nextSheetCopy,
+            customTriggerProps: nextPropsCopy,
+          },
+          plainOldToNewSceneNumberMap,
+        );
         usedTargetedGemini = true;
       } catch {
         // Keep deterministic Git-diff commit result intact if network fails

@@ -35,6 +35,7 @@ import type {
 } from '../types/projectPack';
 import type { LightingClock } from '../types/promptBubbles';
 import { copyTextSafe, downloadBlobSafe, isAllowedFlowImagePlateFile } from '../utils/exportSafe';
+import { isZipArchiveFile } from '../utils/zipReader';
 
 export interface ReferencePlatesSidebarPanelProps {
   project: ProjectPack;
@@ -385,10 +386,17 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   const handleFilesReceived = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
+    const hasZip = files.some((f) => isZipArchiveFile(f));
     const hasPdf = files.some(
       (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
     );
     const validImages = files.filter((f) => isAllowedFlowImagePlateFile(f));
+
+    if (hasZip) {
+      setPdfNotice(null);
+      onLinkPlatesFolder(files);
+      return;
+    }
 
     if (hasPdf) {
       setPdfNotice(FLOW_PDF_REJECTION_TOAST);
@@ -714,7 +722,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       <input
         ref={uploadInputRef}
         type="file"
-        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+        accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
         multiple
         className="sr-only"
         onChange={(e) => {
@@ -736,8 +744,8 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-2"
       >
         <p className="text-[11px] text-slate-300 leading-snug">
-          3840×2160 Master PNGs (#FAF5E8) · Auto-matches filenames across all {project.scenes.length}{' '}
-          scenes
+          3840×2160 Master PNGs (#FAF5E8) or .zip · Auto-matches across all{' '}
+          {project.scenes.length} scenes
         </p>
 
         <div className="flex flex-col gap-1.5">
@@ -757,7 +765,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] border border-[var(--st-border)] bg-[#1a1d24] px-2.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
           >
             <FileUp className="h-3.5 w-3.5 text-[#60a5fa] shrink-0" aria-hidden="true" />
-            <span>Attach Individual Plates…</span>
+            <span>Attach Plates / .zip…</span>
           </button>
         </div>
 

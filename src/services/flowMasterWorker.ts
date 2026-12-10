@@ -112,57 +112,73 @@ async function encodeOffscreenMaster(params: {
   const maxPlates = params.forceCharacter3Col ? 3 : 6;
   const plateCount = Math.min(maxPlates, params.slices.length);
 
-  const primary = renderSlicesOnOffscreenCanvas({
-    slices: params.slices,
-    canvasWidth: FLOW_MASTER_WIDTH,
-    canvasHeight: FLOW_MASTER_HEIGHT,
-    gutterPx: FLOW_MASTER_GUTTER_PX,
-    forceCharacter3Col: params.forceCharacter3Col,
-  });
+  let primaryCanvas: OffscreenCanvas | null = null;
+  let fallbackCanvas: OffscreenCanvas | null = null;
 
-  const png4k = await primary.canvas.convertToBlob({ type: 'image/png' });
-  if (png4k.size <= FLOW_MASTER_PNG_TARGET_MAX_BYTES) {
+  try {
+    const primary = renderSlicesOnOffscreenCanvas({
+      slices: params.slices,
+      canvasWidth: FLOW_MASTER_WIDTH,
+      canvasHeight: FLOW_MASTER_HEIGHT,
+      gutterPx: FLOW_MASTER_GUTTER_PX,
+      forceCharacter3Col: params.forceCharacter3Col,
+    });
+    primaryCanvas = primary.canvas;
+
+    const png4k = await primaryCanvas.convertToBlob({ type: 'image/png' });
+    if (png4k.size <= FLOW_MASTER_PNG_TARGET_MAX_BYTES) {
+      return {
+        blob: png4k,
+        mimeType: 'image/png',
+        gridLayout: primary.plan.gridLayout,
+        plateCount,
+        width: FLOW_MASTER_WIDTH,
+        height: FLOW_MASTER_HEIGHT,
+        byteSize: png4k.size,
+      };
+    }
+
+    const fallback = renderSlicesOnOffscreenCanvas({
+      slices: params.slices,
+      canvasWidth: FLOW_MASTER_FALLBACK_WIDTH,
+      canvasHeight: FLOW_MASTER_FALLBACK_HEIGHT,
+      gutterPx: FLOW_MASTER_FALLBACK_GUTTER_PX,
+      forceCharacter3Col: params.forceCharacter3Col,
+    });
+    fallbackCanvas = fallback.canvas;
+    const png3200 = await fallbackCanvas.convertToBlob({ type: 'image/png' });
+    if (png3200.size <= FLOW_MASTER_HARD_MAX_BYTES) {
+      return {
+        blob: png3200,
+        mimeType: 'image/png',
+        gridLayout: fallback.plan.gridLayout,
+        plateCount,
+        width: FLOW_MASTER_FALLBACK_WIDTH,
+        height: FLOW_MASTER_FALLBACK_HEIGHT,
+        byteSize: png3200.size,
+      };
+    }
+
+    const webp4k = await primaryCanvas.convertToBlob({ type: 'image/webp', quality: 0.94 });
     return {
-      blob: png4k,
-      mimeType: 'image/png',
+      blob: webp4k,
+      mimeType: 'image/webp',
       gridLayout: primary.plan.gridLayout,
       plateCount,
       width: FLOW_MASTER_WIDTH,
       height: FLOW_MASTER_HEIGHT,
-      byteSize: png4k.size,
+      byteSize: webp4k.size,
     };
+  } finally {
+    if (primaryCanvas) {
+      primaryCanvas.width = 0;
+      primaryCanvas.height = 0;
+    }
+    if (fallbackCanvas) {
+      fallbackCanvas.width = 0;
+      fallbackCanvas.height = 0;
+    }
   }
-
-  const fallback = renderSlicesOnOffscreenCanvas({
-    slices: params.slices,
-    canvasWidth: FLOW_MASTER_FALLBACK_WIDTH,
-    canvasHeight: FLOW_MASTER_FALLBACK_HEIGHT,
-    gutterPx: FLOW_MASTER_FALLBACK_GUTTER_PX,
-    forceCharacter3Col: params.forceCharacter3Col,
-  });
-  const png3200 = await fallback.canvas.convertToBlob({ type: 'image/png' });
-  if (png3200.size <= FLOW_MASTER_HARD_MAX_BYTES) {
-    return {
-      blob: png3200,
-      mimeType: 'image/png',
-      gridLayout: fallback.plan.gridLayout,
-      plateCount,
-      width: FLOW_MASTER_FALLBACK_WIDTH,
-      height: FLOW_MASTER_FALLBACK_HEIGHT,
-      byteSize: png3200.size,
-    };
-  }
-
-  const webp4k = await primary.canvas.convertToBlob({ type: 'image/webp', quality: 0.94 });
-  return {
-    blob: webp4k,
-    mimeType: 'image/webp',
-    gridLayout: primary.plan.gridLayout,
-    plateCount,
-    width: FLOW_MASTER_WIDTH,
-    height: FLOW_MASTER_HEIGHT,
-    byteSize: webp4k.size,
-  };
 }
 
 self.onmessage = async (event: MessageEvent<FlowMasterWorkerRequest>) => {

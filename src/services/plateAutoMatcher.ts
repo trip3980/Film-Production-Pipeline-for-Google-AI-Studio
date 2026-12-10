@@ -54,7 +54,7 @@ const PET_SUBJECT_REGEX =
   /\b(?:flores[_\s-]*cat|stray[_\s-]*cat|tabby[_\s-]*cat|cat|kitten|dog|puppy|parrot|canary)\b/i;
 
 const LOCATION_SUBJECT_REGEX =
-  /\b(?:bedroom|bathroom|kitchen|living[_\s-]*room|dining[_\s-]*room|hallway|foyer|porch|driveway|garage|showroom|office|classroom|hospital|church|chapel|street|sidewalk|curb|diner|booth|apartment|lobby|airport|terminal|courtyard|park|studio|basement|attic|barbershop|storefront|motel|hotel|backyard|patio)\b/i;
+  /\b(?:bedroom|bathroom|kitchen|living[_\s-]*room|dining[_\s-]*room|hallway|foyer|porch|driveway|garage|showroom|office|classroom|hospital|church|chapel|street|sidewalk|curb|diner|booth|apartment|lobby|airport|terminal|courtyard|park|studio|basement|attic|barbershop|storefront|motel|hotel|backyard|patio|pier|breakwater|harbor|harbour|dock|alley|alleyway|forest|woods|clearing|cabin|deck|roof|rooftop|bridge|beach|cove|shore|warehouse|cafe|coffeehouse|pub|bar|restaurant|theater|cinema|library|museum|station|garden|yard|meadow|field|desert|canyon|mountain|island|river|lake|pool|stairwell|corridor|balcony|veranda|terrace|plaza|market|square|tunnel|hangar|gym|stage|auditorium)\b/i;
 
 function toTitleWords(raw: string): string {
   const cleaned = raw
@@ -175,6 +175,11 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');
 
+  const hasClockMasterSuffix =
+    /(?:^|[_-])(?:day|dusk|sunset|twilight|night|nocturnal|morning)(?:[_-]master)?$/i.test(
+      working,
+    ) && !/(?:^|[_-])(?:outfit|makeover|plate|look)(?:$|[_-])/i.test(stem);
+
   let assetType: LinkedPlateAssetType = 'character';
   if (HERO_VEHICLE_REGEX.test(spacedCheck)) {
     assetType = 'vehicle';
@@ -184,7 +189,8 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
     assetType = 'pet';
   } else if (
     /^(?:scene|room|loc|int|ext)[_-]/i.test(stem) ||
-    LOCATION_SUBJECT_REGEX.test(spacedCheck)
+    LOCATION_SUBJECT_REGEX.test(spacedCheck) ||
+    hasClockMasterSuffix
   ) {
     assetType = 'location';
   }

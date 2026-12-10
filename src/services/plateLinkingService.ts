@@ -17,13 +17,135 @@ import type {
   ProjectPack,
 } from '../types/projectPack';
 import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
+import { inspectAndExtractZipFile, isZipArchiveFile } from '../utils/zipReader';
 
 export interface LinkedPlatesIngestionResult {
   linkedRecords: LinkedReferencePlateRecord[];
   matchedSceneCount: number;
   pdfRejected: boolean;
   tallStripDetected: boolean;
+  expandedZipCount: number;
   statusMessage: string;
+}
+
+/**
+ * Pure helper that merges newly linked `LinkedReferencePlateRecord` items into
+ * `project.linkedPlatesById` without mutating unrelated project fields.
+ */
+export function mergeLinkedPlatesIntoProject(
+  project: ProjectPack,
+  linkedRecords: readonly LinkedReferencePlateRecord[],
+): ProjectPack {
+  if (linkedRecords.length === 0) return project;
+  const nextLinked: Record<string, LinkedReferencePlateRecord> = {
+    ...(project.linkedPlatesById ?? {}),
+  };
+  for (const rec of linkedRecords) {
+    nextLinked[rec.plateId] = rec;
+  }
+  return {
+    ...project,
+    linkedPlatesById: nextLinked,
+  };
+}
+
+/**
+ * Deterministically rebinds existing `project.linkedPlatesById` records after a screenplay edit
+ * or scene renumbering (`0` AI calls):
+ * - Preserves & shifts mapped scene numbers through `oldToNewSceneMap` when provided
+ * - Re-runs deterministic handle & scene matching so newly added/modified scenes auto-link
+ * - Removes scene numbers outside `[1..project.scenes.length]`
+ */
+export function rebindLinkedPlatesToProject(
+  project: ProjectPack,
+  oldToNewSceneMap?: ReadonlyMap<number, number>,
+): ProjectPack {
+  const existingMap = project.linkedPlatesById;
+  if (!existingMap) return project;
+  const entries = Object.values(existingMap);
+  if (entries.length === 0) return project;
+
+  const validSceneSet = new Set(project.scenes.map((s) => s.sceneNumber));
+  const parsedList = entries.map((plate) => parseReferencePlateFilename(plate.filename));
+  const rematched = matchParsedPlatesToProject(parsedList, project);
+  const nowIso = new Date().toISOString();
+
+  const nextLinked: Record<string, LinkedReferencePlateRecord> = {};
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const prev = entries[i]!;
+    const parsed = parsedList[i]!;
+    const fresh = rematched[i]!;
+
+    const nextSceneSet = new Set<number>();
+
+    if (oldToNewSceneMap) {
+      for (const oldSc of prev.sceneNumbers) {
+        const mappedSc = oldToNewSceneMap.get(oldSc);
+        if (typeof mappedSc === 'number' && validSceneSet.has(mappedSc)) {
+          nextSceneSet.add(mappedSc);
+        }
+      }
+      // For filename plates not pinned to hardcoded ScNNN numbers, or newly discovered scenes,
+      // also include any fresh handle/subject matches from the updated script.
+      if (parsed.sceneNumbers.length === 0 || nextSceneSet.size === 0) {
+        for (const freshSc of fresh.resolvedSceneNumbers) {
+          if (validSceneSet.has(freshSc)) {
+            nextSceneSet.add(freshSc);
+          }
+        }
+      }
+    } else {
+      for (const freshSc of fresh.resolvedSceneNumbers) {
+        if (validSceneSet.has(freshSc)) {
+          nextSceneSet.add(freshSc);
+        }
+      }
+      for (const prevSc of prev.sceneNumbers) {
+        if (validSceneSet.has(prevSc)) {
+          nextSceneSet.add(prevSc);
+        }
+      }
+    }
+
+    nextLinked[prev.plateId] = {
+      ...prev,
+      matchedHandle: fresh.matchedHandle ?? prev.matchedHandle,
+      sceneNumbers: Array.from(nextSceneSet).sort((a, b) => a - b),
+      updatedAtIso: nowIso,
+    };
+  }
+
+  return {
+    ...project,
+    linkedPlatesById: nextLinked,
+  };
+}
+
+async function expandZipArchivesFromFileList(
+  files: readonly File[],
+): Promise<{ expandedFiles: File[]; expandedZipCount: number; zipErrors: string[] }> {
+  const expandedFiles: File[] = [];
+  const zipErrors: string[] = [];
+  let expandedZipCount = 0;
+
+  for (const file of files) {
+    if (isZipArchiveFile(file)) {
+      try {
+        const { files: extracted } = await inspectAndExtractZipFile(file);
+        expandedZipCount += 1;
+        expandedFiles.push(...extracted);
+      } catch (err) {
+        zipErrors.push(
+          `${file.name}: ${err instanceof Error ? err.message : 'Unable to unpack .zip archive.'}`,
+        );
+      }
+    } else {
+      expandedFiles.push(file);
+    }
+  }
+
+  return { expandedFiles, expandedZipCount, zipErrors };
 }
 
 async function probeImageDimensions(file: File): Promise<{ width: number; height: number }> {
@@ -58,29 +180,35 @@ function buildPlateIdFromFilename(filename: string): string {
 }
 
 /**
- * Deterministically links a folder or multi-file batch of Reference Master `.png`/`.jpg`/`.webp`
- * plates across all project scenes (`0` Gemini AI calls, `< 50ms` matching latency, persists blobs
- * in IndexedDB and metadata in `project.linkedPlatesById`).
+ * Deterministically links a folder, `.zip` archive, or multi-file batch of Reference Master
+ * `.png`/`.jpg`/`.webp` plates across all project scenes (`0` Gemini AI calls, `< 50ms` matching latency,
+ * persists blobs in IndexedDB and metadata in `project.linkedPlatesById`).
  */
 export async function ingestLinkedPlatesFromFileList(
   fileList: FileList | readonly File[],
   project: ProjectPack,
 ): Promise<LinkedPlatesIngestionResult> {
-  const files = Array.from(fileList);
+  const rawFiles = Array.from(fileList);
+  const { expandedFiles: files, expandedZipCount, zipErrors } =
+    await expandZipArchivesFromFileList(rawFiles);
   const pdfRejected = files.some(
     (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
   );
   const validImages = files.filter((f) => isAllowedFlowImagePlateFile(f));
 
   if (validImages.length === 0) {
+    const zipWarning = zipErrors.length > 0 ? ` ${zipErrors.join(' ')}` : '';
     return {
       linkedRecords: [],
       matchedSceneCount: 0,
       pdfRejected,
       tallStripDetected: false,
+      expandedZipCount,
       statusMessage: pdfRejected
-        ? FLOW_PDF_REJECTION_TOAST
-        : 'Select image plates (.png, .jpg, or .webp) to link.',
+        ? `${FLOW_PDF_REJECTION_TOAST}${zipWarning}`
+        : zipErrors.length > 0
+          ? zipErrors.join(' ')
+          : 'Select image plates (.png, .jpg, or .webp) or a .zip archive to link.',
     };
   }
 
@@ -180,15 +308,21 @@ export async function ingestLinkedPlatesFromFileList(
 
   const count = linkedRecords.length;
   const sceneCount = matchedScenesSet.size;
-  const baseSummary = `Linked ${count} ${count === 1 ? 'plate' : 'plates'} across ${sceneCount} ${
+  const zipSuffix =
+    expandedZipCount > 0
+      ? ` from ${expandedZipCount} .zip archive${expandedZipCount === 1 ? '' : 's'}`
+      : '';
+  const zipWarn = zipErrors.length > 0 ? ` (${zipErrors.join(' ')})` : '';
+  const baseSummary = `Linked ${count} ${count === 1 ? 'plate' : 'plates'}${zipSuffix} across ${sceneCount} ${
     sceneCount === 1 ? 'scene' : 'scenes'
-  } (0 AI calls).`;
+  } (0 AI calls).${zipWarn}`;
 
   return {
     linkedRecords,
     matchedSceneCount: sceneCount,
     pdfRejected,
     tallStripDetected,
+    expandedZipCount,
     statusMessage: pdfRejected ? `${FLOW_PDF_REJECTION_TOAST} ${baseSummary}` : baseSummary,
   };
 }

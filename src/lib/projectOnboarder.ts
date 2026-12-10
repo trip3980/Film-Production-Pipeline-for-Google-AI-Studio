@@ -929,13 +929,23 @@ export function buildProjectPackFromScreenplayAndPdfs(
         charKeys.push(pdfChar.characterKey);
       }
     }
-    // Ensure at least 1 character if action mentions a protagonist or cast exists
+    // Ensure known cast mentioned in silent action prose are also linked cleanly
+    for (const knownChar of characterManifest) {
+      if (charKeys.includes(knownChar.characterKey)) continue;
+      const firstWord = knownChar.characterName.split(/\s+/)[0]?.trim() ?? '';
+      if (firstWord.length < 3) continue;
+      const escapedWord = firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escapedWord}\\b`, 'i').test(combinedText)) {
+        charKeys.push(knownChar.characterKey);
+        if (knownChar.sceneNumbers.length > 0 && !knownChar.sceneNumbers.includes(raw.sceneNumber)) {
+          knownChar.sceneNumbers.push(raw.sceneNumber);
+        }
+      }
+    }
+    // Fallback: if scene still has no speaker/cast match, attach lead when marked global
     if (charKeys.length === 0 && characterManifest.length > 0) {
       const firstChar = characterManifest[0];
-      if (
-        firstChar.sceneNumbers.length === 0 ||
-        combinedText.toLowerCase().includes(firstChar.characterName.split(/\s+/)[0].toLowerCase())
-      ) {
+      if (firstChar.sceneNumbers.length === 0) {
         charKeys.push(firstChar.characterKey);
       }
     }

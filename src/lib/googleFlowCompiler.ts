@@ -71,9 +71,9 @@ export interface FlowFiveSlotBreakdown {
 export interface CompiledFlowShot {
   sceneNumber: number;
   shotNumber: number;
-  shotId: string; // e.g. SC001_SHOT01
+  shotId: string; // e.g. SC001_SH01
   legacyCutCode: string;
-  dailyFilename: string; // e.g. SC001_SHOT01.mp4
+  dailyFilename: string; // e.g. SC001_SH01.mp4
   title: string;
   role: TheatricalCutRole;
   trackRole: 'V1_PRIMARY' | 'V2_CUTAWAY';
@@ -163,6 +163,8 @@ export interface CompiledSceneFlowPackage {
   deduplicatedBlenderScenePacket: string;
   combinedFlowScenePrompt: string;
   combinedBlenderScenePrompt: string;
+  includeFlowAgentCollectionDirective: boolean;
+  flowAgentCollectionDirectiveLine: string;
   sceneSafetySummary: DualCompiledScenePrompts['sceneSafetySummary'];
 }
 
@@ -462,12 +464,18 @@ function hydrateAndSplitDialogueCutsForMode(params: {
 
   baseCuts.forEach((rawCut, idx) => {
     const canonicalNumber = idx + 1;
-    const canonicalShotId = `${sceneCode}_SHOT${String(canonicalNumber).padStart(2, '0')}`;
+    const padNum = String(canonicalNumber).padStart(2, '0');
+    const canonicalShotId = `${sceneCode}_SH${padNum}`;
+    const legacyShotId = `${sceneCode}_SHOT${padNum}`;
     const hasCustomOverride = Boolean(
       shotDialogueDirtyByShotId?.[canonicalShotId] ||
-        (shotDialogueByShotId && Object.prototype.hasOwnProperty.call(shotDialogueByShotId, canonicalShotId)),
+        shotDialogueDirtyByShotId?.[legacyShotId] ||
+        (shotDialogueByShotId &&
+          (Object.prototype.hasOwnProperty.call(shotDialogueByShotId, canonicalShotId) ||
+            Object.prototype.hasOwnProperty.call(shotDialogueByShotId, legacyShotId))),
     );
-    const customLines = shotDialogueByShotId?.[canonicalShotId];
+    const customLines =
+      shotDialogueByShotId?.[canonicalShotId] ?? shotDialogueByShotId?.[legacyShotId];
 
     if (hasCustomOverride && Array.isArray(customLines)) {
       const nonEmptyLines = customLines.filter((l) => l.text.trim().length > 0);
@@ -630,10 +638,22 @@ function hydrateAndSplitDialogueCutsForMode(params: {
         ...entry.cut,
         sceneNumber,
         shotNumber,
-        cutId: `${sceneCode}_SHOT${String(shotNumber).padStart(2, '0')}`,
+        cutId: `${sceneCode}_SH${String(shotNumber).padStart(2, '0')}`,
       },
     };
   });
+}
+
+export function buildFlowAgentCollectionDirectiveLine(params: {
+  sceneCode: string;
+  slugline: string;
+  startShotNumber: number;
+  endShotNumber: number;
+}): string {
+  const startPad = String(Math.max(1, params.startShotNumber)).padStart(2, '0');
+  const endPad = String(Math.max(params.startShotNumber, params.endShotNumber)).padStart(2, '0');
+  const cleanSlug = params.slugline.replace(/"/g, "'").trim();
+  return `After generating the clips above, rename each generated video ${params.sceneCode}_SH${startPad} through ${params.sceneCode}_SH${endPad} in chronological order and group them into Collection "${params.sceneCode} — ${cleanSlug}".`;
 }
 
 export function compileSceneFlowPackage(
@@ -657,10 +677,13 @@ export function compileSceneFlowPackage(
     voFlowMode?: VoiceoverFlowMode;
     shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
     shotDialogueDirtyByShotId?: Record<string, boolean>;
+    includeFlowAgentCollectionDirective?: boolean;
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
   const voFlowMode: VoiceoverFlowMode = options.voFlowMode ?? 'nle_track';
+  const includeFlowAgentCollectionDirective =
+    options.includeFlowAgentCollectionDirective !== false;
   const roadmap = options.customRoadmap ?? resolveChronologicalSceneRoadmap(sceneNumber);
   const scene =
     options.customScene ?? SCREENPLAY_135_SCENES.find((s) => s.sceneNumber === sceneNumber);
@@ -727,7 +750,8 @@ export function compileSceneFlowPackage(
       veoExtendContinuationText,
     } = hydratedEntry;
     const padShot = String(cut.shotNumber).padStart(2, '0');
-    const shotId = `${sceneCode}_SHOT${padShot}`;
+    const shotId = `${sceneCode}_SH${padShot}`;
+    const legacyShotId = `${sceneCode}_SHOT${padShot}`;
     const dailyFilename = `${shotId}.mp4`;
 
     const characterIngredient = resolveCharacterIngredientForCut(cut, roadmap);
@@ -951,10 +975,12 @@ export function compileSceneFlowPackage(
         ? cut.shotPurpose.trim()
         : 'THEATRICAL_COVERAGE_BEAT';
 
+    const shotBubblesEntry =
+      options.shotBubblesByShotId?.[shotId] ?? options.shotBubblesByShotId?.[legacyShotId];
     const hasShotEdits = Boolean(
       options.shotBubbleDirtyByShotId?.[shotId] ||
-        (options.shotBubblesByShotId?.[shotId] &&
-          options.shotBubblesByShotId[shotId].length > 0),
+        options.shotBubbleDirtyByShotId?.[legacyShotId] ||
+        (shotBubblesEntry && shotBubblesEntry.length > 0),
     );
     const hasSceneEdits = Boolean(
       options.sceneBubbleDirtyByScene?.[sceneNumber] ||
@@ -965,7 +991,7 @@ export function compileSceneFlowPackage(
       cut.bubbles && cut.bubbles.length > 0
         ? cut.bubbles
         : hasShotEdits
-          ? options.shotBubblesByShotId?.[shotId]
+          ? shotBubblesEntry
           : undefined;
 
     let mergedSceneOverlayBubbles: PromptBubble[] | undefined;
@@ -1170,6 +1196,13 @@ export function compileSceneFlowPackage(
   const activeIngredientsUsed = Array.from(usedIngredientsMap.values());
   const sixShotBatches = computeSixShotBatchRanges(shots.length);
 
+  const flowAgentCollectionDirectiveLine = buildFlowAgentCollectionDirectiveLine({
+    sceneCode,
+    slugline: scene.slugline,
+    startShotNumber: 1,
+    endShotNumber: Math.max(1, shots.length),
+  });
+
   const partialPkgBase = {
     version: '2.0.0' as const,
     sceneNumber,
@@ -1195,6 +1228,8 @@ export function compileSceneFlowPackage(
     sceneBubbles,
     hasSceneBubbleEdits: Boolean(options.sceneBubbleDirtyByScene?.[sceneNumber]),
     sixShotBatches,
+    includeFlowAgentCollectionDirective,
+    flowAgentCollectionDirectiveLine,
     sceneSafetySummary: {
       totalShots: shots.length,
       safeShots,
@@ -1209,6 +1244,8 @@ export function compileSceneFlowPackage(
     stylePresetSpec.stylePromptClause,
     cameraLockSpec.cameraStandClause,
     isCustomProject,
+    undefined,
+    includeFlowAgentCollectionDirective,
   );
   const standaloneFlowQueueList = buildStandaloneSceneFlowQueueListInternal(partialPkgBase);
   const deduplicatedBlenderScenePacket =
@@ -1334,12 +1371,20 @@ export function exportSceneFlowJson(pkg: CompiledSceneFlowPackage): string {
 export function compileProjectSceneFlowPackage(
   project: ProjectPack,
   sceneNumber: number,
-  options: { flowMode?: FlowGenerationMode; voFlowMode?: VoiceoverFlowMode } = {},
+  options: {
+    flowMode?: FlowGenerationMode;
+    voFlowMode?: VoiceoverFlowMode;
+    includeFlowAgentCollectionDirective?: boolean;
+  } = {},
 ): CompiledSceneFlowPackage {
   const isGoldStandard =
     project.isBuiltInGoldStandard || project.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
   const hasBubbleCustomization = hasBubbleCustomizationForScene(project, sceneNumber);
   const voFlowMode = options.voFlowMode ?? project.voFlowMode ?? 'nle_track';
+  const includeFlowAgentCollectionDirective =
+    options.includeFlowAgentCollectionDirective ??
+    project.includeFlowAgentCollectionDirective ??
+    true;
 
   const projectSceneBubbles =
     project.scenePromptBubblesByScene?.[sceneNumber] ??
@@ -1355,6 +1400,7 @@ export function compileProjectSceneFlowPackage(
     return compileSceneFlowPackage(sceneNumber, {
       flowMode: options.flowMode,
       voFlowMode,
+      includeFlowAgentCollectionDirective,
       customFountainBeats: project.customFountainBeatsByScene[sceneNumber],
       customDirectorCuts: project.sceneShotOverrides[sceneNumber],
       sceneBubbles: projectSceneBubbles,
@@ -1377,6 +1423,7 @@ export function compileProjectSceneFlowPackage(
     return compileSceneFlowPackage(scene.sceneNumber, {
       flowMode: options.flowMode,
       voFlowMode,
+      includeFlowAgentCollectionDirective,
       customScene: hasBubbleCustomization ? scene : undefined,
       customRoadmap: hasBubbleCustomization ? roadmap : undefined,
       includeRoadmapIngredients: hasBubbleCustomization,
@@ -1400,6 +1447,7 @@ export function compileProjectSceneFlowPackage(
   return compileSceneFlowPackage(scene.sceneNumber, {
     flowMode: options.flowMode,
     voFlowMode,
+    includeFlowAgentCollectionDirective,
     customScene: scene,
     customRoadmap: roadmap,
     includeRoadmapIngredients: hasBubbleCustomization,
@@ -1608,8 +1656,11 @@ function buildDeduplicatedSceneFlowPacketInternal(
   cameraClause = 'locked 2D multiplane animation stand with level horizon and fixed prime lens',
   isCustomProject = false,
   batchRange?: SixShotBatchRange,
+  includeCollectionDirective?: boolean,
 ): string {
   const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
+  const shouldIncludeCollectionDirective =
+    includeCollectionDirective ?? pkg.includeFlowAgentCollectionDirective ?? true;
   const batchHeaderTag = batchRange
     ? ` — CONTINUITY ${batchRange.label.toUpperCase()} OF ${pkg.totalCuts} SHOTS`
     : ` — ALL ${pkg.totalCuts} SHOTS`;
@@ -1698,7 +1749,23 @@ function buildDeduplicatedSceneFlowPacketInternal(
     );
   }
 
-  return [...headerLines, '', ...shotDeltaLines].join('\n').trim();
+  const startNum = targetShots[0]?.shotNumber ?? batchRange?.startShotNumber ?? 1;
+  const endNum =
+    targetShots[targetShots.length - 1]?.shotNumber ??
+    batchRange?.endShotNumber ??
+    Math.max(1, pkg.totalCuts);
+  const footerLines = shouldIncludeCollectionDirective
+    ? [
+        buildFlowAgentCollectionDirectiveLine({
+          sceneCode: pkg.sceneCode,
+          slugline: pkg.slugline,
+          startShotNumber: startNum,
+          endShotNumber: endNum,
+        }),
+      ]
+    : [];
+
+  return [...headerLines, '', ...shotDeltaLines, ...footerLines].join('\n').trim();
 }
 
 function buildStandaloneSceneFlowQueueListInternal(
@@ -1768,7 +1835,7 @@ function buildDeduplicatedSceneBlenderPacketInternal(
       .filter((line) => !line.startsWith('[HIGGSFIELD'))
       .join('\n');
     shotLines.push(
-      `SHOT ${pad2} (${sh.shotId} · ${sh.editorialFrames24}f @ 24.000 fps · ${sh.lensMm} · ${sh.trackRole})`,
+      `SHOT ${pad2} (${sh.shotId} · ${sh.dailyFilename} · ${sh.editorialFrames24}f @ 24.000 fps · ${sh.lensMm} · ${sh.trackRole})`,
       rigCompact,
       camCompact,
       '',
@@ -1785,14 +1852,20 @@ function buildDeduplicatedSceneBlenderPacketInternal(
 export function compileDeduplicatedSceneFlowPacket(
   pkg: CompiledSceneFlowPackage,
   batchRange?: SixShotBatchRange,
+  options?: { includeFlowAgentCollectionDirective?: boolean },
 ): string {
-  if (!batchRange) return pkg.deduplicatedFlowScenePacket;
+  const resolvedDirectiveFlag =
+    options?.includeFlowAgentCollectionDirective ?? pkg.includeFlowAgentCollectionDirective ?? true;
+  if (!batchRange && resolvedDirectiveFlag === pkg.includeFlowAgentCollectionDirective) {
+    return pkg.deduplicatedFlowScenePacket;
+  }
   return buildDeduplicatedSceneFlowPacketInternal(
     pkg,
     undefined,
     undefined,
     false,
     batchRange,
+    resolvedDirectiveFlag,
   );
 }
 

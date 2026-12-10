@@ -20,7 +20,7 @@ import {
   findFilmDiscipline,
   matchFilmDisciplinesForScene,
 } from './bubbleCatalog';
-import { resolveActiveGeminiApiKey } from '../lib/studioSettingsStore';
+import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
   pyLiteral,
   sanitizeBlenderIdent,
@@ -1769,7 +1769,7 @@ ${charEntries.join(',\n')}
 ${shotsTuples.join(',\n')}
     ]
     for idx, (shot_id, shot_title, lens_mm, start_f, dur_f, rig_kind) in enumerate(shots):
-        scene.timeline_markers.new(f"{shot_id}_{rig_kind}", frame=start_f)
+        scene.timeline_markers.new(f"{shot_id}.mp4_{rig_kind}", frame=start_f)
         angle = math.radians(-22.0 + idx * 14.0)
         dist = 2.6
         bpy.ops.object.camera_add(
@@ -1842,30 +1842,11 @@ export async function polishBubbleDescriptionWithGemini(params: {
     }
   }
 
-  const keyInfo = params.apiKey
-    ? { apiKey: params.apiKey }
-    : resolveActiveGeminiApiKey();
-
-  if (!params.aiModelsEnabled || !keyInfo.apiKey) {
-    return {
-      bubble,
-      usedGemini: false,
-      message: !params.aiModelsEnabled
-        ? 'AI features are disabled in Studio Settings — working 100% offline.'
-        : 'No active Gemini API key configured — editing works 100% offline.',
-    };
-  }
-
-  try {
-    const { GoogleGenAI, Type } = await import('@google/genai');
-    const ai = new GoogleGenAI({
-      apiKey: keyInfo.apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-
-    const resp = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Refine this creative production bubble for "${params.projectTitle}" (${params.sceneContext}).
+  const aiResult = await craftAiCore.requests.generateText({
+    scopeKey: `bubble.polish.${bubble.id}`,
+    aiModelsEnabled: params.aiModelsEnabled,
+    apiKeyOverride: params.apiKey,
+    contents: `Refine this creative production bubble for "${params.projectTitle}" (${params.sceneContext}).
 Bubble Label: ${bubble.label} (${bubble.category})
 Prompt Authority Mode: ${bubble.authorityMode}
 Current 2D Prompt Clause: ${bubble.promptClause}
@@ -1876,20 +1857,27 @@ Rules:
 2. NEVER mention copyrighted film titles inside promptClause.
 3. Keep 2D paint vocabulary inside promptClause/artistDescription and 3D greybox/rig/camera vocabulary inside blenderClause.
 4. Keep promptClause concise (under 24 words) and artistDescription clear and plain-English.`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            promptClause: { type: Type.STRING },
-            artistDescription: { type: Type.STRING },
-            blenderClause: { type: Type.STRING },
-          },
-        },
+    responseMimeType: 'application/json',
+    responseSchema: {
+      type: Type.OBJECT,
+      properties: {
+        promptClause: { type: Type.STRING },
+        artistDescription: { type: Type.STRING },
+        blenderClause: { type: Type.STRING },
       },
-    });
+    },
+  });
 
-    const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
+  if (!aiResult.ok) {
+    return {
+      bubble,
+      usedGemini: false,
+      message: aiResult.reason ?? 'Unable to reach Gemini right now — kept your bubble text unchanged.',
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(aiResult.text || '{}') as {
       promptClause?: string;
       artistDescription?: string;
       blenderClause?: string;
@@ -1917,7 +1905,7 @@ Rules:
     return {
       bubble,
       usedGemini: false,
-      message: 'Unable to reach Gemini right now — kept your bubble text unchanged.',
+      message: 'Unable to parse Gemini response — kept your bubble text unchanged.',
     };
   }
 }

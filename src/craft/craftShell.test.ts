@@ -55,10 +55,10 @@ import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
 describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
-  it('registers all 47 dotted commands including sidebar/rail, Blender 3D previz, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(47);
+  it('registers all 52 dotted commands including Google Flow Workspace Setup, sidebar/rail, Blender 3D previz, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(52);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(47);
+    expect(uniqueIds.size).toBe(52);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
@@ -197,6 +197,8 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(sidebarMatches.some((c) => c.id === 'view.collapseRailToIcons')).toBe(true);
     const stressAuditMatches = searchCraftCommands('135 stress audit');
     expect(stressAuditMatches.some((c) => c.id === 'app.stressTestAudit')).toBe(true);
+    const flowWorkspaceMatches = searchCraftCommands('flow workspace voice lock');
+    expect(flowWorkspaceMatches.some((c) => c.id === 'flow.openWorkspaceSetup')).toBe(true);
   });
 
   it('parses ?host=parent, ?chrome=none|notitlebar|nofiletab, and executes commands + quit.prepare via window.flowcraft API', async () => {
@@ -254,7 +256,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       },
     });
 
-    expect(api.commands().length).toBe(47);
+    expect(api.commands().length).toBe(52);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
@@ -309,18 +311,18 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     // Compact snapshot strips immutable 135-scene array in storage to prevent bloat
     expect(journal.entries[0].compactSnapshot.projects[0].scenes.length).toBe(0);
 
-    // Step 1: Mark SC001_SHOT01 rendered
+    // Step 1: Mark SC001_SH01 rendered
     const snap1: StudioWorkspaceSnapshot = {
       ...snap0,
       projects: [
         {
           ...baseGold,
-          completedShotIds: { SC001_SHOT01: true },
+          completedShotIds: { SC001_SH01: true },
         },
       ],
       savedAtIso: '2026-12-08T10:01:00.000Z',
     };
-    journal = pushHistorySnapshot(journal, snap1, { actionLabel: 'Marked SC001_SHOT01 Rendered' });
+    journal = pushHistorySnapshot(journal, snap1, { actionLabel: 'Marked SC001_SH01 Rendered' });
     expect(journal.entries.length).toBe(2);
     expect(journal.cursorIndex).toBe(1);
 
@@ -336,12 +338,12 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       projects: [
         {
           ...baseGold,
-          completedShotIds: { SC001_SHOT01: true, SC028_SHOT01: true },
+          completedShotIds: { SC001_SH01: true, SC028_SH01: true },
         },
       ],
       savedAtIso: '2026-12-08T10:02:00.000Z',
     };
-    journal = pushHistorySnapshot(journal, snap2, { actionLabel: 'Marked SC028_SHOT01 Rendered' });
+    journal = pushHistorySnapshot(journal, snap2, { actionLabel: 'Marked SC028_SH01 Rendered' });
     expect(journal.entries.length).toBe(3);
     expect(canUndoHistory(journal)).toBe(true);
 
@@ -350,7 +352,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     journal = undo1.journal;
     expect(journal.cursorIndex).toBe(1);
     expect(canRedoHistory(journal)).toBe(true);
-    expect(undo1.undoneEntry?.actionLabel).toBe('Marked SC028_SHOT01 Rendered');
+    expect(undo1.undoneEntry?.actionLabel).toBe('Marked SC028_SH01 Rendered');
     expect(undo1.restoredSnapshot?.selectedSceneNumber).toBe(1);
     expect(undo1.restoredSnapshot?.projects[0].scenes.length).toBe(135);
     expect(compileProjectFlowSummary(undo1.restoredSnapshot!.projects[0]).totalFilmCuts).toBe(1914);
@@ -375,7 +377,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       projects: [
         {
           ...baseGold,
-          completedShotIds: { SC005_SHOT02: true },
+          completedShotIds: { SC005_SH02: true },
         },
       ],
     };

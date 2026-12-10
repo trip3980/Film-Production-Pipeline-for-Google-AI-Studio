@@ -156,7 +156,7 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                   },
                   {
                     step: '03. Generate 15s 720p Dailies in Google Flow (Omni Flash 1.2)',
-                    body: 'Copy individual 5-slot shot prompts (each strictly capped at <= 3 @Ingredients, 1.0x real-time motion, and quote-free AUDIO) or click Copy Entire Scene as One Prompt. Save each rendered 15-second MP4 using its exact SC###_SHOT##.mp4 daily filename.',
+                    body: 'Copy individual 5-slot shot prompts (each strictly capped at <= 3 @Ingredients, 1.0x real-time motion, and quote-free AUDIO) or click Copy Scene Flow Packet. Save or batch-rename each rendered 15-second MP4 using its exact SC###_SH##.mp4 daily filename.',
                     actionLabel: 'Copy Combined Scene Prompt',
                     cmd: 'scene.copyCombinedPrompt' as CraftCommandId,
                   },
@@ -305,7 +305,7 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                     overwrites, <span className="font-mono">commitRevisedScreenplayToProject</span>{' '}
                     aligns scenes by Normalized Slugline + Content Fingerprint. Inserting a brand-new
                     Scene 2 shifts old Scene 3 cleanly to Scene 4 while remapping{' '}
-                    <span className="font-mono">SC003_SHOT## → SC004_SHOT##</span> completion
+                    <span className="font-mono">SC003_SH## → SC004_SH##</span> completion
                     checkmarks, custom shot overrides, and @Ingredient roadmaps untouched.
                   </p>
                 </div>

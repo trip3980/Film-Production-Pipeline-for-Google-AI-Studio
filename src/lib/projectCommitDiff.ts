@@ -11,6 +11,7 @@ import {
   chunkScenesForEnrichment,
 } from './projectOnboarder';
 import type { TheatricalCutDescriptor } from './shotDecisionEngine';
+import { craftAiCore, Type } from '../craft/craftAiCore';
 import { resolveActiveGeminiApiKey } from './studioSettingsStore';
 import {
   type CustomTriggerPropSpec,
@@ -168,7 +169,7 @@ function remapCompletedShotIds(
   oldToNewMap: Map<number, { newSceneNumber: number; status: 'unchanged' | 'modified' }>,
 ): Record<string, boolean> {
   const next: Record<string, boolean> = {};
-  const shotKeyRegex = /^SC(\d{3,})_SHOT(\d{2,})$/i;
+  const shotKeyRegex = /^SC(\d{3,})_(?:SH|SHOT)(\d{2,})$/i;
 
   for (const [shotId, isDone] of Object.entries(completedShotIds)) {
     if (!isDone) continue;
@@ -180,7 +181,7 @@ function remapCompletedShotIds(
     // Preserve completion checkmarks strictly on unchanged scenes (even when shifted!)
     if (mapped && mapped.status === 'unchanged') {
       const padNew = String(mapped.newSceneNumber).padStart(3, '0');
-      next[`SC${padNew}_SHOT${shotNumPad}`] = true;
+      next[`SC${padNew}_SH${shotNumPad}`] = true;
     }
   }
   return next;
@@ -634,11 +635,6 @@ export async function commitRevisedScreenplayToProject(params: {
     if (!runBatch) {
       const { apiKey } = resolveActiveGeminiApiKey();
       if (apiKey) {
-        const { GoogleGenAI, Type } = await import('@google/genai');
-        const ai = new GoogleGenAI({
-          apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-        });
         const knownChars = updatedProject.characterManifest
           .map((c) => `${c.handle} (${c.label})`)
           .join(', ');
@@ -656,39 +652,38 @@ export async function commitRevisedScreenplayToProject(params: {
             stagingActionBeat: s.stagingActionBeat,
             dialogueLine: s.dialogueLine,
           }));
-          const resp = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+          const resp = await craftAiCore.requests.generateText({
+            scopeKey: `projectCommitDiff.refine.${updatedProject.projectId}.${batchScenes[0]?.sceneNumber ?? 0}`,
+            apiKeyOverride: apiKey,
             contents: `Refine ONLY these ${batchScenes.length} modified/inserted screenplay scenes after a Git-diff script commit.
 Available Character @Handles: ${knownChars || 'Auto'}
 Available Scene @Handles: ${knownRooms || 'Auto'}
 Changed Scenes JSON: ${JSON.stringify(compact)}`,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  scenes: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        sceneNumber: { type: Type.INTEGER },
-                        scenePacingMode: { type: Type.STRING },
-                        activeCharacterHandles: {
-                          type: Type.ARRAY,
-                          items: { type: Type.STRING },
-                        },
-                        primarySceneHandle: { type: Type.STRING },
-                        heroPropTriggers: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              keyword: { type: Type.STRING },
-                              propHandle: { type: Type.STRING },
-                              propLabel: { type: Type.STRING },
-                              visualDescriptor: { type: Type.STRING },
-                            },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                scenes: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      sceneNumber: { type: Type.INTEGER },
+                      scenePacingMode: { type: Type.STRING },
+                      activeCharacterHandles: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      primarySceneHandle: { type: Type.STRING },
+                      heroPropTriggers: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            keyword: { type: Type.STRING },
+                            propHandle: { type: Type.STRING },
+                            propLabel: { type: Type.STRING },
+                            visualDescriptor: { type: Type.STRING },
                           },
                         },
                       },
@@ -698,7 +693,10 @@ Changed Scenes JSON: ${JSON.stringify(compact)}`,
               },
             },
           });
-          const parsed = JSON.parse((resp.text ?? '{"scenes":[]}').trim()) as {
+          if (!resp.ok) {
+            throw new Error(resp.reason ?? 'Targeted Gemini commit batch failed.');
+          }
+          const parsed = JSON.parse(resp.text || '{"scenes":[]}') as {
             scenes?: GeminiSceneRefinementItem[];
           };
           return Array.isArray(parsed.scenes) ? parsed.scenes : [];

@@ -24,3 +24,5 @@ venv/
 *.tmp.*
 renders/
 production_drive/
+*.tsbuildinfo
+

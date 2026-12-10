@@ -992,7 +992,7 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
     const tb2 = cut.timedBeats[2]?.instruction ?? 'Hold composed resting stillness through frame 360.';
     const dur = snapToFrame24(DURATIONS_BY_CUT[cut.cutId] ?? 5.0);
 
-    const cutId = `SC001_SHOT${String(shotNumber).padStart(2, '0')}`;
+    const cutId = `SC001_SH${String(shotNumber).padStart(2, '0')}`;
     const isLip = cut.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && Boolean(cut.spokenLine);
     const resolvedDeliveryType: DialogueDeliveryType = isVo
       ? 'voiceover_vo'
@@ -3129,7 +3129,7 @@ export function decomposeSceneWith12Triggers(
 
   return drafts.map((draft, idx) => {
     const shotNumber = idx + 1;
-    const cutId = `SC${pad3}_SHOT${String(shotNumber).padStart(2, '0')}`;
+    const cutId = `SC${pad3}_SH${String(shotNumber).padStart(2, '0')}`;
     const resolvedDeliveryType: DialogueDeliveryType =
       draft.deliveryType ??
       (draft.speechMode === SpeechMode.OFFSCREEN_VOICEOVER &&

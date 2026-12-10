@@ -232,3 +232,113 @@ export function parseJsonSafe<T = unknown>(rawJson: string): T {
   const parsed: unknown = JSON.parse(rawJson);
   return stripDangerousJsonKeys(parsed) as T;
 }
+
+const ALLOWED_FLOW_IMAGE_PLATE_MIMES = new Set<string>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
+/**
+ * Validates that an image file intended as a Google Flow Reference Image Plate
+ * uses one of Flow's accepted raster formats (`image/png`, `image/jpeg`, `image/webp`)
+ * and rejects `.svg`, `.html`, `.xml`, or executable extensions.
+ */
+export function isAllowedFlowImagePlateFile(file: {
+  name: string;
+  type?: string;
+}): boolean {
+  const mime = (file.type ?? '').trim().toLowerCase();
+  const lowerName = (file.name ?? '').trim().toLowerCase();
+  const hasAllowedExt = /\.(?:png|jpe?g|webp)$/i.test(lowerName);
+  if (!hasAllowedExt) {
+    return false;
+  }
+  if (!mime) {
+    return true;
+  }
+  return ALLOWED_FLOW_IMAGE_PLATE_MIMES.has(mime);
+}
+
+/**
+ * Formats canonical 1:1 Google Flow / NLE clip identifiers (`SC<NNN>_SH<NN>`, e.g. `SC001_SH01`).
+ */
+export function formatCanonicalShotId(
+  sceneNumberOrCode: number | string,
+  shotNumber: number,
+): string {
+  const sceneCode =
+    typeof sceneNumberOrCode === 'number'
+      ? `SC${String(Math.max(1, Math.trunc(sceneNumberOrCode))).padStart(3, '0')}`
+      : /^SC\d+$/i.test(sceneNumberOrCode.trim())
+        ? sceneNumberOrCode.trim().toUpperCase()
+        : `SC${String(Math.max(1, Number.parseInt(sceneNumberOrCode, 10) || 1)).padStart(3, '0')}`;
+  const padShot = String(Math.max(1, Math.trunc(shotNumber))).padStart(2, '0');
+  return `${sceneCode}_SH${padShot}`;
+}
+
+/**
+ * Normalizes both canonical `SC001_SH01` and legacy `SC001_SHOT01` clip keys to `SC001_SH01`
+ * so saved workspace checkpoints and custom overrides migrate losslessly.
+ */
+export function normalizeCanonicalShotId(rawShotId: string): string {
+  const trimmed = String(rawShotId ?? '').trim();
+  const match = /^SC(\d{3,})_(?:SH|SHOT)(\d{2,})$/i.exec(trimmed);
+  if (!match) {
+    return trimmed;
+  }
+  return `SC${match[1]}_SH${match[2]}`;
+}
+
+/**
+ * Migrates any `Record<shotId, V>` map from legacy `SC001_SHOT01` keys to canonical `SC001_SH01` keys.
+ */
+export function migrateShotIdRecordKeys<V>(
+  record: Record<string, V> | undefined,
+): Record<string, V> {
+  if (!record || typeof record !== 'object') {
+    return {};
+  }
+  const out: Record<string, V> = {};
+  for (const [key, val] of Object.entries(record)) {
+    const normalizedKey = normalizeCanonicalShotId(key);
+    if (!(normalizedKey in out) || normalizedKey === key) {
+      out[normalizedKey] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Produces a POSIX forward-slash media URI for `xmeml` v4, `FCPXML` v1.10, and `OTIO` (`./SC001_SH01.mp4`
+ * by default so any downloaded dailies folder or Google Drive Stream directory relinks cross-OS without
+ * machine-specific user paths, or `file://localhost/<posixBase>/<filename>` if a base folder is supplied).
+ */
+export function normalizePosixMediaUri(
+  dailyFilename: string,
+  optionalPosixBaseFolder?: string,
+): string {
+  const baseLeaf =
+    String(dailyFilename ?? '')
+      .trim()
+      .replace(/\\/g, '/')
+      .split('/')
+      .filter(Boolean)
+      .pop() ?? '';
+  const canonicalLeaf = baseLeaf.replace(
+    /^SC(\d{3,})_(?:SH|SHOT)(\d{2,})(?=\.|$)/i,
+    (_m, sc, sh) => `SC${sc}_SH${sh}`,
+  );
+  const cleanFile = sanitizeFileName(canonicalLeaf, 'SC001_SH01.mp4');
+  const rawBase = (optionalPosixBaseFolder ?? '').trim();
+  if (!rawBase) {
+    return `./${cleanFile}`;
+  }
+  const posixBase = rawBase
+    .replace(/\\/g, '/')
+    .replace(/\/+$/g, '')
+    .replace(/^([A-Za-z]):\//, '/$1:/');
+  const withLeadingSlash = posixBase.startsWith('/') ? posixBase : `/${posixBase}`;
+  return `file://localhost${withLeadingSlash}/${encodeURI(cleanFile)}`;
+}
+

@@ -11,21 +11,20 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 // Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host & interchange capabilities
-// (`craft-aaf`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-keymap`, `craft-menu`, `craft-mesh`,
-// `craft-quit`, `craft-settings`, `craft-timeline`, `craft-ui`, `craft-update`, `craft-web-api`, `craft-web-host`).
+// (`craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-mesh`, `craft-platform`,
+// `craft-quit`, `craft-settings`, `craft-timeline`, `craft-update`, `craft-web-api`, `craft-web-host`).
 #[allow(unused_imports)]
 use {
     craft_aaf as _,
+    craft_ai_core as _,
     craft_atomic as _,
     craft_dialogs as _,
     craft_flags as _,
-    craft_keymap as _,
-    craft_menu as _,
     craft_mesh as _,
+    craft_platform as _,
     craft_quit as _,
     craft_settings as _,
     craft_timeline as _,
-    craft_ui as _,
     craft_update as _,
     craft_web_api as _,
     craft_web_host as _,

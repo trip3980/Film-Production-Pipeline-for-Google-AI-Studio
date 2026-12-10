@@ -68,7 +68,8 @@ export interface CraftUiInspectSnapshot {
     | 'add_shot'
     | 'ref_sheet_prompt'
     | 'fountain_scene'
-    | 'stress_test_audit';
+    | 'stress_test_audit'
+    | 'flow_workspace_setup';
   settingsLoadStatus: CraftSettingsLoadStatus;
 }
 

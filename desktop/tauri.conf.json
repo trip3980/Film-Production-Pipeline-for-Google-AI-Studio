@@ -21,14 +21,14 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' blob: data:; img-src 'self' blob: data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://generativelanguage.googleapis.com https://api.github.com;"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "app", "appimage", "nsis"],
+    "targets": ["nsis", "msi", "dmg", "app", "appimage", "deb"],
     "category": "Video",
-    "shortDescription": "135-Scene Feature Film Google Flow Prompt, @Ingredient & Premiere 24fps XML Studio",
-    "longDescription": "Offline-capable multi-project Feature Film Google Flow Prompt, @Ingredient Reference Sheet Slicer, and Premiere Pro 24fps XML Studio powered by storytold/craft-libs."
+    "shortDescription": "135-Scene Feature Film Google Flow Prompt, @Ingredient & Cross-Suite 24fps Editorial Studio",
+    "longDescription": "Offline-capable multi-project Feature Film Google Flow Prompt, @Ingredient Image Plate Slicer, and Adobe/Apple/ArtCraft 24fps Editorial Studio powered by storytold/craft-libs."
   }
 }

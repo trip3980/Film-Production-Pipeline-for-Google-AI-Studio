@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+import { craftAiCore, Type } from '../craft/craftAiCore';
 import { resolveActiveGeminiApiKey } from './studioSettingsStore';
 
 const NEUTRAL_PLATE_HEX = '#FAF5E8';
@@ -3358,48 +3358,43 @@ export async function autoFillCharacterBubblesFromSeed(
   const { apiKey } = resolveActiveGeminiApiKey();
   if (options?.aiModelsEnabled !== false && apiKey && seedNote.trim().length > 0) {
     try {
-      const { GoogleGenAI, Type } = await import('@google/genai');
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const resp = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const resp = await craftAiCore.requests.generateText({
+        scopeKey: 'refSheet.autoFillCharacter',
+        aiModelsEnabled: options?.aiModelsEnabled ?? true,
+        apiKeyOverride: apiKey,
         contents: `Populate structured reference-sheet bubbles for "${project.projectTitle}" (${getVisualStylePresetSpec(project.visualStylePreset).shortTag}).
 Director Seed Note: ${seedNote}
 Current Subject Name: ${draft.characterName} (${draft.subjectType})
 Linked Scenes: ${compressSceneRanges(draft.sceneNumbers)}
 Rules: If subject is an animal or pet, choose archetype "turnaround_2x2_faces", "ten_pose_behavior_sheet", or "nocturnal_closeup_study" and NEVER include human clothing or human arm/wrist turnarounds. Keep all visual cues concise and #FAF5E8 clean.`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              subjectType: { type: Type.STRING },
-              characterName: { type: Type.STRING },
-              identitySummary: { type: Type.STRING },
-              whyRoles: { type: Type.ARRAY, items: { type: Type.STRING } },
-              looks: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    label: { type: Type.STRING },
-                    archetype: { type: Type.STRING },
-                    visualDescriptor: { type: Type.STRING },
-                    expressions: { type: Type.ARRAY, items: { type: Type.STRING } },
-                    negativeSurfaceLock: { type: Type.STRING },
-                    isNocturnalCounterpart: { type: Type.BOOLEAN },
-                  },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            subjectType: { type: Type.STRING },
+            characterName: { type: Type.STRING },
+            identitySummary: { type: Type.STRING },
+            whyRoles: { type: Type.ARRAY, items: { type: Type.STRING } },
+            looks: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  label: { type: Type.STRING },
+                  archetype: { type: Type.STRING },
+                  visualDescriptor: { type: Type.STRING },
+                  expressions: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  negativeSurfaceLock: { type: Type.STRING },
+                  isNocturnalCounterpart: { type: Type.BOOLEAN },
                 },
               },
             },
           },
         },
       });
+      if (!resp.ok) throw new Error(resp.reason ?? 'AI unavailable');
 
-      const parsed = JSON.parse((resp.text ?? '{}').trim()) as {
+      const parsed = JSON.parse(resp.text || '{}') as {
         subjectType?: string;
         characterName?: string;
         identitySummary?: string;
@@ -3543,33 +3538,29 @@ export async function autoFillSceneBubblesFromSeed(
   const { apiKey } = resolveActiveGeminiApiKey();
   if (options?.aiModelsEnabled !== false && apiKey && seed.length > 0) {
     try {
-      const { GoogleGenAI, Type } = await import('@google/genai');
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const resp = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const resp = await craftAiCore.requests.generateText({
+        scopeKey: 'refSheet.autoFillScene',
+        aiModelsEnabled: options?.aiModelsEnabled ?? true,
+        apiKeyOverride: apiKey,
         contents: `Populate character-free 360-wall architectural bubbles for location "${draft.locationName}" in "${project.projectTitle}" (${styleSpec.shortTag}).
 Director Seed: ${seed}
 Scenes: ${compressSceneRanges(draft.sceneNumbers)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              architecturalLightingNotes: { type: Type.STRING },
-              foregroundAnchor: { type: Type.STRING },
-              backgroundAnchor: { type: Type.STRING },
-              north0: { type: Type.STRING },
-              east90: { type: Type.STRING },
-              south180: { type: Type.STRING },
-              west270: { type: Type.STRING },
-            },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            architecturalLightingNotes: { type: Type.STRING },
+            foregroundAnchor: { type: Type.STRING },
+            backgroundAnchor: { type: Type.STRING },
+            north0: { type: Type.STRING },
+            east90: { type: Type.STRING },
+            south180: { type: Type.STRING },
+            west270: { type: Type.STRING },
           },
         },
       });
-      const parsed = JSON.parse((resp.text ?? '{}').trim()) as Record<string, string>;
+      if (!resp.ok) throw new Error(resp.reason ?? 'AI unavailable');
+      const parsed = JSON.parse(resp.text || '{}') as Record<string, string>;
       const merged: SceneBubbleDraftState = {
         ...deterministic,
         architecturalLightingNotes:
@@ -3984,17 +3975,13 @@ export async function enrichReferenceSheetDynamicPromptWithGemini(
     if (!apiKey) {
       return basePackage;
     }
-    const { GoogleGenAI } = await import('@google/genai');
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
     generator = async (promptDraft: string) => {
-      const resp = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const resp = await craftAiCore.requests.generateText({
+        scopeKey: `refSheet.enrich.${basePackage.targetKey}`,
+        apiKeyOverride: apiKey,
         contents: `Enrich this ${basePackage.kind === 'character' ? 'Character Turnaround & Prop' : 'Scene, 360-Wall, Chair-Free POV & Prop'} production brief for "${project.projectTitle}" (${basePackage.targetTitle}) with concrete visual continuity notes while keeping every look_id, scene range, #FAF5E8 plate rule, and section heading intact. Output ONLY the enriched markdown dynamic brief (do NOT output any Python or HTML code):\n\n${promptDraft}`,
       });
-      return (resp.text ?? '').trim();
+      return resp.ok ? resp.text : '';
     };
   }
 

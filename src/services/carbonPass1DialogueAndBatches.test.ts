@@ -125,7 +125,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
       flowMode: 'VEO_31_8S_EXTEND',
     });
     expect(sc001Veo.totalCuts).toBe(17);
-    const shot12 = sc001Veo.shots.find((sh) => sh.shotId === 'SC001_SHOT12');
+    const shot12 = sc001Veo.shots.find((sh) => sh.shotId === 'SC001_SH12');
     expect(shot12).toBeDefined();
     expect(shot12?.veoExtend7sPrompt ?? '').toContain('finishes speaking naturally at 1.0x pace');
   });
@@ -138,9 +138,9 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     const editedPack = {
       ...basePack,
       shotDialogueByShotId: {
-        SC001_SHOT02: [
+        SC001_SH02: [
           {
-            id: 'SC001_SHOT02_CUSTOM_LONG',
+            id: 'SC001_SH02_CUSTOM_LONG',
             speaker: 'Freddie',
             speakerHandle: '@Freddie_July_01' as const,
             parenthetical: 'earnestly',
@@ -150,7 +150,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
         ],
       },
       shotDialogueDirtyByShotId: {
-        SC001_SHOT02: true,
+        SC001_SH02: true,
       },
     };
 
@@ -217,7 +217,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     const osPack = {
       ...basePack,
       shotDialogueByShotId: {
-        SC001_SHOT01: [
+        SC001_SH01: [
           {
             id: 'OS_TEST',
             speaker: 'Esperanza',
@@ -228,7 +228,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
           },
         ],
       },
-      shotDialogueDirtyByShotId: { SC001_SHOT01: true },
+      shotDialogueDirtyByShotId: { SC001_SH01: true },
     };
     const osPkg = compileProjectSceneFlowPackage(osPack, 1);
     const osShot = osPkg.shots[0];
@@ -281,23 +281,23 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     const fullFlowPacket = compileDeduplicatedSceneFlowPacket(sc001);
     const masterHeaderMatches = fullFlowPacket.match(/MASTER CONTINUITY LOCK/g) ?? [];
     expect(masterHeaderMatches).toHaveLength(1);
-    expect(fullFlowPacket).toContain('SHOT 01 (SC001_SHOT01');
-    expect(fullFlowPacket).toContain('SHOT 17 (SC001_SHOT17');
+    expect(fullFlowPacket).toContain('SHOT 01 (SC001_SH01');
+    expect(fullFlowPacket).toContain('SHOT 17 (SC001_SH17');
 
     const batch2Flow = compileDeduplicatedSceneFlowPacket(sc001, sc001.sixShotBatches[1]);
     expect(batch2Flow).toContain('BATCH 2 (7–12)');
-    expect(batch2Flow).toContain('SHOT 07 (SC001_SHOT07');
-    expect(batch2Flow).toContain('SHOT 12 (SC001_SHOT12');
-    expect(batch2Flow).not.toContain('SHOT 06 (SC001_SHOT06');
-    expect(batch2Flow).not.toContain('SHOT 13 (SC001_SHOT13');
+    expect(batch2Flow).toContain('SHOT 07 (SC001_SH07');
+    expect(batch2Flow).toContain('SHOT 12 (SC001_SH12');
+    expect(batch2Flow).not.toContain('SHOT 06 (SC001_SH06');
+    expect(batch2Flow).not.toContain('SHOT 13 (SC001_SH13');
 
     const fullBlenderPacket = compileDeduplicatedSceneBlenderPacket(sc001);
     const blenderMasterMatches =
       fullBlenderPacket.match(/MASTER 3D ROOM SHELL, PROPS & LIGHTS/g) ?? [];
     expect(blenderMasterMatches).toHaveLength(1);
     const batch1Blender = compileDeduplicatedSceneBlenderPacket(sc001, sc001.sixShotBatches[0]);
-    expect(batch1Blender).toContain('SHOT 01 (SC001_SHOT01');
-    expect(batch1Blender).toContain('SHOT 06 (SC001_SHOT06');
-    expect(batch1Blender).not.toContain('SHOT 07 (SC001_SHOT07');
+    expect(batch1Blender).toContain('SHOT 01 (SC001_SH01');
+    expect(batch1Blender).toContain('SHOT 06 (SC001_SH06');
+    expect(batch1Blender).not.toContain('SHOT 07 (SC001_SH07');
   });
 });

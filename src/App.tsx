@@ -10,6 +10,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sliders,
 } from 'lucide-react';
 import { CraftActionsPalette } from './craft/CraftActionsPalette';
 import { CraftBackstage, type CraftBackstageSection } from './craft/CraftBackstage';
@@ -136,6 +137,7 @@ import type { BubbleEditScope } from './components/bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './components/bubbles/CascadingBubbleBar';
 import { FlowShotCard } from './components/FlowShotCard';
 import { FountainImportModal } from './components/FountainImportModal';
+import { GoogleFlowWorkspaceModal } from './components/GoogleFlowWorkspaceModal';
 import { NewProjectModal, type ProjectModalTab } from './components/NewProjectModal';
 import { ReferenceSheetPromptModal } from './components/ReferenceSheetPromptModal';
 import { RenderSafetyStatusPill } from './components/RenderSafetyStatusPill';
@@ -144,7 +146,12 @@ import { SceneBreakdownBoard } from './components/SceneBreakdownBoard';
 import type { NavigatorSceneRow } from './components/SceneNavigatorSidebar';
 import { StressTestAuditModal } from './components/StressTestAuditModal';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
-import { copyTextSafe, downloadBlobSafe, parseJsonSafe } from './utils/exportSafe';
+import {
+  copyTextSafe,
+  downloadBlobSafe,
+  normalizeCanonicalShotId,
+  parseJsonSafe,
+} from './utils/exportSafe';
 
 const LEGACY_COMPLETED_SHOTS_KEY = 'open_reel_flow_v2_completed_shots';
 
@@ -191,8 +198,8 @@ function readLegacyCompletedShotsOnce(): Record<string, boolean> {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const safeMap: Record<string, boolean> = {};
     for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (/^SC\d{3}_SHOT\d{2,3}$/.test(key) && val === true) {
-        safeMap[key] = true;
+      if (/^SC\d{3}_(?:SH|SHOT)\d{2,3}$/.test(key) && val === true) {
+        safeMap[normalizeCanonicalShotId(key)] = true;
       }
     }
     return safeMap;
@@ -288,6 +295,7 @@ export function App(): React.ReactElement {
   const [isSaveSlotsModalOpen, setIsSaveSlotsModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [isStressTestModalOpen, setIsStressTestModalOpen] = useState<boolean>(false);
+  const [isFlowWorkspaceModalOpen, setIsFlowWorkspaceModalOpen] = useState<boolean>(false);
   const packImportInputRef = useRef<HTMLInputElement | null>(null);
   const globalIngredientsInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -663,7 +671,8 @@ export function App(): React.ReactElement {
     refPromptModalState.isOpen ||
     isSaveSlotsModalOpen ||
     isSettingsModalOpen ||
-    isStressTestModalOpen;
+    isStressTestModalOpen ||
+    isFlowWorkspaceModalOpen;
 
   // Close all modals helper (Escape key & modal transitions)
   const closeAllStudioModals = () => {
@@ -678,6 +687,7 @@ export function App(): React.ReactElement {
     setIsSaveSlotsModalOpen(false);
     setIsSettingsModalOpen(false);
     setIsStressTestModalOpen(false);
+    setIsFlowWorkspaceModalOpen(false);
   };
 
   const allRoadmaps = useMemo(() => {
@@ -707,12 +717,23 @@ export function App(): React.ReactElement {
     activeProject.scenes.find((s) => s.sceneNumber === clampedSelectedSceneNumber) ??
     activeProject.scenes[0];
 
+  const includeFlowAgentCollectionDirective =
+    activeProject.includeFlowAgentCollectionDirective ??
+    craftSettings.flow_editorial.includeFlowAgentCollectionDirective ??
+    true;
+
   const activeScenePackage = useMemo(
     () =>
       compileProjectSceneFlowPackage(activeProject, clampedSelectedSceneNumber, {
         flowMode,
+        includeFlowAgentCollectionDirective,
       }),
-    [activeProject, clampedSelectedSceneNumber, flowMode],
+    [
+      activeProject,
+      clampedSelectedSceneNumber,
+      flowMode,
+      includeFlowAgentCollectionDirective,
+    ],
   );
 
   const activeSceneSafetyAudit = useMemo(
@@ -744,8 +765,10 @@ export function App(): React.ReactElement {
       const cutCount = globalSummary.cutCountByScene[scene.sceneNumber] ?? 0;
       let completedCount = 0;
       for (let i = 1; i <= cutCount; i += 1) {
-        const sid = `SC${pad3}_SHOT${String(i).padStart(2, '0')}`;
-        if (completedShotIds[sid]) {
+        const padShot = String(i).padStart(2, '0');
+        const sid = `SC${pad3}_SH${padShot}`;
+        const legacySid = `SC${pad3}_SHOT${padShot}`;
+        if (completedShotIds[sid] || completedShotIds[legacySid]) {
           completedCount += 1;
         }
       }
@@ -914,6 +937,25 @@ export function App(): React.ReactElement {
         voFlowMode: nextMode,
       }),
     );
+  };
+
+  const handleToggleFlowCollectionDirective = (enabled: boolean) => {
+    updateActiveProject(
+      enabled
+        ? 'Enabled Flow Agent Auto-Rename & Collection Step'
+        : 'Disabled Flow Agent Auto-Rename & Collection Step',
+      (proj) => ({
+        ...proj,
+        includeFlowAgentCollectionDirective: enabled,
+      }),
+    );
+    void handleUpdateCraftSettings({
+      ...craftSettings,
+      flow_editorial: {
+        ...craftSettings.flow_editorial,
+        includeFlowAgentCollectionDirective: enabled,
+      },
+    });
   };
 
   const handleSaveShotDialogueLines = (shotId: string, lines: ShotDialogueLine[]) => {
@@ -1375,6 +1417,7 @@ export function App(): React.ReactElement {
     const allPackages = activeProject.scenes.map((s) =>
       compileProjectSceneFlowPackage(activeProject, s.sceneNumber, {
         flowMode,
+        includeFlowAgentCollectionDirective,
       }),
     );
     const slug = activeProject.projectTitle.replace(/[^A-Za-z0-9_-]+/g, '_');
@@ -1642,9 +1685,27 @@ export function App(): React.ReactElement {
         break;
       }
       case 'scene.copyCombinedPrompt':
+      case 'scene.copyFlowPacket':
         void handleCopyEntireSceneAsOnePrompt();
         break;
+      case 'scene.copyFlowBatch': {
+        const requestedBatchIdx =
+          typeof args?.batchIndex === 'number' && Number.isFinite(args.batchIndex)
+            ? Math.max(1, Math.round(args.batchIndex))
+            : 1;
+        const targetBatch =
+          activeScenePackage.sixShotBatches.find((b) => b.batchIndex === requestedBatchIdx) ??
+          activeScenePackage.sixShotBatches[0] ?? {
+            batchIndex: 1,
+            startShotNumber: 1,
+            endShotNumber: Math.max(1, activeScenePackage.shots.length),
+            label: `Batch 1 (1–${Math.max(1, activeScenePackage.shots.length)})`,
+          };
+        void handleCopyFlowSixShotBatch(targetBatch);
+        break;
+      }
       case 'scene.copyAllBlender':
+      case 'scene.copyBlenderPacket':
         void handleCopyAllSceneBlenderPrompts();
         break;
       case 'scene.downloadBlenderPy':
@@ -1669,6 +1730,15 @@ export function App(): React.ReactElement {
           'application/json;charset=utf-8',
           hostFlags,
         );
+        break;
+      case 'shot.toggleVoMode': {
+        const currentVoMode: VoiceoverFlowMode = activeProject.voFlowMode ?? 'nle_track';
+        handleSetVoFlowMode(currentVoMode === 'nle_track' ? 'scratch_flow' : 'nle_track');
+        break;
+      }
+      case 'flow.openWorkspaceSetup':
+        closeAllStudioModals();
+        setIsFlowWorkspaceModalOpen(true);
         break;
       case 'ingredients.upload': {
         closeAllStudioModals();
@@ -1804,7 +1874,9 @@ export function App(): React.ReactElement {
                         ? 'fountain_scene'
                         : isStressTestModalOpen
                           ? 'stress_test_audit'
-                          : 'none';
+                          : isFlowWorkspaceModalOpen
+                            ? 'flow_workspace_setup'
+                            : 'none';
 
     return mountFlowCraftWebApiOnWindow({
       hostFlags,
@@ -2606,6 +2678,19 @@ export function App(): React.ReactElement {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    data-testid="open-flow-workspace-setup-btn"
+                    onClick={() => {
+                      closeAllStudioModals();
+                      setIsFlowWorkspaceModalOpen(true);
+                    }}
+                    title="Open Google Flow Workspace Setup (Agent Memory, Characters Shared Voice Lock, Library @Filenames & In-Flow Custom Tool)"
+                    className="inline-flex h-7 items-center gap-1 px-2 text-xs font-medium text-sky-200 hover:text-white bg-[#182235] border border-[#2d81ff]/45 hover:bg-[#1f2d47] rounded-[3px] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Sliders aria-hidden="true" className="w-3.5 h-3.5 text-[#60a5fa]" />
+                    <span>Flow Setup &amp; Voice Lock</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       setRefPromptModalState({ isOpen: true, mode: 'character' })
                     }
@@ -2897,6 +2982,16 @@ export function App(): React.ReactElement {
           setSelectedSceneNumber(sceneNum);
           setShotSearchQuery('');
         }}
+      />
+
+      <GoogleFlowWorkspaceModal
+        isOpen={isFlowWorkspaceModalOpen}
+        project={activeProject}
+        activeScenePackage={activeScenePackage}
+        flowMode={flowMode}
+        includeFlowAgentCollectionDirective={includeFlowAgentCollectionDirective}
+        onToggleFlowAgentCollectionDirective={handleToggleFlowCollectionDirective}
+        onClose={() => setIsFlowWorkspaceModalOpen(false)}
       />
 
       <SaveSlotsModal

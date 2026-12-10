@@ -2,17 +2,25 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: "Archivo", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 :root {
-  --st-panel: #101014;
-  --st-bg: #121316;
-  --st-raised: #1e1f22;
+  --craft-surface-canvas: #121316;
+  --craft-surface-panel: #101014;
+  --craft-surface-raised: #1e1f22;
+  --craft-border-hairline: rgba(255, 255, 255, 0.15);
+  --craft-radius-control: 3px;
+  --craft-radius-popover: 6px;
+  --craft-accent-primary: #2d81ff;
+
+  --st-panel: var(--craft-surface-panel);
+  --st-bg: var(--craft-surface-canvas);
+  --st-raised: var(--craft-surface-raised);
   --st-border: #252830;
-  --st-accent: #2d81ff;
+  --st-accent: var(--craft-accent-primary);
   --st-chrome-h: 38px;
 }
 
@@ -20,9 +28,10 @@
   html {
     color-scheme: dark;
     font-family: var(--font-sans);
+    font-size: 16px;
     color: #f1f5f9;
-    background-color: var(--st-bg);
-    letter-spacing: 0.005em;
+    background-color: var(--craft-surface-canvas);
+    letter-spacing: 0.004em;
     scroll-behavior: smooth;
     scrollbar-color: #334155 #101014;
   }

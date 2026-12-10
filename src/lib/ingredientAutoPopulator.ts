@@ -13,6 +13,7 @@ import {
   getDefaultIngredientBlobDriver,
   resolveActiveGeminiApiKey,
 } from './studioSettingsStore';
+import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
   type CustomTriggerPropSpec,
   type ProjectCharacterManifestEntry,
@@ -20,6 +21,7 @@ import {
   type ProjectSceneSheetManifestEntry,
   getVisualStylePresetSpec,
 } from '../types/projectPack';
+import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 
 export interface SceneBreakdownHeaderMeta {
   sceneNumber: number;
@@ -525,13 +527,9 @@ async function extractCandidatesFromSingleFile(params: {
   signal?: AbortSignal;
 }): Promise<ExtractedRawIngredientCandidate[]> {
   const { file, project, renderScale, signal } = params;
-  const lowerName = file.name.toLowerCase();
 
-  // Direct `.png` / `.jpg` / `.jpeg` / `.webp` standalone plate
-  if (
-    file.type.startsWith('image/') ||
-    /\.(?:png|jpe?g|webp)$/i.test(lowerName)
-  ) {
+  // Direct `.png` / `.jpg` / `.jpeg` / `.webp` standalone plate (rejects `.svg` / non-plate image MIME types)
+  if (isAllowedFlowImagePlateFile(file)) {
     const stem = file.name.replace(/\.[a-z0-9]{2,4}$/i, '');
     const stemNorm = stem.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -1059,8 +1057,8 @@ export async function ingestSingleOrBatchIngredients(params: {
     (f) =>
       f.size <= 150 * 1024 * 1024 &&
       (f.type === 'application/pdf' ||
-        f.type.startsWith('image/') ||
-        /\.(?:pdf|png|jpe?g|webp)$/i.test(f.name)),
+        /\.pdf$/i.test(f.name) ||
+        isAllowedFlowImagePlateFile(f)),
   );
 
   if (validFiles.length === 0) {
@@ -1111,14 +1109,6 @@ export async function ingestSingleOrBatchIngredients(params: {
 
   if (allowAiModels && unmappedCandidates.length > 0 && apiKey && !signal?.aborted) {
     try {
-      const { GoogleGenAI, Type } = await import('@google/genai');
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
-        },
-      });
-
       const compactScenes = project.scenes.slice(0, 135).map((s) => ({
         n: s.sceneNumber,
         slug: s.slugline,
@@ -1131,26 +1121,27 @@ export async function ingestSingleOrBatchIngredients(params: {
         label: c.label,
       }));
 
-      const resp = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const resp = await craftAiCore.requests.generateText({
+        scopeKey: `ingredientAutoPopulator.autoWire.${project.projectId}`,
+        aiModelsEnabled: allowAiModels,
+        apiKeyOverride: apiKey,
+        externalSignal: signal,
         contents: `Match each uploaded production reference sheet to the exact scene numbers where that character look, location plate, or prop appears.
 Project Scenes: ${JSON.stringify(compactScenes)}
 Uploaded Sheets: ${JSON.stringify(compactUnmapped)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              bindings: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    sceneNumbers: {
-                      type: Type.ARRAY,
-                      items: { type: Type.INTEGER },
-                    },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            bindings: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  sceneNumbers: {
+                    type: Type.ARRAY,
+                    items: { type: Type.INTEGER },
                   },
                 },
               },
@@ -1158,8 +1149,11 @@ Uploaded Sheets: ${JSON.stringify(compactUnmapped)}`,
           },
         },
       });
+      if (!resp.ok) {
+        throw new Error(resp.reason ?? 'Gemini auto-wire skipped.');
+      }
 
-      const parsed = JSON.parse((resp.text ?? '{"bindings":[]}').trim()) as {
+      const parsed = JSON.parse(resp.text || '{"bindings":[]}') as {
         bindings?: Array<{ id?: string; sceneNumbers?: number[] }>;
       };
       for (const b of parsed.bindings ?? []) {

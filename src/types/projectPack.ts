@@ -296,6 +296,7 @@ export interface ProjectPack {
   voFlowMode?: VoiceoverFlowMode;
   shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
   shotDialogueDirtyByShotId?: Record<string, boolean>;
+  includeFlowAgentCollectionDirective?: boolean;
 }
 
 export function manifestCharacterToIngredient(

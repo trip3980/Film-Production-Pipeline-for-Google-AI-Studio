@@ -42,11 +42,16 @@ export type CraftCommandId =
   | 'scene.next'
   | 'scene.search'
   | 'scene.copyCombinedPrompt'
+  | 'scene.copyFlowPacket'
+  | 'scene.copyFlowBatch'
   | 'scene.copyAllBlender'
+  | 'scene.copyBlenderPacket'
   | 'scene.downloadBlenderPy'
   | 'scene.addShot'
   | 'scene.exportMarkdown'
   | 'scene.exportJson'
+  | 'shot.toggleVoMode'
+  | 'flow.openWorkspaceSetup'
   | 'ingredients.upload'
   | 'ingredients.charPromptCode'
   | 'ingredients.scenePromptCode'
@@ -267,9 +272,23 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     id: 'scene.copyCombinedPrompt',
     category: 'Scene',
     title: 'Copy Entire Scene as One Prompt',
-    description: 'Copy the complete numbered whole-scene Google Flow prompt packet to clipboard.',
+    description: 'Copy the deduplicated One-Per-Scene Master Continuity Lock + Lean Shot Deltas packet to clipboard.',
     chordSpec: { chord: 'Alt+Shift+C' },
     keywords: ['copy', 'combined', 'whole', 'scene', 'prompt', 'flow'],
+  },
+  {
+    id: 'scene.copyFlowPacket',
+    category: 'Scene',
+    title: 'Copy Scene Flow Packet (Master + Lean Deltas)',
+    description: 'Copy the deduplicated Google Flow Agent Master + Lean Shot Deltas packet for the active scene.',
+    keywords: ['copy', 'flow', 'packet', 'master', 'deltas', 'collection'],
+  },
+  {
+    id: 'scene.copyFlowBatch',
+    category: 'Scene',
+    title: 'Copy 6-Shot Flow Continuity Batch',
+    description: 'Copy a 6-shot Google Flow continuity batch (Batch 1 or args.batchIndex) with Auto-Collection rename step.',
+    keywords: ['copy', 'flow', 'batch', '6-shot', 'continuity'],
   },
   {
     id: 'scene.copyAllBlender',
@@ -277,6 +296,13 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     title: 'Copy All Scene Blender + Higgsfield Prompts',
     description: 'Copy all Blender greybox & Higgsfield 3D Previz prompts for the active scene.',
     keywords: ['copy', 'blender', 'higgsfield', '3d', 'previz', 'scene'],
+  },
+  {
+    id: 'scene.copyBlenderPacket',
+    category: 'Scene',
+    title: 'Copy Scene Blender + Higgsfield 3D Packet',
+    description: 'Copy deduplicated Master 3D Room Shell + Lean 24fps Rig & Higgsfield Camera Deltas.',
+    keywords: ['copy', 'blender', 'packet', 'higgsfield', '3d', 'deltas'],
   },
   {
     id: 'scene.downloadBlenderPy',
@@ -310,12 +336,27 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     keywords: ['json', 'data', 'package', 'export', 'scene', 'spreadsheet'],
   },
   {
+    id: 'shot.toggleVoMode',
+    category: 'Scene',
+    title: 'Toggle Voiceover Mode (NLE Track / Scratch Flow V.O.)',
+    description: 'Switch between NLE V.O. Track (Silent Onscreen Lips) and Speak Scratch V.O. in Google Flow.',
+    keywords: ['voiceover', 'vo', 'toggle', 'nle', 'scratch', 'lips'],
+  },
+  {
+    id: 'flow.openWorkspaceSetup',
+    category: 'Ingredients',
+    title: 'Google Flow Workspace Setup (Memory, Voice Lock & Tools)…',
+    description: 'Open 4-tab Google Flow Agent Memory, Characters Shared Voice Lock, Library @Filenames / Auto-Collections, and Custom Tool Builder.',
+    chordSpec: { chord: 'Alt+G' },
+    keywords: ['google', 'flow', 'workspace', 'setup', 'memory', 'voice', 'lock', 'characters', 'library', 'collections', 'tools'],
+  },
+  {
     id: 'ingredients.upload',
     category: 'Ingredients',
-    title: 'Add Ingredients (Single or Batch .pdf / .png / .jpg)',
-    description: 'Open the sequential low-memory reference sheet picker to auto-crop and hot-swap plates.',
+    title: 'Add Ingredients (Single or Batch .png / .jpg / .webp)',
+    description: 'Open the reference image plate picker to auto-crop and hot-swap .png / .jpg / .webp plates.',
     chordSpec: { chord: 'Alt+I' },
-    keywords: ['upload', 'ingredients', 'pdf', 'png', 'reference', 'batch'],
+    keywords: ['upload', 'ingredients', 'png', 'jpg', 'webp', 'reference', 'batch'],
   },
   {
     id: 'ingredients.charPromptCode',
@@ -612,6 +653,7 @@ export function matchKeyboardEventToCraftCommand(
     if (lower === 'h') return 'edit.history';
     if (lower === 'd') return 'app.downloadsUpdates';
     if (lower === 'a') return 'scene.addShot';
+    if (lower === 'g') return 'flow.openWorkspaceSetup';
     if (lower === 'i') return 'ingredients.upload';
     if (lower === '1') return 'ingredients.charPromptCode';
     if (lower === '2') return 'ingredients.scenePromptCode';

@@ -177,7 +177,7 @@ describe('v2.2.0 Multi-Project, Ingredients Hub, Git-Diff Commits, Static PDF Co
 
     const premiereXml = buildScenePremiereDailiesXml(sc1After);
     const padLast = String(initialCount + 1).padStart(2, '0');
-    expect(premiereXml).toContain(`SC001_SHOT${padLast}.mp4`);
+    expect(premiereXml).toContain(`SC001_SH${padLast}.mp4`);
   });
 
   it('4. builds SceneBreakdownBoard view model, parses Page-1 Reference Index Tables, and hot-swaps ingredients without duplicates', () => {
@@ -370,14 +370,15 @@ Every lens remembers what the eye tries to hurry past.`;
     const preservedSc4Overrides = diff.updatedProject.sceneShotOverrides[4];
     expect(preservedSc4Overrides).toBeDefined();
     expect(preservedSc4Overrides.length).toBe(customSc3Cuts.length);
-    expect(preservedSc4Overrides[0].cutId).toBe('SC004_SHOT01');
+    expect(preservedSc4Overrides[0].cutId).toBe('SC004_SH01');
     expect(
       preservedSc4Overrides.some((c) => c.title === 'Director Custom Lantern Hold'),
     ).toBe(true);
 
-    // Completion checkmarks on unchanged Scene 3 MUST remap to SC004_SHOT01 & SC004_SHOT02, while modified Scene 2 clears stale completion
-    expect(diff.updatedProject.completedShotIds.SC004_SHOT01).toBe(true);
-    expect(diff.updatedProject.completedShotIds.SC004_SHOT02).toBe(true);
+    // Completion checkmarks on unchanged Scene 3 MUST remap & normalize to SC004_SH01 & SC004_SH02, while modified Scene 2 clears stale completion
+    expect(diff.updatedProject.completedShotIds.SC004_SH01).toBe(true);
+    expect(diff.updatedProject.completedShotIds.SC004_SH02).toBe(true);
+    expect(diff.updatedProject.completedShotIds.SC003_SH01).toBeUndefined();
     expect(diff.updatedProject.completedShotIds.SC003_SHOT01).toBeUndefined();
   });
 

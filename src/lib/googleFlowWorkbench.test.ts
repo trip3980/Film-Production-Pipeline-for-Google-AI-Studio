@@ -430,7 +430,7 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       expect(xml).toContain('<ntsc>FALSE</ntsc>');
       expect(xml).toContain('<width>3840</width>');
       expect(xml).toContain('<height>2160</height>');
-      expect(xml).toContain(`<pathurl>./${pkg.sceneCode}_SHOT01.mp4</pathurl>`);
+      expect(xml).toContain(`<pathurl>./${pkg.sceneCode}_SH01.mp4</pathurl>`);
       expect(xml).toContain('<duration>360</duration>');
       // Ensure zero raw unescaped ampersands
       expect(/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml)).toBe(false);
@@ -446,8 +446,8 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       compileSceneFlowPackage(2),
     ]);
     expect(sampleMaster).toContain('<sequence id="ALL_SCENES_Master_Assembly_24fps">');
-    expect(sampleMaster).toContain('./SC001_SHOT01.mp4');
-    expect(sampleMaster).toContain('./SC002_SHOT01.mp4');
+    expect(sampleMaster).toContain('./SC001_SH01.mp4');
+    expect(sampleMaster).toContain('./SC002_SH01.mp4');
   });
 
   it('Gate 5: auto-crops central #FAF5E8 cel artwork from synthetic PDF sheet buffers and builds valid PKZIP archives', () => {
@@ -528,7 +528,7 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       roadmap: basePkg.roadmap,
     });
     expect(cuts.length).toBe(initialCount + 1);
-    expect(cuts[1].cutId).toBe('SC002_SHOT02');
+    expect(cuts[1].cutId).toBe('SC002_SH02');
     expect(cuts[1].closedMouthOnVoiceover).toBe(true);
 
     // 2. Split Shot 02 into Part A and Part B
@@ -553,10 +553,10 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       roadmap: basePkg.roadmap,
     });
 
-    // 5. Move & Delete operations keep sequential SC002_SHOT01..NN numbering
+    // 5. Move & Delete operations keep sequential SC002_SH01..NN numbering
     cuts = moveDirectorShot(2, cuts, 1, 'DOWN');
-    expect(cuts[0].cutId).toBe('SC002_SHOT01');
-    expect(cuts[2].cutId).toBe('SC002_SHOT03');
+    expect(cuts[0].cutId).toBe('SC002_SH01');
+    expect(cuts[2].cutId).toBe('SC002_SH03');
     cuts = deleteDirectorShot(2, cuts, 2);
     expect(cuts.length).toBe(initialCount + 1);
 

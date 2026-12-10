@@ -1,4 +1,4 @@
-name: Build Portable Desktop Releases (Rust / Tauri + storytold/craft-libs)
+name: Release Desktop Binaries (Windows, macOS & Linux — storytold/craft-libs)
 
 on:
   push:
@@ -11,27 +11,24 @@ permissions:
 
 jobs:
   verify-web-studio:
-    name: Test, Typecheck & Build Vite Studio Core
+    name: Typecheck, Test & Build Vite Frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
+          cache: 'npm'
 
-      - name: Install clean web dependencies
-        run: '[ -f package-lock.json ] && npm ci || npm install'
-
-      - name: Run full Vitest suite & strict TypeScript check
+      - name: Install dependencies & verify gates
         run: |
+          npm ci
           npm run typecheck
           npm test
-
-      - name: Verify portable Vite static bundle build (base ./)
-        run: npm run build
+          npm run build
 
   package-craft-desktop:
     name: Package ${{ matrix.label }}
@@ -41,40 +38,55 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            label: Windows Portable (.exe)
-            artifact_name: Google-Flow-Studio-Windows-Portable
+            label: Windows x64 (.exe / .msi)
+            rust_target: x86_64-pc-windows-msvc
+            artifact_name: Google-Flow-Studio-Windows-x64
           - os: macos-latest
-            label: macOS (.app / .dmg / .zip)
-            artifact_name: Google-Flow-Studio-macOS
-          - os: ubuntu-latest
-            label: Linux Portable (.AppImage)
-            artifact_name: Google-Flow-Studio-Linux-AppImage
+            label: macOS Apple Silicon (.app / .dmg)
+            rust_target: aarch64-apple-darwin
+            artifact_name: Google-Flow-Studio-macOS-arm64
+          - os: macos-latest
+            label: macOS Intel (.app / .dmg)
+            rust_target: x86_64-apple-darwin
+            artifact_name: Google-Flow-Studio-macOS-x64
+          - os: ubuntu-22.04
+            label: Linux x64 (.AppImage / .deb)
+            rust_target: x86_64-unknown-linux-gnu
+            artifact_name: Google-Flow-Studio-Linux-x64
 
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux WebKitGTK & AppImage system libraries
-        if: matrix.os == 'ubuntu-latest'
+      - name: Install Linux WebKitGTK 4.1 & packaging libraries
+        if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            file \
-            libssl-dev \
-            libgtk-3-dev
+            xdg-utils
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
+          cache: 'npm'
 
-      - name: Setup stable Rust toolchain for desktop/ (storytold/craft-libs)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust 1.95+ toolchain (edition 2024 for storytold/craft-libs)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.95.0'
+          targets: ${{ matrix.rust_target }}
 
       - name: Cache Cargo registry & desktop/target
         uses: swatinem/rust-cache@v2
@@ -83,31 +95,47 @@ jobs:
 
       - name: Build portable Vite frontend bundle (dist/)
         run: |
-          [ -f package-lock.json ] && npm ci || npm install
+          npm ci
           npm run build
 
       - name: Compile native Rust/Tauri craft-libs Desktop Host & OS bundles
         shell: bash
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          npx --yes @tauri-apps/cli@^2.2.0 build --config desktop/tauri.conf.json
+          npx --yes @tauri-apps/cli@^2.2.0 build --target "${{ matrix.rust_target }}" --config desktop/tauri.conf.json
           mkdir -p release-desktop
+          TARGET_DIR="desktop/target/${{ matrix.rust_target }}/release"
 
           cp NOTICE ATTRIBUTION.md SKILLS.md public/release-manifest.json release-desktop/
 
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            cp desktop/target/release/google-flow-film-studio-desktop.exe \
+            cp "${TARGET_DIR}/google-flow-film-studio-desktop.exe" \
               "release-desktop/Google-Flow-Film-Studio-${VERSION}-Windows-Portable.exe"
+            find "${TARGET_DIR}/bundle/nsis" -name "*.exe" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Windows-Setup.exe" \; || true
+            find "${TARGET_DIR}/bundle/msi" -name "*.msi" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Windows-x64.msi" \; || true
             printf "portable=1\n" > release-desktop/portable.flag
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
-            find desktop/target/release/bundle/dmg -name "*.dmg" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS.dmg" \;
-            if [ -d "desktop/target/release/bundle/macos/Google Flow Film Studio.app" ]; then
-              ditto -c -k --sequesterRsrc --keepParent \
-                "desktop/target/release/bundle/macos/Google Flow Film Studio.app" \
-                "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-App.zip"
+            ARCH_SUFFIX="arm64"
+            if [ "${{ matrix.rust_target }}" = "x86_64-apple-darwin" ]; then
+              ARCH_SUFFIX="x64"
             fi
-          elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            find desktop/target/release/bundle/appimage -name "*.AppImage" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Linux-x64.AppImage" \;
+            find "${TARGET_DIR}/bundle/dmg" -name "*.dmg" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-${ARCH_SUFFIX}.dmg" \;
+            if [ "${ARCH_SUFFIX}" = "arm64" ] && [ -f "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-arm64.dmg" ]; then
+              cp "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-arm64.dmg" \
+                "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS.dmg"
+            fi
+            if [ -d "${TARGET_DIR}/bundle/macos/Google Flow Film Studio.app" ]; then
+              ditto -c -k --sequesterRsrc --keepParent \
+                "${TARGET_DIR}/bundle/macos/Google Flow Film Studio.app" \
+                "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-${ARCH_SUFFIX}-App.zip"
+              if [ "${ARCH_SUFFIX}" = "arm64" ]; then
+                cp "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-arm64-App.zip" \
+                  "release-desktop/Google-Flow-Film-Studio-${VERSION}-macOS-App.zip"
+              fi
+            fi
+          elif [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
+            find "${TARGET_DIR}/bundle/appimage" -name "*.AppImage" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Linux-x64.AppImage" \;
+            find "${TARGET_DIR}/bundle/deb" -name "*.deb" -exec cp {} "release-desktop/Google-Flow-Film-Studio-${VERSION}-Linux-amd64.deb" \; || true
             chmod +x release-desktop/*.AppImage || true
           fi
 
@@ -118,7 +146,7 @@ jobs:
             const crypto = require("crypto");
             const dir = "release-desktop";
             for (const f of fs.readdirSync(dir)) {
-              if (/\.(exe|dmg|zip|AppImage)$/i.test(f)) {
+              if (/\.(exe|msi|dmg|zip|AppImage|deb)$/i.test(f)) {
                 const full = path.join(dir, f);
                 const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
                 fs.writeFileSync(`${full}.sha256`, `${hash}  ${f}\n`, "utf8");
@@ -126,15 +154,17 @@ jobs:
             }
           '
 
-      - name: Upload workflow portable binary artifact
+      - name: Upload workflow binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
           path: |
             release-desktop/*.exe
+            release-desktop/*.msi
             release-desktop/*.dmg
             release-desktop/*.zip
             release-desktop/*.AppImage
+            release-desktop/*.deb
             release-desktop/*.sha256
             release-desktop/portable.flag
             release-desktop/release-manifest.json
@@ -143,16 +173,18 @@ jobs:
             release-desktop/SKILLS.md
           if-no-files-found: error
 
-      - name: Attach portable desktop binaries & SHA-256 checksums to GitHub Release (on v* tag)
+      - name: Attach desktop binaries & SHA-256 checksums to GitHub Release (on v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
             release-desktop/*.exe
+            release-desktop/*.msi
             release-desktop/*.dmg
             release-desktop/*.zip
             release-desktop/*.AppImage
+            release-desktop/*.deb
             release-desktop/*.sha256
 
   publish-craft-update-manifest:
@@ -171,7 +203,7 @@ jobs:
           pattern: Google-Flow-Studio-*
           merge-multiple: true
 
-      - name: Generate signed latest.json craft-update manifest
+      - name: Generate SHA-256 latest.json craft-update manifest
         run: |
           node -e '
             const fs = require("fs");

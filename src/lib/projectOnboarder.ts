@@ -30,6 +30,7 @@ import {
   manifestCharacterToIngredient,
   manifestSceneSheetToIngredient,
 } from '../types/projectPack';
+import { craftAiCore, Type } from '../craft/craftAiCore';
 import { resolveActiveGeminiApiKey } from './studioSettingsStore';
 
 export const DEFAULT_GOLD_STANDARD_PROJECT_ID = 'the-me-inside-of-me';
@@ -1547,16 +1548,6 @@ export async function refineProjectPackWithGemini(
       };
     }
 
-    const { GoogleGenAI, Type } = await import('@google/genai');
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
     const knownCharHandles = pack.characterManifest.map((c) => `${c.handle} (${c.label})`).join(', ');
     const knownSceneHandles = pack.sceneSheetManifest
       .filter((s) => s.kind === 'scene')
@@ -1573,42 +1564,41 @@ export async function refineProjectPackWithGemini(
         dialogueLine: s.dialogueLine,
       }));
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await craftAiCore.requests.generateText({
+        scopeKey: `projectOnboarder.refine.${pack.projectId}.${batchScenes[0]?.sceneNumber ?? 0}`,
+        apiKeyOverride: apiKey,
         contents: `Refine this batch of ${batchScenes.length} screenplay scenes for Google Flow 15-second 2D/cinema production.
 Available Character @Handles: ${knownCharHandles || 'Auto'}
 Available Scene @Handles: ${knownSceneHandles || 'Auto'}
 Scenes Batch JSON:
 ${JSON.stringify(compactBatch)}`,
-        config: {
-          systemInstruction:
-            'You are a theatrical continuity supervisor modeled on a 135-scene feature pipeline. For each scene in the batch, classify scenePacingMode (STANDARD_DIALOGUE, CONTEMPLATIVE_HOLD, CRISIS_MONTAGE, or SPREE_MONTAGE), pick matching chronological activeCharacterHandles and primarySceneHandle, and identify up to 2 concrete physical heroPropTriggers ("Say Dog, See Dog" tactile objects explicitly mentioned in the scene). Keep descriptions concise and natural.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              scenes: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    sceneNumber: { type: Type.INTEGER },
-                    scenePacingMode: { type: Type.STRING },
-                    activeCharacterHandles: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    primarySceneHandle: { type: Type.STRING },
-                    heroPropTriggers: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          keyword: { type: Type.STRING },
-                          propHandle: { type: Type.STRING },
-                          propLabel: { type: Type.STRING },
-                          visualDescriptor: { type: Type.STRING },
-                        },
+        systemInstruction:
+          'You are a theatrical continuity supervisor modeled on a 135-scene feature pipeline. For each scene in the batch, classify scenePacingMode (STANDARD_DIALOGUE, CONTEMPLATIVE_HOLD, CRISIS_MONTAGE, or SPREE_MONTAGE), pick matching chronological activeCharacterHandles and primarySceneHandle, and identify up to 2 concrete physical heroPropTriggers ("Say Dog, See Dog" tactile objects explicitly mentioned in the scene). Keep descriptions concise and natural.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            scenes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneNumber: { type: Type.INTEGER },
+                  scenePacingMode: { type: Type.STRING },
+                  activeCharacterHandles: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  primarySceneHandle: { type: Type.STRING },
+                  heroPropTriggers: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        keyword: { type: Type.STRING },
+                        propHandle: { type: Type.STRING },
+                        propLabel: { type: Type.STRING },
+                        visualDescriptor: { type: Type.STRING },
                       },
                     },
                   },
@@ -1618,8 +1608,11 @@ ${JSON.stringify(compactBatch)}`,
           },
         },
       });
+      if (!response.ok) {
+        throw new Error(response.reason ?? 'Gemini batch refinement failed.');
+      }
 
-      const parsed = JSON.parse((response.text ?? '{"scenes":[]}').trim()) as {
+      const parsed = JSON.parse(response.text || '{"scenes":[]}') as {
         scenes?: GeminiSceneRefinementItem[];
       };
       return Array.isArray(parsed.scenes) ? parsed.scenes : [];

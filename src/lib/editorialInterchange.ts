@@ -11,7 +11,7 @@
 
 import type { CompiledFlowShot, CompiledSceneFlowPackage } from './googleFlowCompiler';
 import { SpeechMode } from './pipelineRules';
-import { escapeXml } from '../utils/exportSafe';
+import { escapeXml, normalizePosixMediaUri } from '../utils/exportSafe';
 import {
   formatFcpxmlRationalTime24,
   formatSceneStartTimecode24Exact,
@@ -163,7 +163,7 @@ export function buildEditorialCompositionModel(params: {
       inFrame: shot.inFrame24,
       outFrame: shot.outFrame24,
       dailyTotalFrames: shot.dailyTotalFrames24,
-      relativeMediaUrl: `./${shot.dailyFilename}`,
+      relativeMediaUrl: normalizePosixMediaUri(shot.dailyFilename),
       fileId: `file-${shot.shotId.toLowerCase()}-${idx + 1}`,
       videoClipItemId: `vclip-${shot.shotId.toLowerCase()}-${idx + 1}`,
       audioClipItemId: `aclip-${shot.shotId.toLowerCase()}-${idx + 1}`,
@@ -519,7 +519,7 @@ export function exportCompositionToAvidAle(model: EditorialCompositionModel): st
     const startTc = frames24ToSmpteTimecode(ev.inFrame);
     const endTc = frames24ToSmpteTimecode(ev.outFrame);
     const durTc = frames24ToSmpteTimecode(ev.durationFrames);
-    const takeMatch = /SHOT(\d+)/i.exec(ev.shot.shotId);
+    const takeMatch = /(?:SH|SHOT)(\d+)/i.exec(ev.shot.shotId);
     const takeNum = takeMatch ? takeMatch[1] : String(ev.index + 1).padStart(2, '0');
     const sceneMatch = /^(SC\d+)/i.exec(ev.shot.shotId);
     const sceneCode = sceneMatch ? sceneMatch[1] : model.sceneLabel;

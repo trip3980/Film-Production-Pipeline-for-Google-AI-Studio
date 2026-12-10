@@ -6,7 +6,12 @@ import {
 } from './projectOnboarder';
 import { compileProjectFlowSummary } from './googleFlowCompiler';
 import type { ProjectPack } from '../types/projectPack';
-import { parseJsonSafe, stripSensitiveExportKeys } from '../utils/exportSafe';
+import {
+  migrateShotIdRecordKeys,
+  normalizeCanonicalShotId,
+  parseJsonSafe,
+  stripSensitiveExportKeys,
+} from '../utils/exportSafe';
 
 export const SAVE_SLOT_DB_NAME = 'google_flow_film_studio_v2_2';
 export const SAVE_SLOT_DB_VERSION = 2;
@@ -281,59 +286,160 @@ export function getDefaultSaveSlotDriver(): SaveSlotStorageDriver {
   return defaultDriverInstance;
 }
 
+export interface WorkspaceLoadReport {
+  migratedLegacyShotKeysCount: number;
+  repairedProjectSections: string[];
+  preservedUnknownProjectsCount: number;
+  warnings: string[];
+}
+
+function migrateSceneOverridesShotIds(
+  overrides: ProjectPack['sceneShotOverrides'] | undefined,
+  counter: { count: number },
+): ProjectPack['sceneShotOverrides'] {
+  if (!overrides || typeof overrides !== 'object') {
+    return {};
+  }
+  const next: ProjectPack['sceneShotOverrides'] = {};
+  for (const [sceneKey, cuts] of Object.entries(overrides)) {
+    const sceneNum = Number(sceneKey);
+    if (!Number.isInteger(sceneNum) || !Array.isArray(cuts)) continue;
+    next[sceneNum] = cuts.map((cut) => {
+      if (!cut || typeof cut !== 'object') return cut;
+      const normId = normalizeCanonicalShotId(cut.cutId ?? '');
+      if (normId && normId !== cut.cutId) {
+        counter.count += 1;
+      }
+      return {
+        ...cut,
+        cutId: normId || cut.cutId,
+      };
+    });
+  }
+  return next;
+}
+
+function countAndMigrateShotMap<V>(
+  record: Record<string, V> | undefined,
+  counter: { count: number },
+): Record<string, V> {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return {};
+  }
+  for (const k of Object.keys(record)) {
+    if (normalizeCanonicalShotId(k) !== k) {
+      counter.count += 1;
+    }
+  }
+  return migrateShotIdRecordKeys(record);
+}
+
 /**
- * Rehydrates the built-in Gold-Standard *The Me Inside of Me* 135-scene bible on load
- * so save files stay compact and canonical scenes never drift, while keeping 100% of
- * user custom shots, `.fountain` imports, and completion checkmarks intact.
+ * Lenient section-by-section wire decoder modeled on `craft-settings` / `craft-timeline`:
+ * - Rehydrates the built-in Gold-Standard *The Me Inside of Me* 135-scene bible on load,
+ * - Automatically migrates legacy `SC001_SHOT01` keys to canonical `SC001_SH01` across
+ *   `completedShotIds`, `sceneShotOverrides`, `shotPromptBubblesByShotId`, `shotBubbleDirtyByShotId`,
+ *   `shotDialogueByShotId`, and `shotDialogueDirtyByShotId`,
+ * - Isolates malformed optional sections (`customBubblePresets`, `bubbleConfigs`, `customTriggerProps`)
+ *   to safe defaults while recording non-blocking diagnostics in `WorkspaceLoadReport`.
  */
-export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[] {
+export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
+  projects: ProjectPack[];
+  report: WorkspaceLoadReport;
+} {
   const result: ProjectPack[] = [];
   let sawGoldStandard = false;
+  const migrationCounter = { count: 0 };
+  const repairedProjectSections: string[] = [];
+  const warnings: string[] = [];
 
-  for (const rawProj of projects) {
-    if (!rawProj || typeof rawProj !== 'object') continue;
+  for (const rawProj of Array.isArray(projects) ? projects : []) {
+    if (!rawProj || typeof rawProj !== 'object' || Array.isArray(rawProj)) {
+      warnings.push('Skipped non-object project entry in saved snapshot.');
+      continue;
+    }
     const isGold =
       rawProj.isBuiltInGoldStandard || rawProj.projectId === DEFAULT_GOLD_STANDARD_PROJECT_ID;
     if (isGold) {
       sawGoldStandard = true;
+      const safeOverrides = migrateSceneOverridesShotIds(
+        deepCloneJson(rawProj.sceneShotOverrides ?? {}),
+        migrationCounter,
+      );
+      const safeCompleted = countAndMigrateShotMap(
+        deepCloneJson(rawProj.completedShotIds ?? {}),
+        migrationCounter,
+      );
       const baseGold = buildDefaultGoldStandardProjectPack({
-        sceneShotOverrides: deepCloneJson(rawProj.sceneShotOverrides ?? {}),
-        customFountainBeatsByScene: deepCloneJson(rawProj.customFountainBeatsByScene ?? {}),
-        fountainNoticeByScene: deepCloneJson(rawProj.fountainNoticeByScene ?? {}),
-        completedShotIds: deepCloneJson(rawProj.completedShotIds ?? {}),
+        sceneShotOverrides: safeOverrides,
+        customFountainBeatsByScene:
+          rawProj.customFountainBeatsByScene && typeof rawProj.customFountainBeatsByScene === 'object'
+            ? deepCloneJson(rawProj.customFountainBeatsByScene)
+            : {},
+        fountainNoticeByScene:
+          rawProj.fountainNoticeByScene && typeof rawProj.fountainNoticeByScene === 'object'
+            ? deepCloneJson(rawProj.fountainNoticeByScene)
+            : {},
+        completedShotIds: safeCompleted,
         visualStylePreset: rawProj.visualStylePreset,
         cameraLockPreset: rawProj.cameraLockPreset,
       });
-      // Preserve any hot-swapped, bubble-edited, or user-added manifest/prop/scene deltas on Gold-Standard
-      if (rawProj.bubbleConfigs) {
+
+      if (rawProj.bubbleConfigs && typeof rawProj.bubbleConfigs === 'object' && !Array.isArray(rawProj.bubbleConfigs)) {
         baseGold.bubbleConfigs = deepCloneJson(rawProj.bubbleConfigs);
+      } else if (rawProj.bubbleConfigs !== undefined) {
+        repairedProjectSections.push(`${baseGold.projectId}:bubbleConfigs`);
       }
+
       if (rawProj.scenePromptBubblesByScene && typeof rawProj.scenePromptBubblesByScene === 'object') {
         baseGold.scenePromptBubblesByScene = deepCloneJson(rawProj.scenePromptBubblesByScene);
       }
       if (rawProj.shotPromptBubblesByShotId && typeof rawProj.shotPromptBubblesByShotId === 'object') {
-        baseGold.shotPromptBubblesByShotId = deepCloneJson(rawProj.shotPromptBubblesByShotId);
+        baseGold.shotPromptBubblesByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotPromptBubblesByShotId),
+          migrationCounter,
+        );
       }
-      if (Array.isArray(rawProj.customBubblePresets) && rawProj.customBubblePresets.length > 0) {
-        baseGold.customBubblePresets = deepCloneJson(rawProj.customBubblePresets);
+      if (Array.isArray(rawProj.customBubblePresets)) {
+        baseGold.customBubblePresets = deepCloneJson(
+          rawProj.customBubblePresets.filter(
+            (b) => b && typeof b === 'object' && typeof b.id === 'string' && typeof b.label === 'string',
+          ),
+        );
+      } else if (rawProj.customBubblePresets !== undefined) {
+        repairedProjectSections.push(`${baseGold.projectId}:customBubblePresets`);
       }
       if (rawProj.sceneBubbleDirtyByScene && typeof rawProj.sceneBubbleDirtyByScene === 'object') {
         baseGold.sceneBubbleDirtyByScene = deepCloneJson(rawProj.sceneBubbleDirtyByScene);
       }
       if (rawProj.shotBubbleDirtyByShotId && typeof rawProj.shotBubbleDirtyByShotId === 'object') {
-        baseGold.shotBubbleDirtyByShotId = deepCloneJson(rawProj.shotBubbleDirtyByShotId);
+        baseGold.shotBubbleDirtyByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotBubbleDirtyByShotId),
+          migrationCounter,
+        );
       }
       if (rawProj.voFlowMode === 'nle_track' || rawProj.voFlowMode === 'scratch_flow') {
         baseGold.voFlowMode = rawProj.voFlowMode;
       }
+      if (typeof rawProj.includeFlowAgentCollectionDirective === 'boolean') {
+        baseGold.includeFlowAgentCollectionDirective = rawProj.includeFlowAgentCollectionDirective;
+      }
       if (rawProj.shotDialogueByShotId && typeof rawProj.shotDialogueByShotId === 'object') {
-        baseGold.shotDialogueByShotId = deepCloneJson(rawProj.shotDialogueByShotId);
+        baseGold.shotDialogueByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotDialogueByShotId),
+          migrationCounter,
+        );
       }
       if (rawProj.shotDialogueDirtyByShotId && typeof rawProj.shotDialogueDirtyByShotId === 'object') {
-        baseGold.shotDialogueDirtyByShotId = deepCloneJson(rawProj.shotDialogueDirtyByShotId);
+        baseGold.shotDialogueDirtyByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotDialogueDirtyByShotId),
+          migrationCounter,
+        );
       }
       if (Array.isArray(rawProj.customTriggerProps) && rawProj.customTriggerProps.length > 0) {
         baseGold.customTriggerProps = deepCloneJson(rawProj.customTriggerProps);
+      } else if (rawProj.customTriggerProps !== undefined && !Array.isArray(rawProj.customTriggerProps)) {
+        repairedProjectSections.push(`${baseGold.projectId}:customTriggerProps`);
       }
       if (rawProj.charactersByKey && typeof rawProj.charactersByKey === 'object') {
         for (const [ck, cv] of Object.entries(rawProj.charactersByKey)) {
@@ -387,7 +493,52 @@ export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[
       Array.isArray(rawProj.scenes) &&
       rawProj.scenes.length > 0
     ) {
-      result.push(deepCloneJson(rawProj));
+      const clonedCustom = deepCloneJson(rawProj);
+      clonedCustom.completedShotIds = countAndMigrateShotMap(
+        clonedCustom.completedShotIds,
+        migrationCounter,
+      );
+      clonedCustom.sceneShotOverrides = migrateSceneOverridesShotIds(
+        clonedCustom.sceneShotOverrides,
+        migrationCounter,
+      );
+      if (clonedCustom.shotPromptBubblesByShotId) {
+        clonedCustom.shotPromptBubblesByShotId = countAndMigrateShotMap(
+          clonedCustom.shotPromptBubblesByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotBubbleDirtyByShotId) {
+        clonedCustom.shotBubbleDirtyByShotId = countAndMigrateShotMap(
+          clonedCustom.shotBubbleDirtyByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotDialogueByShotId) {
+        clonedCustom.shotDialogueByShotId = countAndMigrateShotMap(
+          clonedCustom.shotDialogueByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotDialogueDirtyByShotId) {
+        clonedCustom.shotDialogueDirtyByShotId = countAndMigrateShotMap(
+          clonedCustom.shotDialogueDirtyByShotId,
+          migrationCounter,
+        );
+      }
+      if (!Array.isArray(clonedCustom.customTriggerProps)) {
+        clonedCustom.customTriggerProps = [];
+        repairedProjectSections.push(`${clonedCustom.projectId}:customTriggerProps`);
+      }
+      if (clonedCustom.customBubblePresets !== undefined && !Array.isArray(clonedCustom.customBubblePresets)) {
+        clonedCustom.customBubblePresets = [];
+        repairedProjectSections.push(`${clonedCustom.projectId}:customBubblePresets`);
+      }
+      result.push(clonedCustom);
+    } else {
+      warnings.push(
+        `Skipped incomplete project entry '${String((rawProj as { projectId?: unknown }).projectId ?? 'unknown')}'.`,
+      );
     }
   }
 
@@ -395,7 +546,19 @@ export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[
     result.unshift(buildDefaultGoldStandardProjectPack());
   }
 
-  return result;
+  return {
+    projects: result,
+    report: {
+      migratedLegacyShotKeysCount: migrationCounter.count,
+      repairedProjectSections,
+      preservedUnknownProjectsCount: result.filter((p) => !p.isBuiltInGoldStandard).length,
+      warnings,
+    },
+  };
+}
+
+export function normalizeSnapshotProjects(projects: ProjectPack[]): ProjectPack[] {
+  return normalizeSnapshotProjectsWithReport(projects).projects;
 }
 
 export function buildSlotRecordFromSnapshot(params: {
@@ -630,6 +793,7 @@ export function exportSaveSlotToJson(record: SaveSlotRecord): string {
 export function parseImportedSaveSlotJson(rawJson: string): {
   saveName: string;
   snapshot: StudioWorkspaceSnapshot;
+  loadReport: WorkspaceLoadReport;
 } {
   const parsed = parseJsonSafe<unknown>(rawJson);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -647,7 +811,9 @@ export function parseImportedSaveSlotJson(rawJson: string): {
     throw new Error('Save File does not contain a valid StudioWorkspaceSnapshot.');
   }
 
-  const projects = normalizeSnapshotProjects(rawSnap.projects as ProjectPack[]);
+  const { projects, report: loadReport } = normalizeSnapshotProjectsWithReport(
+    rawSnap.projects as ProjectPack[],
+  );
   const activeProjectId =
     typeof rawSnap.activeProjectId === 'string' &&
     projects.some((p) => p.projectId === rawSnap.activeProjectId)
@@ -678,5 +844,6 @@ export function parseImportedSaveSlotJson(rawJson: string): {
       savedAtIso:
         typeof rawSnap.savedAtIso === 'string' ? rawSnap.savedAtIso : new Date().toISOString(),
     },
+    loadReport,
   };
 }

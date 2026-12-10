@@ -41,6 +41,7 @@ export interface CraftFlowEditorialSection {
   defaultNleSuite: EditorialNleSuiteId;
   defaultAspectRatio: '16:9';
   premiereTimebaseFps: 24;
+  includeFlowAgentCollectionDirective?: boolean;
 }
 
 export interface CraftAiFlagsSection {
@@ -112,6 +113,7 @@ export function buildDefaultCraftSettings(): CraftSettingsDocument {
       defaultNleSuite: 'adobe_premiere',
       defaultAspectRatio: '16:9',
       premiereTimebaseFps: 24,
+      includeFlowAgentCollectionDirective: true,
     },
     ai_flags: {
       aiModelsEnabled: true,
@@ -188,7 +190,9 @@ export function validateAndRepairCraftSettings(rawCandidate: unknown): {
       rawFlow.defaultFlowMode === 'VEO_31_8S_EXTEND') &&
     isNleValidOrOmitted &&
     rawFlow.defaultAspectRatio === '16:9' &&
-    rawFlow.premiereTimebaseFps === 24
+    rawFlow.premiereTimebaseFps === 24 &&
+    (rawFlow.includeFlowAgentCollectionDirective === undefined ||
+      typeof rawFlow.includeFlowAgentCollectionDirective === 'boolean')
   ) {
     flowEditorial = {
       defaultFlowMode: rawFlow.defaultFlowMode,
@@ -198,6 +202,10 @@ export function validateAndRepairCraftSettings(rawCandidate: unknown): {
           : 'adobe_premiere',
       defaultAspectRatio: '16:9',
       premiereTimebaseFps: 24,
+      includeFlowAgentCollectionDirective:
+        typeof rawFlow.includeFlowAgentCollectionDirective === 'boolean'
+          ? rawFlow.includeFlowAgentCollectionDirective
+          : true,
     };
   } else {
     repairedSections.push('flow_editorial');
@@ -581,6 +589,7 @@ export function serializeCraftSettingsToTomlPreview(doc: CraftSettingsDocument):
     `default_nle_suite = "${doc.flow_editorial.defaultNleSuite}"`,
     `default_aspect_ratio = "${doc.flow_editorial.defaultAspectRatio}"`,
     `premiere_timebase_fps = ${doc.flow_editorial.premiereTimebaseFps}`,
+    `include_flow_agent_collection_directive = ${doc.flow_editorial.includeFlowAgentCollectionDirective !== false}`,
     '',
     '[ai_flags]',
     `ai_models_enabled = ${doc.ai_flags.aiModelsEnabled}`,

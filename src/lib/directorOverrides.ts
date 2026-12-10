@@ -150,7 +150,7 @@ export function renumberDirectorCuts(
     return {
       ...cut,
       sceneNumber,
-      cutId: `SC${pad3}_SHOT${padShot}`,
+      cutId: `SC${pad3}_SH${padShot}`,
       shotNumber,
     };
   });

@@ -53,7 +53,7 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(adobeXml).toContain('<!DOCTYPE xmeml>');
     expect(adobeXml).toContain('<timebase>24</timebase>');
     expect(adobeXml).toContain('<width>3840</width>');
-    expect(adobeXml).toContain('<pathurl>./SC001_SHOT01.mp4</pathurl>');
+    expect(adobeXml).toContain('<pathurl>./SC001_SH01.mp4</pathurl>');
 
     const pkg14 = compileSceneFlowPackage(14);
     expect(exportCompositionToAdobePremiereXml(buildSceneCompositionModel(pkg14, 'The Me Inside of Me'))).toBe(
@@ -65,7 +65,7 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(fcpxml).toContain('<!DOCTYPE fcpxml>');
     expect(fcpxml).toContain('<fcpxml version="1.10">');
     expect(fcpxml).toContain('frameDuration="100/2400s" width="3840" height="2160"');
-    expect(fcpxml).toContain('<media-rep kind="original-media" src="./SC001_SHOT01.mp4"/>');
+    expect(fcpxml).toContain('<media-rep kind="original-media" src="./SC001_SH01.mp4"/>');
     expect(fcpxml).toContain('lane="1"');
     expect(fcpxml).toContain('audioRole="dialogue.vo"');
     expect(fcpxml).toContain('music');
@@ -98,7 +98,7 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     const v1Clip = otio.tracks.children[0].children.find((c) => c.OTIO_SCHEMA === 'Clip.2') as {
       metadata: { googleFlow: { fiveSlotPrompt: string; ingredients: string[]; shotId: string } };
     };
-    expect(v1Clip.metadata.googleFlow.shotId).toBe('SC001_SHOT01');
+    expect(v1Clip.metadata.googleFlow.shotId).toBe('SC001_SH01');
     expect(v1Clip.metadata.googleFlow.ingredients.length).toBeGreaterThan(0);
     expect(v1Clip.metadata.googleFlow.fiveSlotPrompt).toContain('CAMERA:');
     expect(v1Clip.metadata.googleFlow.fiveSlotPrompt).toContain('STYLE & CONTINUITY LOCK:');
@@ -107,8 +107,8 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     // 4. CMX 3600 EDL
     const edl = exportCompositionToCmx3600Edl(model);
     expect(edl).toContain('FCM: NON-DROP FRAME');
-    expect(edl).toContain('* FROM CLIP NAME: SC001_SHOT01.mp4');
-    expect(edl).toContain('001  SC001SHO');
+    expect(edl).toContain('* FROM CLIP NAME: SC001_SH01.mp4');
+    expect(edl).toContain('001  SC001SH0');
 
     // 5. Avid ALE
     const ale = exportCompositionToAvidAle(model);
@@ -152,7 +152,7 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
 
     const lastShotId = pkg1.shots[pkg1.shots.length - 1].shotId;
     expect(masterModel.events.some((e) => e.shot.shotId === lastShotId)).toBe(true);
-    expect(masterModel.events.some((e) => e.shot.shotId === 'SC002_SHOT01')).toBe(true);
+    expect(masterModel.events.some((e) => e.shot.shotId === 'SC002_SH01')).toBe(true);
 
     const entries = buildAllEditorialFormatsFileEntries(masterModel, 'TEST_MASTER');
     expect(entries.map((e) => e.filename)).toEqual([

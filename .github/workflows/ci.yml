@@ -1,0 +1,37 @@
+name: CI — Web Studio Typecheck, Tests & Production Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-web-studio:
+    name: Typecheck, Test & Build (Node 20)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install clean dependencies
+        run: npm ci
+
+      - name: Strict TypeScript check
+        run: npm run typecheck
+
+      - name: Run full Vitest regression suite
+        run: npm test
+
+      - name: Build portable static bundle (base ./)
+        run: npm run build

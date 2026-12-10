@@ -6,19 +6,20 @@ Licensed under the Apache License, Version 2.0 (SPDX-License-Identifier: Apache-
 Third-Party Software Notices & Attribution
 -------------------------------------------------------------------------------
 
-1. ArtCraft / storytold/craft-libs (pinned rev 752b189a13f25f7ea34ba9961a5e628eb18c8419)
+1. ArtCraft / storytold/craft-libs (pinned rev 512b54355cd1418f4e8c56a3fbd7483c3c274bf3)
    Repository: https://github.com/storytold/craft-libs
    Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
    License: MIT OR Apache-2.0
    Usage:
-   - Desktop Rust/Tauri host workspace (`desktop/`) links the `craft-settings`,
-     `craft-atomic`, `craft-dialogs`, `craft-quit`, `craft-flags`, `craft-update`,
-     `craft-web-host`, `craft-web-api`, `craft-keymap`, `craft-menu`, `craft-mesh`,
-     `craft-timeline`, `craft-ui`, and `craft-aaf` crates.
+   - Desktop Rust 1.95+ (`edition = "2024"`) Tauri v2 host workspace (`desktop/`) links
+     the 13 verified crates `craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`,
+     `craft-flags`, `craft-mesh`, `craft-platform`, `craft-quit`, `craft-settings`,
+     `craft-timeline`, `craft-update`, `craft-web-api`, and `craft-web-host`.
    - Web studio shell (`src/craft/` + `src/lib/editorialInterchange.ts`) implements the
-     matching `craft-web-api`, `craft-keymap` (47 commands), `craft-menu`, Backstage (`File`),
-     rational-time `craft-timeline` / `craft-aaf` interchange (Adobe XMEML/EDL/ALE, Apple
-     FCPXML v1.10, ArtCraft OTIO), Help Center, and atomic `.bak` `craft-settings`.
+     matching `craft-web-api`, `craft-ai-core` (`src/craft/craftAiCore.ts`), 52-command
+     dotted action registry, single 38px menu bar, Backstage (`File`), rational-time
+     `craft-timeline` / `craft-aaf` interchange (Adobe XMEML/EDL/ALE, Apple FCPXML v1.10,
+     ArtCraft OTIO), Help Center, and atomic `.bak` `craft-settings`.
 
 2. Mozilla PDF.js (`pdfjs-dist`)
    Repository: https://github.com/mozilla/pdf.js

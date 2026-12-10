@@ -229,6 +229,12 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         return [
           {
             type: 'command',
+            id: 'flow.openWorkspaceSetup',
+            label: 'Google Flow Workspace Setup…',
+          },
+          { type: 'divider' },
+          {
+            type: 'command',
             id: 'ingredients.upload',
             label: '+ Upload Image Plates (.png / .jpg / .webp)…',
           },
@@ -237,6 +243,12 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
         ];
       case 'Export':
         return [
+          {
+            type: 'command',
+            id: 'flow.openWorkspaceSetup',
+            label: 'Google Flow Setup & Tools…',
+          },
+          { type: 'divider' },
           {
             type: 'submenu',
             label: 'Adobe Premiere / CC (.xml / .edl / .ale)',

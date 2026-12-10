@@ -756,9 +756,9 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
 
       {/* Calm 2-Column Studio Body: Left (@Ingredients + 24fps Select) | Right (Action Beat + Expandable 5-Slot Prompt) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[#252830] min-w-0">
-        {/* Left Column: @Ingredients Image Plates & 24fps Select Strip */}
+        {/* Left Column: ArtCraft Triad Zone 2 (Reference Deck <= 3 Image Plates) & Zone 3 (Keyframes & Rational 24fps Duration) */}
         <div className="lg:col-span-4 p-3.5 sm:px-4 space-y-3 bg-[#101218] min-w-0 flex flex-col justify-between">
-          <div className="space-y-2.5">
+          <div data-craft-triad="reference-deck" className="space-y-2.5">
             <div className="flex items-center justify-between text-[11px] text-slate-400">
               <span className="font-medium text-slate-300">@Ingredients · Image Plates</span>
               <span className="font-mono tabular-nums">{shot.totalIngredientCount}/3</span>
@@ -821,11 +821,11 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
             </div>
           </div>
 
-          {/* 24fps Select Trim Strip */}
-          <div className="pt-2.5 border-t border-[#1e212a] space-y-1">
+          {/* 24fps Select Trim Strip (ArtCraft Triad Zone 3: Keyframes & Rational 24fps Integer Frame Window) */}
+          <div data-craft-triad="keyframes-timing" className="pt-2.5 border-t border-[#1e212a] space-y-1">
             <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300 tabular-nums">
               <span>
-                f{shot.inFrame24}–f{shot.outFrame24} ({shot.editorialDurationSec.toFixed(2)}s)
+                f{shot.inFrame24}–f{shot.outFrame24} ({shot.editorialFrames24}f · {shot.editorialDurationSec.toFixed(2)}s)
               </span>
               <span className="text-slate-500">
                 -{shot.handleHeadFrames24}f / +{shot.handleTailFrames24}f
@@ -848,8 +848,8 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Dual Prompt Switcher (2D Google Flow | 3D Blender + Higgsfield | Split View) */}
-        <div className="lg:col-span-8 p-3.5 sm:px-4 space-y-2.5 min-w-0 flex flex-col justify-between">
+        {/* Right Column: ArtCraft Triad Zone 1 (Prompt & Bubble Editor — 2D Google Flow | 3D Blender + Higgsfield | Split View) */}
+        <div data-craft-triad="prompt-editor" className="lg:col-span-8 p-3.5 sm:px-4 space-y-2.5 min-w-0 flex flex-col justify-between">
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
               <div className="flex flex-wrap items-center gap-2 min-w-0">

@@ -1070,7 +1070,8 @@ export async function ingestSingleOrBatchIngredients(params: {
       propsWired: 0,
       hotSwappedExisting: 0,
       usedGeminiAutoWire: false,
-      statusMessage: 'Select valid .pdf, .png, or .jpg reference sheets (up to 150 MB each).',
+      statusMessage:
+        'Select valid .png, .jpg, or .webp Reference Image Plates (or Reference Sheet .pdf files up to 150 MB each).',
     };
   }
 

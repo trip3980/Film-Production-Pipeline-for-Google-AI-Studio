@@ -308,17 +308,33 @@ export const CascadingBubbleBar: React.FC<CascadingBubbleBarProps> = ({
                   anchorRect: toRect(e.currentTarget),
                 });
               }}
-              onMouseEnter={(e) =>
-                setHoveredTooltip({ bubble, rect: toRect(e.currentTarget) })
-              }
+              onMouseEnter={(e) => {
+                if (
+                  typeof document !== 'undefined' &&
+                  document.querySelector(
+                    '[data-testid="bubble-editor-popover"], [data-testid="cascading-bubble-menu"]',
+                  )
+                ) {
+                  return;
+                }
+                setHoveredTooltip({ bubble, rect: toRect(e.currentTarget) });
+              }}
               onMouseLeave={() =>
                 setHoveredTooltip((cur) =>
                   cur?.bubble.id === bubble.id ? null : cur,
                 )
               }
-              onFocus={(e) =>
-                setHoveredTooltip({ bubble, rect: toRect(e.currentTarget) })
-              }
+              onFocus={(e) => {
+                if (
+                  typeof document !== 'undefined' &&
+                  document.querySelector(
+                    '[data-testid="bubble-editor-popover"], [data-testid="cascading-bubble-menu"]',
+                  )
+                ) {
+                  return;
+                }
+                setHoveredTooltip({ bubble, rect: toRect(e.currentTarget) });
+              }}
               onBlur={() =>
                 setHoveredTooltip((cur) =>
                   cur?.bubble.id === bubble.id ? null : cur,

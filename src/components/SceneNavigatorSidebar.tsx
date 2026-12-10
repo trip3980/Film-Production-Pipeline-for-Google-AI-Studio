@@ -38,7 +38,7 @@ function matchesActFilter(actLabel: string, filter: ActFilter): boolean {
   return true;
 }
 
-export const SceneNavigatorSidebar: React.FC<SceneNavigatorSidebarProps> = ({
+const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
   rows,
   selectedSceneNumber,
   onSelectScene,
@@ -47,6 +47,7 @@ export const SceneNavigatorSidebar: React.FC<SceneNavigatorSidebarProps> = ({
   const [actFilter, setActFilter] = useState<ActFilter>('ALL');
   const [onlyActiveOrEdited, setOnlyActiveOrEdited] = useState(false);
   const activeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const navListRef = useRef<HTMLElement | null>(null);
 
   const editedOrStartedCount = useMemo(
     () =>
@@ -187,7 +188,25 @@ export const SceneNavigatorSidebar: React.FC<SceneNavigatorSidebarProps> = ({
         </div>
 
         <nav
+          ref={navListRef}
           aria-label="Screenplay scenes list"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            const container = navListRef.current;
+            if (!container) return;
+            const buttons = Array.from(
+              container.querySelectorAll<HTMLButtonElement>('button[data-scene-row="true"]'),
+            );
+            if (buttons.length === 0) return;
+            const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (currentIdx < 0) return;
+            e.preventDefault();
+            const nextIdx =
+              e.key === 'ArrowDown'
+                ? Math.min(buttons.length - 1, currentIdx + 1)
+                : Math.max(0, currentIdx - 1);
+            buttons[nextIdx]?.focus();
+          }}
           className="flex-1 overflow-y-auto divide-y divide-[#1f222a] min-h-0"
         >
           {filteredRows.length === 0 ? (
@@ -237,6 +256,7 @@ export const SceneNavigatorSidebar: React.FC<SceneNavigatorSidebarProps> = ({
                   key={row.scene.sceneNumber}
                   ref={isSelected ? activeButtonRef : undefined}
                   type="button"
+                  data-scene-row="true"
                   onClick={() => onSelectScene(row.scene.sceneNumber)}
                   aria-current={isSelected ? 'true' : undefined}
                   className={`w-full text-left px-3 py-2 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#2d81ff] ${
@@ -323,3 +343,7 @@ export const SceneNavigatorSidebar: React.FC<SceneNavigatorSidebarProps> = ({
     </div>
   );
 };
+
+export const SceneNavigatorSidebar = React.memo(SceneNavigatorSidebarInner);
+SceneNavigatorSidebar.displayName = 'SceneNavigatorSidebar';
+

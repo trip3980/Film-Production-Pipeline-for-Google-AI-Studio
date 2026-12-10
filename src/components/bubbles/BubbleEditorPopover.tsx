@@ -68,6 +68,7 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
   onClose,
 }) => {
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const polishAbortRef = useRef<AbortController | null>(null);
   const [title, setTitle] = useState<string>('');
   const [promptClause, setPromptClause] = useState<string>('');
   const [artistDescription, setArtistDescription] = useState<string>('');
@@ -85,6 +86,15 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
   });
 
   useEffect(() => {
+    return () => {
+      polishAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    polishAbortRef.current?.abort();
+    polishAbortRef.current = null;
+    setIsPolishing(false);
     if (!isOpen || !bubble) return;
     setTitle(bubble.customTitle ?? bubble.label);
     setPromptClause(bubble.promptClause);
@@ -164,6 +174,9 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
   };
 
   const handleGeminiPolish = async () => {
+    polishAbortRef.current?.abort();
+    const controller = new AbortController();
+    polishAbortRef.current = controller;
     setIsPolishing(true);
     setPolishNotice(null);
     try {
@@ -172,7 +185,9 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
         projectTitle,
         sceneContext,
         aiModelsEnabled,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       setPromptClause(result.bubble.promptClause);
       setArtistDescription(result.bubble.artistDescription);
       if (result.bubble.blenderClause) {
@@ -180,7 +195,10 @@ export const BubbleEditorPopover: React.FC<BubbleEditorPopoverProps> = ({
       }
       setPolishNotice(result.message);
     } finally {
-      setIsPolishing(false);
+      if (polishAbortRef.current === controller) {
+        polishAbortRef.current = null;
+        setIsPolishing(false);
+      }
     }
   };
 

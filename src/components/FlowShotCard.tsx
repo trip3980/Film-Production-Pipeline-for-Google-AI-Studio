@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -109,7 +109,7 @@ function renderSlotTextWithHighlightedHandles(text: string): React.ReactNode {
   );
 }
 
-export const FlowShotCard: React.FC<FlowShotCardProps> = ({
+const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   shot,
   rawCut,
   shotIndex,
@@ -139,6 +139,15 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
   const [copiedKey, setCopiedKey] = useState<
     'prompt' | 'blender' | 'blender_scene' | 'blender_rig' | 'blender_cam' | 'filename' | 'extend' | string | null
   >(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
   const [activeDrawer, setActiveDrawer] = useState<'EDIT' | 'INSERT' | null>(null);
   const [promptViewTab, setPromptViewTab] = useState<ShotPromptViewTab>('flow');
   const [showPromptDetails, setShowPromptDetails] = useState<boolean>(false);
@@ -204,9 +213,14 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
 
   const copyToClipboard = async (key: string, value: string) => {
     const ok = await copyTextSafe(value);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     if (ok) {
       setCopiedKey(key);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedKey((cur) => (cur === key ? null : cur));
       }, 1500);
     } else {
@@ -1698,3 +1712,7 @@ export const FlowShotCard: React.FC<FlowShotCardProps> = ({
     </article>
   );
 };
+
+export const FlowShotCard = React.memo(FlowShotCardInner);
+FlowShotCard.displayName = 'FlowShotCard';
+

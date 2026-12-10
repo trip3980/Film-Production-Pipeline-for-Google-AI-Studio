@@ -56,6 +56,26 @@ export function releaseCanvasMemory(canvas: HTMLCanvasElement | null | undefined
 }
 
 /**
+ * Revokes any active `blob:` object URLs on sliced PNG records so callers never leak browser Blob memory.
+ */
+export function revokeSlicedIngredientUrls(
+  items: ReadonlyArray<Pick<SlicedIngredientPng, 'objectUrl'>>,
+): void {
+  if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
+    return;
+  }
+  for (const item of items) {
+    if (item.objectUrl && item.objectUrl.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(item.objectUrl);
+      } catch {
+        // Ignore already-revoked object URLs
+      }
+    }
+  }
+}
+
+/**
  * Strips the leading `@` from an ingredient handle to form a clean filesystem-safe PNG filename,
  * e.g. `@Freddie_July_01` -> `Freddie_July_01.png`.
  */
@@ -251,6 +271,7 @@ export async function sliceActiveSceneIngredientsFromPdfs(
   uploadedFiles: File[],
   renderScale = 1.5,
   signal?: AbortSignal,
+  options?: { createObjectUrls?: boolean },
 ): Promise<PdfSliceBatchResult> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new Error('PDF ingredient slicing runs strictly in the browser via HTML5 Canvas.');
@@ -351,7 +372,10 @@ export async function sliceActiveSceneIngredientsFromPdfs(
         cropCanvas = null;
 
         const filename = ingredientHandleToPngFilename(ing.handle);
-        const objectUrl = URL.createObjectURL(blob);
+        const objectUrl =
+          options?.createObjectUrls && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(blob)
+            : '';
 
         sliced.push({
           handle: ing.handle,

@@ -2087,34 +2087,40 @@ export function App(): React.ReactElement {
 
       {/* Flush-Left 40px Tool Rail + Collapsible Docked Sidebar beside Active Scene Workspace */}
       <div id="top" className="flex-1 flex flex-col lg:flex-row min-w-0 max-w-full">
-        <CraftToolRailSidebar
-          hostFlags={hostFlags}
-          activeTab={activeRailTab}
-          isCollapsed={isSidebarCollapsed}
-          projects={projects}
-          activeProject={activeProject}
-          navigatorRows={navigatorRows}
-          selectedSceneNumber={clampedSelectedSceneNumber}
-          activeScenePackage={activeScenePackage}
-          totalFilmCuts={globalSummary.totalFilmCuts}
-          averageCutsPerScene={globalSummary.averageCutsPerScene}
-          totalCompletedAcrossFilm={totalCompletedAcrossFilm}
-          historyJournal={historyJournal}
-          blobCacheVersion={blobCacheVersion}
-          onChangeTab={(tab) => setActiveRailTab(tab)}
-          onToggleCollapse={() => setIsSidebarCollapsed((c) => !c)}
-          onSelectScene={(num) => {
-            setSelectedSceneNumber(num);
-            setShotRoleFilter('ALL');
-            setShotSearchQuery('');
-          }}
-          onSelectProject={handleSelectProject}
-          onJumpToHistoryIndex={handleJumpToHistoryIndex}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          onIngestFiles={(files) => void handleIngestFilesFromSidebar(files)}
-          onExecuteCommand={executeCraftCommand}
-        />
+        <StudioErrorBoundary
+          compact
+          boundaryTitle="Tool Rail & Scene Navigator"
+          resetKey={`${activeProject.projectId}-${activeRailTab}`}
+        >
+          <CraftToolRailSidebar
+            hostFlags={hostFlags}
+            activeTab={activeRailTab}
+            isCollapsed={isSidebarCollapsed}
+            projects={projects}
+            activeProject={activeProject}
+            navigatorRows={navigatorRows}
+            selectedSceneNumber={clampedSelectedSceneNumber}
+            activeScenePackage={activeScenePackage}
+            totalFilmCuts={globalSummary.totalFilmCuts}
+            averageCutsPerScene={globalSummary.averageCutsPerScene}
+            totalCompletedAcrossFilm={totalCompletedAcrossFilm}
+            historyJournal={historyJournal}
+            blobCacheVersion={blobCacheVersion}
+            onChangeTab={(tab) => setActiveRailTab(tab)}
+            onToggleCollapse={() => setIsSidebarCollapsed((c) => !c)}
+            onSelectScene={(num) => {
+              setSelectedSceneNumber(num);
+              setShotRoleFilter('ALL');
+              setShotSearchQuery('');
+            }}
+            onSelectProject={handleSelectProject}
+            onJumpToHistoryIndex={handleJumpToHistoryIndex}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onIngestFiles={(files) => void handleIngestFilesFromSidebar(files)}
+            onExecuteCommand={executeCraftCommand}
+          />
+        </StudioErrorBoundary>
 
         <main className="flex-1 min-w-0 max-w-full p-3 sm:p-4 lg:p-5 space-y-3">
           {/* Atomic .bak Damaged-Settings Recovery Banner (craft-settings LoadReport) */}
@@ -2718,7 +2724,11 @@ export function App(): React.ReactElement {
 
           {/* Focused Workspace Panel: Either Shot Deck OR @Ingredients Hub */}
           {activeWorkspaceView === 'INGREDIENTS' ? (
-            <StudioErrorBoundary compact boundaryTitle="Scene Breakdown & @Ingredients Hub">
+            <StudioErrorBoundary
+              compact
+              boundaryTitle="Scene Breakdown & @Ingredients Hub"
+              resetKey={`${activeProject.projectId}-${clampedSelectedSceneNumber}`}
+            >
               <SceneBreakdownBoard
                 project={activeProject}
                 scenePackage={activeScenePackage}
@@ -2749,6 +2759,11 @@ export function App(): React.ReactElement {
               />
             </StudioErrorBoundary>
           ) : (
+            <StudioErrorBoundary
+              compact
+              boundaryTitle="Scene Shot Deck"
+              resetKey={`${activeProject.projectId}-${clampedSelectedSceneNumber}`}
+            >
             <section
               id="section-shot-deck"
               aria-labelledby="shot-deck-heading"
@@ -2898,11 +2913,18 @@ export function App(): React.ReactElement {
                 </div>
               )}
             </section>
+            </StudioErrorBoundary>
           )}
         </main>
       </div>
 
-      {/* Studio Modals */}
+      {/* Studio Modals (isolated inside StudioErrorBoundary so modal recovery never drops active workspace) */}
+      <StudioErrorBoundary
+        compact
+        boundaryTitle="Studio Modal Dialog"
+        resetKey={`${String(anyModalOpen)}-${activeProject.projectId}-${clampedSelectedSceneNumber}`}
+        onReset={closeAllStudioModals}
+      >
       <FountainImportModal
         isOpen={isFountainModalOpen}
         activeScene={activeSceneSpec}
@@ -3087,6 +3109,7 @@ export function App(): React.ReactElement {
         onClose={() => setIsHelpModalOpen(false)}
         onExecuteCommand={executeCraftCommand}
       />
+      </StudioErrorBoundary>
     </div>
   );
 }

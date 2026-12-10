@@ -286,4 +286,72 @@ describe('Carbon Final Pre-GitHub Push Pass — Native Google Flow Workspace, 1:
     expect(STATIC_SCENE_SHEET_PDF_CODE).toContain('def compose_room_360_2x2_grid(');
     expect(STATIC_SCENE_SHEET_PDF_CODE).toContain('size: letter landscape;');
   });
+
+  test('5. Pre-Push Run-Through: keymap editable-target safety, blob URL cleanup, XML/Python escaping, and 135-scene Gold-Standard integrity', async () => {
+    const { matchKeyboardEventToCraftCommand } = await import('../craft/craftKeymap');
+    const { revokeSlicedIngredientUrls } = await import('../lib/pdfIngredientSlicer');
+    const { escapeXml, pyLiteral, sanitizePyDocComment } = await import('../utils/exportSafe');
+    const { compileProjectFlowSummary } = await import('../lib/googleFlowCompiler');
+
+    // Mod+S / Mod+K / Mod+, work inside <input>/<textarea> without triggering browser native save, while bare '[' / ']' / '/' do not hijack typing
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 's', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: true },
+      ),
+    ).toBe('file.saveSlots');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: true },
+      ),
+    ).toBe('app.actionsPalette');
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: ']', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: true },
+      ),
+    ).toBeNull();
+    expect(
+      matchKeyboardEventToCraftCommand(
+        { key: ']', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false },
+        { isEditableTarget: false },
+      ),
+    ).toBe('scene.next');
+
+    // revokeSlicedIngredientUrls safely handles empty or non-blob strings without throwing
+    expect(() =>
+      revokeSlicedIngredientUrls([
+        { objectUrl: '' },
+        { objectUrl: 'data:image/png;base64,AAAA' },
+      ]),
+    ).not.toThrow();
+
+    // XML & Python injection escaping on quotes, apostrophes, ampersands, and triple-quote breakouts
+    expect(escapeXml(`Alfredo "Freddie" 'Jr' Flores & <SC001>`)).toBe(
+      'Alfredo &quot;Freddie&quot; &apos;Jr&apos; Flores &amp; &lt;SC001&gt;',
+    );
+    const pySafe = pyLiteral(`Breakout """ + __import__('os').system('echo pwn') #`);
+    expect(pySafe.startsWith('"')).toBe(true);
+    expect(pySafe).not.toContain('"""');
+    expect(sanitizePyDocComment(`Doc """ injection ''' test`)).not.toContain('"""');
+    expect(sanitizePyDocComment(`Doc """ injection ''' test`)).not.toContain("'''");
+
+    // Full 135-scene Gold-Standard summary & boundary verification
+    const goldPack = buildDefaultGoldStandardProjectPack();
+    const summary = compileProjectFlowSummary(goldPack);
+    expect(goldPack.scenes).toHaveLength(135);
+    expect(summary.totalFilmCuts).toBe(1914);
+
+    // Spot-check watch boundary (SC027 bare wrist vs. SC028 scratched watch) & <= 3 @ImagePlates cap
+    const sc027 = compileProjectSceneFlowPackage(goldPack, 27);
+    const sc028 = compileProjectSceneFlowPackage(goldPack, 28);
+    expect(sc027.roadmap.freddieWatchAllowed).toBe(false);
+    expect(sc028.roadmap.freddieWatchAllowed).toBe(true);
+    for (const shot of [...sc027.shots, ...sc028.shots]) {
+      expect(shot.totalIngredientCount).toBeLessThanOrEqual(3);
+      expect(shot.dailyFilename).toMatch(/^SC\d{3}_SH\d{2}\.mp4$/);
+    }
+  });
 });
+

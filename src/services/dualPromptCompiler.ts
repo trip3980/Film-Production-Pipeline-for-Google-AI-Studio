@@ -1802,6 +1802,7 @@ export async function polishBubbleDescriptionWithGemini(params: {
   projectTitle: string;
   aiModelsEnabled: boolean;
   apiKey?: string | null;
+  signal?: AbortSignal;
   customGenerator?: (prompt: string) => Promise<{
     promptClause?: string;
     artistDescription?: string;
@@ -1846,6 +1847,7 @@ export async function polishBubbleDescriptionWithGemini(params: {
     scopeKey: `bubble.polish.${bubble.id}`,
     aiModelsEnabled: params.aiModelsEnabled,
     apiKeyOverride: params.apiKey,
+    externalSignal: params.signal,
     contents: `Refine this creative production bubble for "${params.projectTitle}" (${params.sceneContext}).
 Bubble Label: ${bubble.label} (${bubble.category})
 Prompt Authority Mode: ${bubble.authorityMode}

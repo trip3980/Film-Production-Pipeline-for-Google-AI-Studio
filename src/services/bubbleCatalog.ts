@@ -893,6 +893,8 @@ export function createCustomBubbleTemplate(
     `custom_${category}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const customTitle = (overrides.customTitle ?? overrides.label ?? 'Custom Director Note').trim();
 
+  const cleanShortLabel = (meta?.shortLabel ?? 'director').replace(/^custom\s+/i, '');
+
   return {
     id: uid,
     category,
@@ -901,10 +903,10 @@ export function createCustomBubbleTemplate(
     customTitle,
     promptClause:
       overrides.promptClause ??
-      `Custom ${meta?.shortLabel ?? 'director'} visual lock for this shot`,
+      `Custom ${cleanShortLabel} visual lock for this shot`,
     artistDescription:
       overrides.artistDescription ??
-      `Plain-English artist guidance explaining why this custom ${meta?.shortLabel.toLowerCase() ?? 'director'} bubble fits the scene.`,
+      `Plain-English artist guidance explaining why this custom ${cleanShortLabel.toLowerCase()} bubble fits the scene.`,
     blenderClause:
       overrides.blenderClause ??
       `3D previz proxy constraint reflecting ${customTitle} in greybox room blocking.`,

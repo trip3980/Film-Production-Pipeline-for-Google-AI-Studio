@@ -322,7 +322,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
   const commitActionAndDuration = () => {
     const trimmedAction = actionDraft.trim();
-    const parsedDur = Math.max(1.5, Math.min(15, Number(durationDraft) || rawCut.editorialDurationSec));
+    const parsedDur = Math.max(1.5, Math.min(13.5, Number(durationDraft) || rawCut.editorialDurationSec));
     if (
       trimmedAction === rawCut.coreActionBeat2to13s &&
       Math.abs(parsedDur - rawCut.editorialDurationSec) < 0.05
@@ -779,7 +779,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   <input
                     type="number"
                     min={1.5}
-                    max={15}
+                    max={13.5}
                     step={0.5}
                     value={durationDraft}
                     onChange={(e) => setDurationDraft(e.target.value)}

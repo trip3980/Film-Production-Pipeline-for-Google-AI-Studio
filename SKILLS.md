@@ -41,7 +41,7 @@ Operational & Architectural Playbook for Filmmakers, Editors, and AI Coding Agen
 ### Primary Modules
 - `src/lib/referenceSheetPromptBuilder.ts` (`buildCharacterSheetChatPromptPackage`, `buildSceneSheetChatPromptPackage`, `STATIC_CHARACTER_SHEET_PDF_CODE`, `STATIC_SCENE_SHEET_PDF_CODE`, `enrichReferenceSheetDynamicPromptWithGemini`)
 - `src/components/ReferenceSheetPromptModal.tsx` & `src/components/bubbles/CascadingBubbleBar.tsx` + `BubbleEditorPopover.tsx`
-- `src/components/SceneBreakdownBoard.tsx` & `src/lib/ingredientAutoPopulator.ts` (`ingestSingleOrBatchIngredients`)
+- `src/components/ReferencePlatesSidebarPanel.tsx`, `src/components/FlowMasterStitcherModal.tsx` & `src/lib/ingredientAutoPopulator.ts` (`ingestSingleOrBatchIngredients`)
 
 ### End-to-End Workflow
 1. **Generate or Create Character / Pet / Scene & 360° Reference Sheet Prompt + Frozen Universal PDF Code**:
@@ -63,7 +63,7 @@ Operational & Architectural Playbook for Filmmakers, Editors, and AI Coding Agen
 ### Primary Modules
 - `src/types/promptBubbles.ts`, `src/services/bubbleCatalog.ts` (10-category Cascading Bubble Catalog + 24-Film Stylistic Discipline Registry + `+ Other / Custom`), `src/services/dualPromptCompiler.ts` (`compileDualShotPromptsFromBubbles`, `compileDeduplicatedScenePacket`, `computeSixShotBatchRanges`, `buildSceneBlenderBlockoutPyScript`), `src/services/renderSafetyAuditor.ts` (`auditCompiledSceneRenderSafety`, `runFullProjectStressTestAudit`)
 - `src/lib/filmLanguageTriggers.ts` (7 Standard + 5 Special Triggers + 1.0x speech word-rate splitter), `src/lib/shotDecisionEngine.ts`, `src/lib/googleFlowCompiler.ts`
-- `src/components/FlowShotCard.tsx` (ArtCraft `prompt_box` triad: `prompt-editor`, `reference-deck`, `keyframes-timing`), `src/components/RenderSafetyStatusPill.tsx`, `src/components/StressTestAuditModal.tsx`, `src/components/AddShotPromptModal.tsx`
+- `src/components/FlowShotCard.tsx`, `src/components/SelectedShotInspector.tsx`, `src/components/StressTestAuditModal.tsx`, `src/components/AddShotPromptModal.tsx`
 
 ### Hard Google Flow & Dual-Compiler Production Rules
 1. **12-Trigger Theatrical Coverage (`~13–16` cuts/scene) & 1.0x Natural Speech Pacing**:

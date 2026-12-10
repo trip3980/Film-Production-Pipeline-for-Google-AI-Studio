@@ -148,16 +148,21 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
     setErrorBanner(null);
   }, [isOpen, initialHandle, initialClock, assetOptions]);
 
+  const platesRef = useRef<StitchCandidatePlate[]>(plates);
+  platesRef.current = plates;
+  const stitchedPreviewUrlRef = useRef<string | null>(stitchedPreviewUrl);
+  stitchedPreviewUrlRef.current = stitchedPreviewUrl;
+
   useEffect(() => {
     return () => {
-      for (const p of plates) {
+      for (const p of platesRef.current) {
         URL.revokeObjectURL(p.previewUrl);
       }
-      if (stitchedPreviewUrl) {
-        URL.revokeObjectURL(stitchedPreviewUrl);
+      if (stitchedPreviewUrlRef.current) {
+        URL.revokeObjectURL(stitchedPreviewUrlRef.current);
       }
     };
-  }, [plates, stitchedPreviewUrl]);
+  }, []);
 
   if (!isOpen) return null;
 

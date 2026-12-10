@@ -1,12 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import { releaseCanvasMemory } from '../lib/pdfIngredientSlicer';
 import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
-import type { FlowMasterSheetRecord } from '../types/projectPack';
+import type {
+  FlowMasterSheetRecord,
+  LinkedReferencePlateRecord,
+  ManualSlotPlateLink,
+} from '../types/projectPack';
 import type {
   BoundFlowReferenceSlot,
+  DeferredHandheldPropCue,
   FlowSlotTargetAngle,
   LightingClock,
+  ShotPlainStagingGuide,
 } from '../types/promptBubbles';
+import {
+  buildHandheldPropsMasterFilename,
+  buildVehicleCabinWindowCompositingCue,
+  classifyPropRoutingBucket,
+  detectSuppressedInlinePropsInAction,
+  findBestLinkedPlateForSlot,
+  formatPlainHumanPlateBadge,
+  isExteriorOpenRigAction,
+  isHeroVehicleSubject,
+  isInteriorVehicleCabinShot,
+  prettifySlugLabelIfNeeded,
+} from './plateAutoMatcher';
 
 export const FLOW_MASTER_BG_HEX = '#FAF5E8';
 export const FLOW_MASTER_BG_RGB: readonly [number, number, number] = [250, 245, 232];
@@ -19,11 +37,19 @@ export const FLOW_MASTER_PNG_TARGET_MAX_BYTES = 10 * 1024 * 1024; // 10 MB crisp
 export const FLOW_MASTER_HARD_MAX_BYTES = 18 * 1024 * 1024; // < 20 MB Google Flow hard cap
 export const FLOW_TALL_STRIP_ASPECT_THRESHOLD = 1.35; // height / width > 1.35
 
+// Exact 3-Column Human Character Master Panel Geometry on 3840 x 2160 (#FAF5E8)
+// 72 + 1340 + 32 + 1052 + 32 + 1240 + 72 = 3840; 90 + 1980 + 90 = 2160
+export const CHARACTER_3COL_LEFT_WIDTH = 1340;
+export const CHARACTER_3COL_CENTER_WIDTH = 1052;
+export const CHARACTER_3COL_RIGHT_WIDTH = 1240;
+export const CHARACTER_3COL_PANEL_HEIGHT = 1980;
+export const CHARACTER_3COL_INNER_GUTTER = 32;
+
 export const FLOW_PDF_REJECTION_TOAST =
   'Google Flow accepts image plates only (.png/.jpg/.webp). Export or attach the 16:9 Pure-Artwork Master .png instead of the PDF packet.';
 
 export const FLOW_TALL_STRIP_BANNER_MESSAGE =
-  'Tall vertical strip detected — Flow will shrink its details. Click [Repack into 16:9 Grid] to keep full 4K sharpness.';
+  'Tall vertical strip detected — Flow will shrink its details. Click [Repack into 16:9 Pure-Artwork Master PNG] to keep full 4K sharpness.';
 
 export const FLOW_SLOT_TARGET_ANGLE_OPTIONS: ReadonlyArray<{
   id: FlowSlotTargetAngle;
@@ -33,27 +59,32 @@ export const FLOW_SLOT_TARGET_ANGLE_OPTIONS: ReadonlyArray<{
   {
     id: 'auto',
     label: 'Auto',
-    tooltip: 'Automatically selects the matching quadrant view from shot framing and INT./EXT. staging.',
+    tooltip: 'Automatically selects the matching quadrant or column view from shot framing and INT./EXT. staging.',
   },
   {
     id: 'exterior_closed',
     label: 'Exterior Closed',
-    tooltip: 'Samples the exterior closed-door / street or porch view on the 16:9 Master sheet.',
+    tooltip: 'Samples the exterior closed-door / street or full-body standing turnaround view on the 16:9 Master sheet.',
   },
   {
     id: 'all_open_rig',
     label: 'All-Open Rig',
-    tooltip: 'Samples the open-doors / open-hood or full spatial cutaway view on the 16:9 Master sheet.',
+    tooltip: 'Samples the straight-on eye-level 4-quadrant all-open doors/hood/trunk rig or full room cutaway view.',
   },
   {
     id: 'interior_cabin',
     label: 'Interior Cabin',
-    tooltip: 'Samples the interior cabin or room sightline and composites exterior scenery cleanly through glass.',
+    tooltip: 'Samples the character-free interior cabin or room view and replaces neutral #FAF5E8 outside glass with exterior scenery.',
   },
   {
     id: 'closeup_detail',
     label: 'Close-Up Detail',
-    tooltip: 'Samples the close-up expression, hands, or tactile hero-prop detail quadrant.',
+    tooltip: 'Samples the 2x2 facial expression bust or tactile mechanical/hero-prop close-up cell.',
+  },
+  {
+    id: 'arm_hand_wrist_detail',
+    label: 'Arm / Hand / Wrist Detail',
+    tooltip: 'Samples the Right-Column 8-Pose Full-Arm, Sleeve & Wrist/Watch/Hand Continuity Panel on the Character 16:9 Master.',
   },
 ];
 
@@ -65,12 +96,13 @@ export interface MasterGridCellRect {
   y: number;
   width: number;
   height: number;
+  panelLabel?: string;
 }
 
 export interface MasterGridLayoutPlan {
-  gridLayout: '2x2' | '3x2';
+  gridLayout: '2x2' | '3x2' | 'character_3col';
   cols: 2 | 3;
-  rows: 2;
+  rows: 1 | 2;
   canvasWidth: number;
   canvasHeight: number;
   gutterPx: number;
@@ -84,7 +116,7 @@ export interface StitchedFlowMasterPngResult {
   masterId: string;
   handle: `@${string}`;
   lightingClock: LightingClock | 'OUTFIT';
-  gridLayout: '2x2' | '3x2';
+  gridLayout: '2x2' | '3x2' | 'character_3col';
   plateCount: number;
   width: number;
   height: number;
@@ -163,21 +195,16 @@ export function formatShortSceneLocation(slugline: string): string {
 }
 
 /**
- * Detects whether an ingredient represents a vehicle or enclosed cabin subject
- * (Corvette, Impala, car, bus, subway, train, airliner cabin, truck) requiring Day/Night headlight
- * separation and `#FAF5E8` windshield/window background compositing cues on interior cabin shots.
- * Matches strictly on `handle` + `label` so bedrooms mentioning a poster/toy car in `visualDescriptor`
- * are never misclassified as vehicles.
+ * Detects whether an ingredient represents a Hero Vehicle ("Vehicle-Character") or enclosed cabin subject
+ * (Corvette, Cutlass, Impala, Jaguar, car, bus, subway, train, airliner cabin, truck) requiring Day/Night
+ * headlight separation and `#FAF5E8` windshield/window background compositing cues on interior cabin shots.
  */
 export function isVehicleOrCabinIngredient(
   handle: string,
   label: string,
-  _visualDescriptor?: string,
+  visualDescriptor?: string,
 ): boolean {
-  const hay = `${handle} ${label}`.toLowerCase();
-  return /\b(?:corvette|impala|chevy|chevrolet|sedan|coupe|car|vehicle|convertible|t-top|automobile|truck|pickup|bus|greyhound|subway|train|cab|taxi|station\s+wagon|airliner|727|jet\s+cabin|windshield|dashboard)\b/.test(
-    hay,
-  );
+  return isHeroVehicleSubject(handle, label, visualDescriptor);
 }
 
 /**
@@ -208,8 +235,8 @@ export function buildFlowMasterId(
 
 /**
  * Builds the canonical `3840x2160` (`16:9`) Pure-Artwork Master `.png` filename:
- * - Characters -> `<HandleStem>_Outfit_Master.png`
- * - Locations & Vehicles/Props -> `<LocationOrPropStem>_{Day|Dusk|Night}_Master.png`
+ * - Characters -> `<HandleStem>_Outfit_Master.png` (or `<Character_Name>_<PlateNN>_Sc<ExactSceneRanges>_<Short_Look_Label>_Master.png` when custom-named)
+ * - Locations, Pets & Vehicles -> `<LocationOrVehicleStem>_{Day|Dusk|Night}_Master.png`
  *   (with `DUSK` automatically falling back to `_Day_Master.png` unless a dedicated Dusk Master is attached).
  */
 export function buildMasterSheetFilename(params: {
@@ -218,10 +245,20 @@ export function buildMasterSheetFilename(params: {
   lightingClock: LightingClock | 'OUTFIT';
   availableMasterSheets?: Record<string, FlowMasterSheetRecord>;
   preferExplicitDusk?: boolean;
+  customMasterFilenameOverride?: string;
 }): {
   masterFilename: string;
   effectiveClock: LightingClock | 'OUTFIT';
 } {
+  if (params.customMasterFilenameOverride && params.customMasterFilenameOverride.trim()) {
+    const cleanName = params.customMasterFilenameOverride.trim();
+    const finalName = /\.(?:png|webp|jpe?g)$/i.test(cleanName) ? cleanName : `${cleanName}.png`;
+    return {
+      masterFilename: finalName,
+      effectiveClock: params.kind === 'character' ? 'OUTFIT' : params.lightingClock,
+    };
+  }
+
   if (params.kind === 'character' || params.lightingClock === 'OUTFIT') {
     const charStem = normalizeMasterHandleStem(params.handle, false);
     return {
@@ -260,6 +297,7 @@ export function inferEffectiveSlotAngle(params: {
   shotScaleLabel: string;
   actionText: string;
   isVehicle: boolean;
+  isInsideVehicleCabin?: boolean;
 }): FlowSlotTargetAngle {
   if (params.explicitAngle !== 'auto') {
     return params.explicitAngle;
@@ -268,25 +306,30 @@ export function inferEffectiveSlotAngle(params: {
   const scaleLower = params.shotScaleLabel.toLowerCase();
   const slugUpper = params.slugline.trim().toUpperCase();
   const actionLower = params.actionText.toLowerCase();
+  const isArmWristShot =
+    /\b(?:insert|extreme\s+close|macro)\b/.test(scaleLower) &&
+    /\b(?:wrist|watch|forearm|sleeve|hand|hands|fingers|palm|charcoal|eraser|dipstick|wrench)\b/.test(
+      actionLower,
+    );
   const isCloseShot =
     /\b(?:insert|extreme\s+close|close-up|macro|detail)\b/.test(scaleLower) ||
     /\b(?:wrist|watch|hands|fingers|sketch|dial|steering\s+wheel|collar)\b/.test(actionLower);
 
-  if (params.slotRole === 'vehicle_or_prop_master') {
-    if (params.isVehicle) {
-      const isInsideCabin =
-        (slugUpper.startsWith('INT.') &&
-          /\b(?:CORVETTE|IMPALA|CAR|CABIN|BUS|TRAIN|SUBWAY|TRUCK|SEAT)\b/.test(slugUpper)) ||
-        /\b(?:dashboard|steering\s+wheel|passenger\s+seat|driver\s+seat|windshield|rearview)\b/.test(
-          actionLower,
-        );
-      if (isInsideCabin) return 'interior_cabin';
-      if (/\b(?:open\s+door|trunk|hood|loading|climbs\s+in|steps\s+out)\b/.test(actionLower)) {
-        return 'all_open_rig';
-      }
-      if (isCloseShot) return 'closeup_detail';
-      return 'exterior_closed';
+  if (params.isVehicle) {
+    if (
+      params.isInsideVehicleCabin ||
+      isInteriorVehicleCabinShot(params.slugline, params.actionText)
+    ) {
+      return 'interior_cabin';
     }
+    if (isExteriorOpenRigAction(params.slugline, params.actionText)) {
+      return 'all_open_rig';
+    }
+    if (isCloseShot) return 'closeup_detail';
+    return 'exterior_closed';
+  }
+
+  if (params.slotRole === 'vehicle_or_prop_master') {
     return isCloseShot ? 'closeup_detail' : 'exterior_closed';
   }
 
@@ -300,12 +343,18 @@ export function inferEffectiveSlotAngle(params: {
     return 'interior_cabin';
   }
 
-  // Character primary or secondary outfit master
+  // Character primary or secondary 3-Column Outfit Master
+  if (isArmWristShot) {
+    return 'arm_hand_wrist_detail';
+  }
+  if (params.isInsideVehicleCabin) {
+    return 'interior_cabin';
+  }
   return isCloseShot ? 'closeup_detail' : 'auto';
 }
 
 /**
- * Produces a 2D-safe, 3D-lexicon-free (`BLENDER_3D_LEAK_REGEX`-clean) Master-Sheet quadrant sampling phrase.
+ * Produces a 2D-safe, 3D-lexicon-free (`BLENDER_3D_LEAK_REGEX`-clean) Master-Sheet quadrant/column sampling phrase.
  */
 export function describeMasterSlotAngleCue(params: {
   slotRole: BoundFlowReferenceSlot['slotRole'];
@@ -313,29 +362,33 @@ export function describeMasterSlotAngleCue(params: {
   lightingClock: LightingClock | 'OUTFIT';
   isVehicle: boolean;
   shotScaleLabel: string;
+  isPropsGroup?: boolean;
+  propItemLabel?: string;
 }): string {
   const isNight = params.lightingClock === 'NIGHT';
   const clockWord = isNight ? 'night' : params.lightingClock === 'DUSK' ? 'dusk' : 'day';
 
-  if (params.slotRole === 'character_primary_master' || params.slotRole === 'character_secondary_master') {
+  if (
+    params.slotRole === 'character_primary_master' ||
+    params.slotRole === 'character_secondary_master'
+  ) {
     switch (params.effectiveAngle) {
+      case 'arm_hand_wrist_detail':
+        return 'sample right-column 8-pose full-arm, sleeve, and wrist/hand continuity study';
       case 'closeup_detail':
-        return 'sample 2x2 facial expression and hands close-up study';
+        return 'sample center-column 2x2 facial expression bust and right-column hand continuity study';
       case 'exterior_closed':
-        return 'sample full-body standing front turnaround view';
+        return 'sample left-column full-body standing front turnaround view';
       case 'all_open_rig':
-        return 'sample full-body dynamic gesture pose view';
+        return 'sample left-column full-body turnaround and right-column full-arm gesture study';
       case 'interior_cabin':
-        return 'sample seatedwaist-up three-quarter conversation view'.replace(
-          'seatedwaist-up',
-          'seated waist-up',
-        );
+        return 'sample seated waist-up three-quarter conversation view with matching sleeve and wrist state';
       default: {
         const scaleLower = params.shotScaleLabel.toLowerCase();
         if (/\b(?:wide|master|establishing|full)\b/.test(scaleLower)) {
-          return 'sample full-body turnaround silhouette view';
+          return 'sample left-column full-body turnaround silhouette view';
         }
-        return 'sample medium 3/4 character turnaround view';
+        return 'sample medium 3/4 character turnaround and center 2x2 expression bust';
       }
     }
   }
@@ -344,17 +397,23 @@ export function describeMasterSlotAngleCue(params: {
     switch (params.effectiveAngle) {
       case 'interior_cabin':
         return isNight
-          ? 'sample interior glowing-dash cabin view, closed T-tops; composite night exterior cleanly through glass beyond #FAF5E8 studio plate'
-          : 'sample interior cabin view, closed T-tops; composite daylight exterior cleanly through windshield beyond #FAF5E8 studio plate';
+          ? 'sample interior glowing-dash cabin view; replace neutral #FAF5E8 outside windshield and side glass with night exterior scenery'
+          : 'sample interior cabin view; replace neutral #FAF5E8 outside windshield and side glass with daylight exterior scenery';
       case 'all_open_rig':
-        return `sample open-doors and hood ${clockWord} cutaway view`;
+        return `sample straight-on eye-level 4-quadrant all-open doors, hood, and trunk ${clockWord} view`;
       case 'closeup_detail':
-        return `sample tactile chrome, wheel, and dashboard detail ${clockWord} view`;
+      case 'arm_hand_wrist_detail':
+        return `sample tactile steering wheel, shifter, latch, and gauge insert ${clockWord} view`;
       default:
         return isNight
-          ? 'sample exterior closed T-tops night view with warm headlights'
-          : `sample exterior closed-body ${clockWord} three-quarter view`;
+          ? 'sample exterior nocturnal turnaround view with warm pop-up headlights and glowing tail lamps'
+          : `sample exterior closed-body ${clockWord} turnaround view`;
     }
+  }
+
+  if (params.isPropsGroup) {
+    const cleanProp = params.propItemLabel?.replace(/\s*\([^)]*\)/g, '').trim() || 'active handheld object';
+    return `sample ${cleanProp} cell from 3x2 Handheld Props Master on #FAF5E8`;
   }
 
   if (params.slotRole === 'location_master') {
@@ -364,26 +423,168 @@ export function describeMasterSlotAngleCue(params: {
       case 'all_open_rig':
         return `sample wide 4-wall architectural cutaway ${clockWord} view`;
       case 'closeup_detail':
+      case 'arm_hand_wrist_detail':
         return `sample architectural surface and tabletop detail ${clockWord} view`;
       default:
-        return `sample interior eye-level room ${clockWord} view`;
+        return `sample character-free interior eye-level room ${clockWord} view`;
     }
   }
 
-  // Hero prop / non-vehicle Slot 3
-  if (params.effectiveAngle === 'closeup_detail') {
+  if (
+    params.effectiveAngle === 'closeup_detail' ||
+    params.effectiveAngle === 'arm_hand_wrist_detail'
+  ) {
     return 'sample macro tactile hero-prop front detail view';
   }
   return `sample isolated #FAF5E8 hero-prop ${clockWord} study view`;
 }
 
+function buildPlainStagingSummary(params: {
+  slugline: string;
+  lightingClock: LightingClock;
+  isInsideVehicleCabin: boolean;
+  vehicleLabel?: string | null;
+  exteriorLocationLabel?: string | null;
+  primaryCharacter: FlowIngredientSpec | null;
+  secondaryCharacter?: FlowIngredientSpec | null;
+  activeHandheldPropLabel?: string | null;
+  deferredHandheldPropLabel?: string | null;
+  suppressedWearables: string[];
+  suppressedRoomProps: string[];
+  deferredHandheldProp: DeferredHandheldPropCue | null;
+  windowCompositingCue: string | null;
+}): ShotPlainStagingGuide {
+  const isIntExt = /^(?:INT\.\/EXT\.|EXT\.\/INT\.|I\/E\.)/i.test(params.slugline.trim());
+  const isExt = /^EXT\./i.test(params.slugline.trim()) && !isIntExt;
+  const spaceWord = isIntExt ? 'Interior / Exterior' : isExt ? 'Exterior' : 'Interior';
+  const clockWord =
+    params.lightingClock === 'NIGHT'
+      ? 'Night'
+      : params.lightingClock === 'DUSK'
+        ? 'Dusk'
+        : 'Day';
+
+  let locationOrCabinLine: string;
+  if (params.isInsideVehicleCabin && params.vehicleLabel) {
+    const cleanVeh = prettifySlugLabelIfNeeded(
+      params.vehicleLabel.replace(/\s*\([^)]*\)/g, '').trim(),
+    );
+    const cleanExt = params.exteriorLocationLabel
+      ? prettifySlugLabelIfNeeded(
+          params.exteriorLocationLabel.replace(/\s*\([^)]*\)/g, '').trim(),
+        )
+      : undefined;
+    const outsideSuffix =
+      cleanExt && cleanExt.toLowerCase() !== cleanVeh.toLowerCase()
+        ? ` — ${cleanExt} Outside Glass`
+        : '';
+    locationOrCabinLine = `${cleanVeh} Cabin${outsideSuffix} (${spaceWord} · ${clockWord})`;
+  } else {
+    const baseLoc =
+      (params.exteriorLocationLabel
+        ? prettifySlugLabelIfNeeded(
+            params.exteriorLocationLabel.replace(/\s*\([^)]*\)/g, '').trim(),
+          )
+        : '') || formatShortSceneLocation(params.slugline);
+    locationOrCabinLine = `${baseLoc} (${spaceWord} · ${clockWord})`;
+  }
+
+  const actorPhrases: string[] = [];
+  for (const actor of [params.primaryCharacter, params.secondaryCharacter]) {
+    if (!actor) continue;
+    const badge = formatPlainHumanPlateBadge({
+      handle: actor.handle,
+      label: actor.label,
+      slotRole: 'character_primary_master',
+      lightingClock: 'OUTFIT',
+      isVehicle: false,
+    });
+    actorPhrases.push(
+      badge.shortLookOrRoleLabel
+        ? `${badge.shortSubjectLabel} (${badge.shortLookOrRoleLabel})`
+        : badge.shortSubjectLabel,
+    );
+  }
+
+  const propSummary =
+    params.activeHandheldPropLabel ?? params.deferredHandheldPropLabel ?? null;
+  if (propSummary) {
+    const cleanProp = propSummary.replace(/\s*\([^)]*\)/g, '').trim();
+    actorPhrases.push(`Active Prop: ${cleanProp}`);
+  } else if (
+    !params.isInsideVehicleCabin &&
+    params.vehicleLabel
+  ) {
+    const cleanVeh = params.vehicleLabel.replace(/\s*\([^)]*\)/g, '').trim();
+    actorPhrases.push(`Vehicle: ${cleanVeh}`);
+  }
+
+  const charactersAndPropsLine =
+    actorPhrases.length > 0
+      ? actorPhrases.join(' · ')
+      : 'Character-free architectural / insert staging';
+
+  return {
+    locationOrCabinLine,
+    charactersAndPropsLine,
+    suppressedWearables: params.suppressedWearables,
+    suppressedRoomProps: params.suppressedRoomProps,
+    deferredHandheldProp: params.deferredHandheldProp,
+    windowCompositingCue: params.windowCompositingCue,
+  };
+}
+
+function applyManualOrLinkedOverrideToSlot(
+  slot: BoundFlowReferenceSlot,
+  manualLink: ManualSlotPlateLink | undefined,
+  linkedPlate: LinkedReferencePlateRecord | null,
+): BoundFlowReferenceSlot {
+  if (manualLink) {
+    return {
+      ...slot,
+      handle: manualLink.handle,
+      label: manualLink.label,
+      humanDisplayBadge: manualLink.humanDisplayBadge,
+      masterFilename: manualLink.masterFilename,
+      lightingClock: manualLink.lightingClock ?? slot.lightingClock,
+      isVehicleOrCabinSubject:
+        manualLink.isVehicleOrCabinSubject ?? slot.isVehicleOrCabinSubject,
+      isLinkedFile: Boolean(manualLink.assetId || manualLink.plateId),
+      linkedPlateId: manualLink.plateId,
+      linkedAssetId: manualLink.assetId,
+    };
+  }
+  if (linkedPlate) {
+    return {
+      ...slot,
+      humanDisplayBadge: linkedPlate.humanBadgeLabel,
+      plateNumber: linkedPlate.plateNumber ?? slot.plateNumber,
+      masterFilename: linkedPlate.filename,
+      lightingClock: linkedPlate.lightingClock,
+      isLinkedFile: true,
+      linkedPlateId: linkedPlate.plateId,
+      linkedAssetId: linkedPlate.assetId,
+    };
+  }
+  return slot;
+}
+
 /**
- * Routes a shot's active ingredients into Google Flow's strict `<= 3` 16:9 Pure-Artwork Master PNG slots:
- * - Slot 1: Location Master (`_Day_Master.png` / `_Dusk_Master.png` / `_Night_Master.png`)
- * - Slot 2: Primary Character Outfit Master (`_Outfit_Master.png`)
- * - Slot 3: Secondary Character Outfit Master OR Hero Vehicle/Prop Master (`_Day_Master.png` / `_Night_Master.png`)
+ * Routes a shot's active ingredients into Google Flow's strict `<= 3` 16:9 Pure-Artwork Master PNG slots
+ * using the deterministic 4-Bucket Vehicle & Prop Slot Router (`0` AI calls):
+ * - Bucket A (Hero Vehicles):
+ *   * `INT. VEHICLE` / cabin shots -> Slot 1 = Vehicle Cabin `Day/Night_Master.png` + `#FAF5E8` window-compositing cue,
+ *     freeing Slot 2 for Driver and Slot 3 for Passenger or Handheld Prop!
+ *   * `EXT.` vehicle shots -> Slot 1 = Location Master, Slot 2 = Character 1, Slot 3 = Vehicle Master (`all_open_rig` when hood/doors/trunk open).
+ * - Bucket B (Wearables: watches, chains, rings, glasses, headsets, shoes): suppressed (`0` extra slots; baked onto Character Plate).
+ * - Bucket C (Fixed Room/Wall/Furniture Props: portraits, lamps, beds, boomboxes, mirrors): suppressed (`0` extra slots on character shots).
+ * - Bucket D (Active Handheld Objects):
+ *   * `0..1` character in shot -> Slot 3 (or Slot 2) `<Location>_Sc<NNN>_Props_Master.png`
+ *   * `2+` characters in shot -> Slots `1..3` stay locked to Location/Cabin + Character 1 + Character 2 so faces never drop;
+ *     populates `stagingGuide.deferredHandheldProp` for 1-click `[+ Insert 4s Close-Up Prop Cutaway]`.
  */
 export function resolveShotFlowReferenceSlots(params: {
+  sceneNumber?: number;
   slugline: string;
   era?: string;
   isNocturnalHint?: boolean;
@@ -394,9 +595,13 @@ export function resolveShotFlowReferenceSlots(params: {
   sceneAndPropIngredients: readonly FlowIngredientSpec[];
   slotTargetAngles?: Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>;
   availableMasterSheets?: Record<string, FlowMasterSheetRecord>;
+  linkedPlatesById?: Record<string, LinkedReferencePlateRecord>;
+  shotManualSlotLinks?: Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>;
+  sceneManualSlotLinks?: Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>;
 }): {
   lightingClock: LightingClock;
   slots: BoundFlowReferenceSlot[];
+  stagingGuide: ShotPlainStagingGuide;
 } {
   const lightingClock = parseSceneLightingClock(
     params.slugline,
@@ -404,24 +609,136 @@ export function resolveShotFlowReferenceSlots(params: {
     params.isNocturnalHint,
   );
 
-  const primaryLocation =
-    params.sceneAndPropIngredients.find((s) => s.kind === 'scene') ??
-    params.sceneAndPropIngredients[0] ??
-    null;
-  const heroPropOrVehicle =
-    params.sceneAndPropIngredients.find((s) => s !== primaryLocation) ?? null;
+  const hasSecondCharacter = Boolean(
+    params.secondaryCharacter &&
+      params.secondaryCharacter.handle !== params.primaryCharacter?.handle,
+  );
+  const characterCount =
+    (params.primaryCharacter ? 1 : 0) + (hasSecondCharacter ? 1 : 0);
+  const hasCharactersInFrame = characterCount > 0;
+
+  // Separate primary architectural scene plate from candidate vehicle / prop ingredients
+  const nonVehicleScenes = params.sceneAndPropIngredients.filter(
+    (s) => s.kind === 'scene' && !isVehicleOrCabinIngredient(s.handle, s.label, s.visualDescriptor),
+  );
+  const heroVehicles = params.sceneAndPropIngredients.filter((s) =>
+    isVehicleOrCabinIngredient(s.handle, s.label, s.visualDescriptor),
+  );
+  const otherProps = params.sceneAndPropIngredients.filter(
+    (s) => !nonVehicleScenes.includes(s) && !heroVehicles.includes(s),
+  );
+
+  const primaryExteriorOrRoom = nonVehicleScenes[0] ?? null;
+  const primaryVehicle = heroVehicles[0] ?? null;
+
+  const isInsideCabin =
+    Boolean(primaryVehicle) &&
+    isInteriorVehicleCabinShot(params.slugline, params.actionText);
+
+  const inlineDetected = detectSuppressedInlinePropsInAction({
+    actionText: params.actionText,
+    hasCharactersInFrame,
+  });
+  const suppressedWearables = [...inlineDetected.wearables];
+  const suppressedRoomProps = [...inlineDetected.roomProps];
+  const activeHandheldProps: FlowIngredientSpec[] = [];
+
+  for (const propItem of otherProps) {
+    const bucket = classifyPropRoutingBucket({
+      handle: propItem.handle,
+      label: propItem.label,
+      visualDescriptor: propItem.visualDescriptor,
+      hasCharactersInFrame,
+    });
+    const cleanPropName = propItem.label.replace(/\s*\([^)]*\)/g, '').trim();
+    if (bucket === 'baked_on_character') {
+      if (!suppressedWearables.includes(cleanPropName)) {
+        suppressedWearables.push(cleanPropName);
+      }
+    } else if (bucket === 'baked_on_location') {
+      if (!suppressedRoomProps.includes(cleanPropName)) {
+        suppressedRoomProps.push(cleanPropName);
+      }
+    } else {
+      activeHandheldProps.push(propItem);
+    }
+  }
 
   const slots: BoundFlowReferenceSlot[] = [];
+  let windowCompositingCue: string | null = null;
+  let deferredHandheldProp: DeferredHandheldPropCue | null = null;
 
-  // Slot 1 — Location Master (Day / Dusk / Night)
-  if (primaryLocation) {
-    const locVehicle = isVehicleOrCabinIngredient(
-      primaryLocation.handle,
-      primaryLocation.label,
-      primaryLocation.visualDescriptor,
-    );
+  // ── SLOT 1: Bucket A Interior Vehicle Cabin Master OR Architectural Location Master ──
+  if (isInsideCabin && primaryVehicle) {
+    windowCompositingCue = buildVehicleCabinWindowCompositingCue({
+      slugline: params.slugline,
+      exteriorLocationLabel: primaryExteriorOrRoom?.label ?? formatShortSceneLocation(params.slugline),
+      lightingClock,
+    });
     const { masterFilename, effectiveClock } = buildMasterSheetFilename({
-      handle: primaryLocation.handle,
+      handle: primaryVehicle.handle,
+      kind: 'prop',
+      lightingClock,
+      availableMasterSheets: params.availableMasterSheets,
+    });
+    const explicitAngle = params.slotTargetAngles?.[1] ?? 'interior_cabin';
+    const effectiveAngle = inferEffectiveSlotAngle({
+      slotRole: 'location_master',
+      explicitAngle,
+      slugline: params.slugline,
+      shotScaleLabel: params.shotScaleLabel,
+      actionText: params.actionText,
+      isVehicle: true,
+      isInsideVehicleCabin: true,
+    });
+    const badge = formatPlainHumanPlateBadge({
+      handle: primaryVehicle.handle,
+      label: primaryVehicle.label,
+      slotRole: 'location_master',
+      lightingClock: effectiveClock,
+      isVehicle: true,
+      isInsideCabin: true,
+    });
+    const baseSlot1: BoundFlowReferenceSlot = {
+      slotNumber: 1,
+      slotRole: 'location_master',
+      roleLabel: 'Location / Cabin Master',
+      handle: primaryVehicle.handle,
+      label: primaryVehicle.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      shortSubjectLabel: badge.shortSubjectLabel,
+      shortLookOrRoleLabel: badge.shortLookOrRoleLabel,
+      masterFilename,
+      lightingClock: effectiveClock,
+      targetAngle: explicitAngle,
+      resolvedAngleCue: describeMasterSlotAngleCue({
+        slotRole: 'location_master',
+        effectiveAngle,
+        lightingClock: effectiveClock,
+        isVehicle: true,
+        shotScaleLabel: params.shotScaleLabel,
+      }),
+      isVehicleOrCabinSubject: true,
+      windowCompositingCue,
+      routingBucket: 'hero_vehicle',
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: primaryVehicle.handle,
+      expectedAssetTypes: ['vehicle'],
+      lightingClock: effectiveClock,
+    });
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        baseSlot1,
+        params.shotManualSlotLinks?.[1] ?? params.sceneManualSlotLinks?.[1],
+        linked,
+      ),
+    );
+  } else if (primaryExteriorOrRoom) {
+    const { masterFilename, effectiveClock } = buildMasterSheetFilename({
+      handle: primaryExteriorOrRoom.handle,
       kind: 'scene',
       lightingClock,
       availableMasterSheets: params.availableMasterSheets,
@@ -433,14 +750,23 @@ export function resolveShotFlowReferenceSlots(params: {
       slugline: params.slugline,
       shotScaleLabel: params.shotScaleLabel,
       actionText: params.actionText,
-      isVehicle: locVehicle,
+      isVehicle: false,
     });
-    slots.push({
+    const badge = formatPlainHumanPlateBadge({
+      handle: primaryExteriorOrRoom.handle,
+      label: primaryExteriorOrRoom.label,
+      slotRole: 'location_master',
+      lightingClock: effectiveClock,
+      isVehicle: false,
+    });
+    const baseSlot1: BoundFlowReferenceSlot = {
       slotNumber: 1,
       slotRole: 'location_master',
       roleLabel: 'Location Master',
-      handle: primaryLocation.handle,
-      label: primaryLocation.label,
+      handle: primaryExteriorOrRoom.handle,
+      label: primaryExteriorOrRoom.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      shortSubjectLabel: badge.shortSubjectLabel,
       masterFilename,
       lightingClock: effectiveClock,
       targetAngle: explicitAngle,
@@ -448,14 +774,28 @@ export function resolveShotFlowReferenceSlots(params: {
         slotRole: 'location_master',
         effectiveAngle,
         lightingClock: effectiveClock,
-        isVehicle: locVehicle,
+        isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
       }),
-      isVehicleOrCabinSubject: locVehicle,
+      isVehicleOrCabinSubject: false,
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: primaryExteriorOrRoom.handle,
+      expectedAssetTypes: ['location'],
+      lightingClock: effectiveClock,
     });
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        baseSlot1,
+        params.shotManualSlotLinks?.[1] ?? params.sceneManualSlotLinks?.[1],
+        linked,
+      ),
+    );
   }
 
-  // Slot 2 — Primary Character Outfit Master
+  // ── SLOT 2 (or 1 if no location): Primary Character Master ──
   if (params.primaryCharacter && slots.length < 3) {
     const slotNum = (slots.length + 1) as 1 | 2 | 3;
     const { masterFilename } = buildMasterSheetFilename({
@@ -472,13 +812,25 @@ export function resolveShotFlowReferenceSlots(params: {
       shotScaleLabel: params.shotScaleLabel,
       actionText: params.actionText,
       isVehicle: false,
+      isInsideVehicleCabin: isInsideCabin,
     });
-    slots.push({
-      slotNumber: slotNum,
-      slotRole: 'character_primary_master',
-      roleLabel: 'Character 1 Outfit Master',
+    const badge = formatPlainHumanPlateBadge({
       handle: params.primaryCharacter.handle,
       label: params.primaryCharacter.label,
+      slotRole: 'character_primary_master',
+      lightingClock: 'OUTFIT',
+      isVehicle: false,
+    });
+    const baseChar1: BoundFlowReferenceSlot = {
+      slotNumber: slotNum,
+      slotRole: 'character_primary_master',
+      roleLabel: isInsideCabin ? 'Driver / Character 1 Master' : 'Character 1 Outfit Master',
+      handle: params.primaryCharacter.handle,
+      label: params.primaryCharacter.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      plateNumber: badge.plateNumber,
+      shortSubjectLabel: badge.shortSubjectLabel,
+      shortLookOrRoleLabel: badge.shortLookOrRoleLabel,
       masterFilename,
       lightingClock: 'OUTFIT',
       targetAngle: explicitAngle,
@@ -490,38 +842,68 @@ export function resolveShotFlowReferenceSlots(params: {
         shotScaleLabel: params.shotScaleLabel,
       }),
       isVehicleOrCabinSubject: false,
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: params.primaryCharacter.handle,
+      expectedAssetTypes: ['character', 'pet'],
+      lightingClock: 'OUTFIT',
     });
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        baseChar1,
+        params.shotManualSlotLinks?.[slotNum] ?? params.sceneManualSlotLinks?.[slotNum],
+        linked,
+      ),
+    );
   }
 
-  // Slot 3 — Hero Vehicle/Prop Master OR Secondary Character Outfit Master
-  if (heroPropOrVehicle && slots.length < 3) {
+  // ── SLOT 3 ROUTING:
+  // 1) Exterior Hero Vehicle (when NOT already occupying Slot 1 as cabin!)
+  // 2) Secondary Character (keeps 2-actor faces locked in two-shots; defers handheld prop to 4s cutaway!)
+  // 3) Bucket D Active Handheld Prop Group Master (`<Location>_Sc<NNN>_Props_Master.png`) on 0- or 1-character shots
+  const exteriorVehicleForSlot3 = !isInsideCabin ? primaryVehicle : null;
+  const primaryHandheldProp = activeHandheldProps[0] ?? null;
+
+  if (exteriorVehicleForSlot3 && !hasSecondCharacter && slots.length < 3) {
     const slotNum = (slots.length + 1) as 1 | 2 | 3;
-    const isVeh = isVehicleOrCabinIngredient(
-      heroPropOrVehicle.handle,
-      heroPropOrVehicle.label,
-      heroPropOrVehicle.visualDescriptor,
-    );
     const { masterFilename, effectiveClock } = buildMasterSheetFilename({
-      handle: heroPropOrVehicle.handle,
+      handle: exteriorVehicleForSlot3.handle,
       kind: 'prop',
       lightingClock,
       availableMasterSheets: params.availableMasterSheets,
     });
-    const explicitAngle = params.slotTargetAngles?.[slotNum] ?? 'auto';
+    const defaultAngle: FlowSlotTargetAngle = isExteriorOpenRigAction(
+      params.slugline,
+      params.actionText,
+    )
+      ? 'all_open_rig'
+      : 'auto';
+    const explicitAngle = params.slotTargetAngles?.[slotNum] ?? defaultAngle;
     const effectiveAngle = inferEffectiveSlotAngle({
       slotRole: 'vehicle_or_prop_master',
       explicitAngle,
       slugline: params.slugline,
       shotScaleLabel: params.shotScaleLabel,
       actionText: params.actionText,
-      isVehicle: isVeh,
+      isVehicle: true,
     });
-    slots.push({
+    const badge = formatPlainHumanPlateBadge({
+      handle: exteriorVehicleForSlot3.handle,
+      label: exteriorVehicleForSlot3.label,
+      slotRole: 'vehicle_or_prop_master',
+      lightingClock: effectiveClock,
+      isVehicle: true,
+    });
+    const baseVehSlot: BoundFlowReferenceSlot = {
       slotNumber: slotNum,
       slotRole: 'vehicle_or_prop_master',
-      roleLabel: isVeh ? 'Hero Vehicle Master' : 'Hero Prop Master',
-      handle: heroPropOrVehicle.handle,
-      label: heroPropOrVehicle.label,
+      roleLabel: 'Hero Vehicle Master',
+      handle: exteriorVehicleForSlot3.handle,
+      label: exteriorVehicleForSlot3.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      shortSubjectLabel: badge.shortSubjectLabel,
       masterFilename,
       lightingClock: effectiveClock,
       targetAngle: explicitAngle,
@@ -529,16 +911,44 @@ export function resolveShotFlowReferenceSlots(params: {
         slotRole: 'vehicle_or_prop_master',
         effectiveAngle,
         lightingClock: effectiveClock,
-        isVehicle: isVeh,
+        isVehicle: true,
         shotScaleLabel: params.shotScaleLabel,
       }),
-      isVehicleOrCabinSubject: isVeh,
+      isVehicleOrCabinSubject: true,
+      routingBucket: 'hero_vehicle',
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: exteriorVehicleForSlot3.handle,
+      expectedAssetTypes: ['vehicle'],
+      lightingClock: effectiveClock,
     });
-  } else if (
-    params.secondaryCharacter &&
-    params.secondaryCharacter.handle !== params.primaryCharacter?.handle &&
-    slots.length < 3
-  ) {
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        baseVehSlot,
+        params.shotManualSlotLinks?.[slotNum] ?? params.sceneManualSlotLinks?.[slotNum],
+        linked,
+      ),
+    );
+    // If an exterior vehicle + 1 actor shot ALSO has a loose handheld prop (e.g. Jose + Cutlass + dipstick in Sc. 5),
+    // offer the 4s close-up prop cutaway helper as well!
+    if (primaryHandheldProp) {
+      deferredHandheldProp = {
+        handle: primaryHandheldProp.handle,
+        label: primaryHandheldProp.label,
+        propsMasterFilename: buildHandheldPropsMasterFilename({
+          sceneNumber: params.sceneNumber,
+          locationHandleOrSlug:
+            primaryExteriorOrRoom?.handle ?? formatShortSceneLocation(params.slugline),
+          propHandle: primaryHandheldProp.handle,
+        }),
+        characterHandle: params.primaryCharacter?.handle ?? null,
+        characterLabel: params.primaryCharacter?.label ?? null,
+      };
+    }
+  } else if (hasSecondCharacter && params.secondaryCharacter && slots.length < 3) {
+    // Two-character shot: keep Character 2 in Slot 3 so actor faces NEVER drop out of two-shots!
     const slotNum = (slots.length + 1) as 1 | 2 | 3;
     const { masterFilename } = buildMasterSheetFilename({
       handle: params.secondaryCharacter.handle,
@@ -554,13 +964,25 @@ export function resolveShotFlowReferenceSlots(params: {
       shotScaleLabel: params.shotScaleLabel,
       actionText: params.actionText,
       isVehicle: false,
+      isInsideVehicleCabin: isInsideCabin,
     });
-    slots.push({
-      slotNumber: slotNum,
-      slotRole: 'character_secondary_master',
-      roleLabel: 'Character 2 Outfit Master',
+    const badge = formatPlainHumanPlateBadge({
       handle: params.secondaryCharacter.handle,
       label: params.secondaryCharacter.label,
+      slotRole: 'character_secondary_master',
+      lightingClock: 'OUTFIT',
+      isVehicle: false,
+    });
+    const baseChar2: BoundFlowReferenceSlot = {
+      slotNumber: slotNum,
+      slotRole: 'character_secondary_master',
+      roleLabel: isInsideCabin ? 'Passenger / Character 2 Master' : 'Character 2 Outfit Master',
+      handle: params.secondaryCharacter.handle,
+      label: params.secondaryCharacter.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      plateNumber: badge.plateNumber,
+      shortSubjectLabel: badge.shortSubjectLabel,
+      shortLookOrRoleLabel: badge.shortLookOrRoleLabel,
       masterFilename,
       lightingClock: 'OUTFIT',
       targetAngle: explicitAngle,
@@ -572,19 +994,174 @@ export function resolveShotFlowReferenceSlots(params: {
         shotScaleLabel: params.shotScaleLabel,
       }),
       isVehicleOrCabinSubject: false,
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: params.secondaryCharacter.handle,
+      expectedAssetTypes: ['character', 'pet'],
+      lightingClock: 'OUTFIT',
+    });
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        baseChar2,
+        params.shotManualSlotLinks?.[slotNum] ?? params.sceneManualSlotLinks?.[slotNum],
+        linked,
+      ),
+    );
+
+    if (primaryHandheldProp) {
+      deferredHandheldProp = {
+        handle: primaryHandheldProp.handle,
+        label: primaryHandheldProp.label,
+        propsMasterFilename: buildHandheldPropsMasterFilename({
+          sceneNumber: params.sceneNumber,
+          locationHandleOrSlug:
+            primaryExteriorOrRoom?.handle ??
+            primaryVehicle?.handle ??
+            formatShortSceneLocation(params.slugline),
+          propHandle: primaryHandheldProp.handle,
+        }),
+        characterHandle: params.primaryCharacter?.handle ?? null,
+        characterLabel: params.primaryCharacter?.label ?? null,
+      };
+    }
+  } else if (primaryHandheldProp && slots.length < 3) {
+    // 0- or 1-character shot with Bucket D active handheld prop -> bind 3x2 Props_Master.png!
+    const slotNum = (slots.length + 1) as 1 | 2 | 3;
+    const propsMasterFilename = buildHandheldPropsMasterFilename({
+      sceneNumber: params.sceneNumber,
+      locationHandleOrSlug:
+        primaryExteriorOrRoom?.handle ??
+        primaryVehicle?.handle ??
+        formatShortSceneLocation(params.slugline),
+      propHandle: primaryHandheldProp.handle,
+    });
+    const explicitAngle = params.slotTargetAngles?.[slotNum] ?? 'closeup_detail';
+    const badge = formatPlainHumanPlateBadge({
+      handle: primaryHandheldProp.handle,
+      label: primaryHandheldProp.label,
+      slotRole: 'vehicle_or_prop_master',
+      lightingClock: 'OUTFIT',
+      isVehicle: false,
+      isPropsGroup: true,
+    });
+    const basePropSlot: BoundFlowReferenceSlot = {
+      slotNumber: slotNum,
+      slotRole: 'vehicle_or_prop_master',
+      roleLabel: 'Handheld Props Master',
+      handle: primaryHandheldProp.handle,
+      label: primaryHandheldProp.label,
+      humanDisplayBadge: badge.humanDisplayBadge,
+      shortSubjectLabel: badge.shortSubjectLabel,
+      shortLookOrRoleLabel: badge.shortLookOrRoleLabel,
+      masterFilename: propsMasterFilename,
+      lightingClock: 'OUTFIT',
+      targetAngle: explicitAngle,
+      resolvedAngleCue: describeMasterSlotAngleCue({
+        slotRole: 'vehicle_or_prop_master',
+        effectiveAngle: explicitAngle,
+        lightingClock: 'OUTFIT',
+        isVehicle: false,
+        shotScaleLabel: params.shotScaleLabel,
+        isPropsGroup: true,
+        propItemLabel: primaryHandheldProp.label,
+      }),
+      isVehicleOrCabinSubject: false,
+      routingBucket: 'handheld_prop',
+    };
+    const linked = findBestLinkedPlateForSlot({
+      linkedPlatesById: params.linkedPlatesById,
+      sceneNumber: params.sceneNumber,
+      handle: primaryHandheldProp.handle,
+      expectedAssetTypes: ['props'],
+      lightingClock: 'OUTFIT',
+    });
+    slots.push(
+      applyManualOrLinkedOverrideToSlot(
+        basePropSlot,
+        params.shotManualSlotLinks?.[slotNum] ?? params.sceneManualSlotLinks?.[slotNum],
+        linked,
+      ),
+    );
+  }
+
+  // Allow explicit manual slot overrides on any still-open slot (up to 3 total)
+  for (const openSlotNum of [1, 2, 3] as const) {
+    if (slots.length >= 3) break;
+    if (slots.some((s) => s.slotNumber === openSlotNum)) continue;
+    const manual =
+      params.shotManualSlotLinks?.[openSlotNum] ?? params.sceneManualSlotLinks?.[openSlotNum];
+    if (!manual) continue;
+    const isVeh = Boolean(manual.isVehicleOrCabinSubject);
+    const clock = manual.lightingClock ?? 'OUTFIT';
+    const explicitAngle = params.slotTargetAngles?.[openSlotNum] ?? 'auto';
+    slots.push({
+      slotNumber: openSlotNum,
+      slotRole:
+        openSlotNum === 1
+          ? 'location_master'
+          : openSlotNum === 2
+            ? 'character_primary_master'
+            : 'vehicle_or_prop_master',
+      roleLabel: openSlotNum === 1 ? 'Linked Master Plate' : `Linked Slot ${openSlotNum} Plate`,
+      handle: manual.handle,
+      label: manual.label,
+      humanDisplayBadge: manual.humanDisplayBadge,
+      masterFilename: manual.masterFilename,
+      lightingClock: clock,
+      targetAngle: explicitAngle,
+      resolvedAngleCue: describeMasterSlotAngleCue({
+        slotRole:
+          openSlotNum === 1
+            ? 'location_master'
+            : openSlotNum === 2
+              ? 'character_primary_master'
+              : 'vehicle_or_prop_master',
+        effectiveAngle: explicitAngle,
+        lightingClock: clock,
+        isVehicle: isVeh,
+        shotScaleLabel: params.shotScaleLabel,
+      }),
+      isVehicleOrCabinSubject: isVeh,
+      isLinkedFile: true,
+      linkedPlateId: manual.plateId,
+      linkedAssetId: manual.assetId,
     });
   }
 
+  const finalSlots = slots
+    .slice(0, 3)
+    .map((s, idx) => ({ ...s, slotNumber: (idx + 1) as 1 | 2 | 3 }));
+
+  const stagingGuide = buildPlainStagingSummary({
+    slugline: params.slugline,
+    lightingClock,
+    isInsideVehicleCabin: isInsideCabin,
+    vehicleLabel: primaryVehicle?.label ?? null,
+    exteriorLocationLabel: primaryExteriorOrRoom?.label ?? null,
+    primaryCharacter: params.primaryCharacter,
+    secondaryCharacter: hasSecondCharacter ? params.secondaryCharacter : null,
+    activeHandheldPropLabel:
+      !deferredHandheldProp && primaryHandheldProp ? primaryHandheldProp.label : null,
+    deferredHandheldPropLabel: deferredHandheldProp ? deferredHandheldProp.label : null,
+    suppressedWearables,
+    suppressedRoomProps,
+    deferredHandheldProp,
+    windowCompositingCue,
+  });
+
   return {
     lightingClock,
-    slots: slots.slice(0, 3),
+    slots: finalSlots,
+    stagingGuide,
   };
 }
 
 /**
- * Formats the concise Master-Sheet View Selection Clause for the Google Flow `INGREDIENTS:` slot.
- * Uses parentheses `()` (never square brackets `[]`) and emits each slot's `@Handle` once alongside its
- * `16:9` Master `.png` filename so `@Handle` count stays strictly `<= 3`.
+ * Formats the concise Master-Sheet View Selection Clause for the Google Flow `INGREDIENTS:` slot
+ * and copy-time `@Plate` header attachment. Uses parentheses `()` (never square brackets `[]`)
+ * and emits each slot's `@Handle` once so `@Handle` count stays strictly `<= 3`.
  */
 export function buildMasterSheetViewSelectionClause(
   slots: readonly BoundFlowReferenceSlot[],
@@ -595,10 +1172,82 @@ export function buildMasterSheetViewSelectionClause(
   const masterFiles = capped.map((s) => s.masterFilename).join(', ');
   const items = capped.map((slot) =>
     compact
-      ? `${slot.slotNumber}) ${slot.handle} (${slot.resolvedAngleCue})`
-      : `Slot ${slot.slotNumber} ${slot.handle} (${slot.resolvedAngleCue})`,
+      ? `${slot.slotNumber}) ${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`
+      : `Slot ${slot.slotNumber} ${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`,
   );
-  return `Attach Image Plates (${masterFiles}): 16:9 Pure-Artwork Masters — ${items.join(' · ')}.`;
+  const windowCue = capped.find((s) => s.windowCompositingCue)?.windowCompositingCue;
+  const suffix = windowCue ? ` ${windowCue}` : '';
+  return `Attach Image Plates (${masterFiles}): 16:9 Pure-Artwork Masters — ${items.join(' · ')}.${suffix}`;
+}
+
+/**
+ * Pure deterministic layout calculator for `3840x2160` (`16:9`) Human Character 3-Column Master PNGs:
+ * - Left Panel (`1340 x 1980`): 4-View Matched-Scale Full-Body Turnaround
+ * - Center Panel (`1052 x 1980`): `2x2` Facial Expression Busts (zero `+` cross-hairs)
+ * - Right Panel (`1240 x 1980`): Mandatory Outfit-, Age-, Sleeve-, and Wrist-Locked 8-Pose Full-Arm & Hand Continuity Panel
+ * Centered on `3840 x 2160` `#FAF5E8` (`72px` outer left/right margins, `32px` inner gutters, `90px` top/bottom margins).
+ */
+export function computeCharacter3ColRects(
+  canvasWidth = FLOW_MASTER_WIDTH,
+  canvasHeight = FLOW_MASTER_HEIGHT,
+): MasterGridLayoutPlan {
+  const scaleX = canvasWidth / FLOW_MASTER_WIDTH;
+  const scaleY = canvasHeight / FLOW_MASTER_HEIGHT;
+
+  const leftW = Math.round(CHARACTER_3COL_LEFT_WIDTH * scaleX);
+  const centerW = Math.round(CHARACTER_3COL_CENTER_WIDTH * scaleX);
+  const rightW = Math.round(CHARACTER_3COL_RIGHT_WIDTH * scaleX);
+  const gutterPx = Math.round(CHARACTER_3COL_INNER_GUTTER * scaleX);
+  const panelH = Math.round(CHARACTER_3COL_PANEL_HEIGHT * scaleY);
+
+  const totalContentW = leftW + gutterPx + centerW + gutterPx + rightW;
+  const marginX = Math.max(16, Math.floor((canvasWidth - totalContentW) / 2));
+  const marginY = Math.max(16, Math.floor((canvasHeight - panelH) / 2));
+
+  const x0 = marginX;
+  const x1 = x0 + leftW + gutterPx;
+  const x2 = x1 + centerW + gutterPx;
+
+  return {
+    gridLayout: 'character_3col',
+    cols: 3,
+    rows: 1,
+    canvasWidth,
+    canvasHeight,
+    gutterPx,
+    cells: [
+      {
+        index: 0,
+        col: 0,
+        row: 0,
+        x: x0,
+        y: marginY,
+        width: leftW,
+        height: panelH,
+        panelLabel: 'Left (1340×1980) · 4-View Full-Body Turnaround',
+      },
+      {
+        index: 1,
+        col: 1,
+        row: 0,
+        x: x1,
+        y: marginY,
+        width: centerW,
+        height: panelH,
+        panelLabel: 'Center (1052×1980) · 2×2 Facial Expression Busts',
+      },
+      {
+        index: 2,
+        col: 2,
+        row: 0,
+        x: x2,
+        y: marginY,
+        width: rightW,
+        height: panelH,
+        panelLabel: 'Right (1240×1980) · 8-Pose Full-Arm, Sleeve & Wrist/Hand Panel',
+      },
+    ],
+  };
 }
 
 /**
@@ -713,6 +1362,7 @@ function renderSlicesOnto16x9Canvas(params: {
   canvasWidth: number;
   canvasHeight: number;
   gutterPx: number;
+  forceCharacter3Col?: boolean;
 }): {
   canvas: HTMLCanvasElement;
   plan: MasterGridLayoutPlan;
@@ -720,12 +1370,14 @@ function renderSlicesOnto16x9Canvas(params: {
   if (typeof document === 'undefined') {
     throw new Error('HTML5 Canvas is only available in browser environments.');
   }
-  const plan = computeMasterGridCellRects(
-    params.slices.length,
-    params.canvasWidth,
-    params.canvasHeight,
-    params.gutterPx,
-  );
+  const plan = params.forceCharacter3Col
+    ? computeCharacter3ColRects(params.canvasWidth, params.canvasHeight)
+    : computeMasterGridCellRects(
+        params.slices.length,
+        params.canvasWidth,
+        params.canvasHeight,
+        params.gutterPx,
+      );
   const canvas = document.createElement('canvas');
   canvas.width = params.canvasWidth;
   canvas.height = params.canvasHeight;
@@ -740,7 +1392,8 @@ function renderSlicesOnto16x9Canvas(params: {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  params.slices.slice(0, 6).forEach((slice, idx) => {
+  const maxCells = plan.cells.length;
+  params.slices.slice(0, maxCells).forEach((slice, idx) => {
     const cell = plan.cells[idx];
     if (!cell || slice.sw <= 0 || slice.sh <= 0) return;
     const scale = Math.min(cell.width / slice.sw, cell.height / slice.sh);
@@ -769,14 +1422,18 @@ async function encodeMasterCanvasWithSizeGuard(params: {
   handle: `@${string}`;
   kind: 'character' | 'scene' | 'prop';
   lightingClock: LightingClock | 'OUTFIT';
+  forceCharacter3Col?: boolean;
+  customMasterFilenameOverride?: string;
 }): Promise<StitchedFlowMasterPngResult> {
   const { masterFilename, effectiveClock } = buildMasterSheetFilename({
     handle: params.handle,
     kind: params.kind,
     lightingClock: params.lightingClock,
     preferExplicitDusk: params.lightingClock === 'DUSK',
+    customMasterFilenameOverride: params.customMasterFilenameOverride,
   });
   const masterId = buildFlowMasterId(params.handle, effectiveClock);
+  const maxPlates = params.forceCharacter3Col ? 3 : 6;
 
   let primaryCanvas: HTMLCanvasElement | null = null;
   let fallbackCanvas: HTMLCanvasElement | null = null;
@@ -787,6 +1444,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
       canvasWidth: FLOW_MASTER_WIDTH,
       canvasHeight: FLOW_MASTER_HEIGHT,
       gutterPx: FLOW_MASTER_GUTTER_PX,
+      forceCharacter3Col: params.forceCharacter3Col,
     });
     primaryCanvas = rendered4k.canvas;
     const png4k = await encodeCanvasToBlob(primaryCanvas, 'image/png');
@@ -800,7 +1458,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
         handle: params.handle,
         lightingClock: effectiveClock,
         gridLayout: rendered4k.plan.gridLayout,
-        plateCount: Math.min(6, params.slices.length),
+        plateCount: Math.min(maxPlates, params.slices.length),
         width: FLOW_MASTER_WIDTH,
         height: FLOW_MASTER_HEIGHT,
         byteSize: png4k.size,
@@ -813,6 +1471,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
       canvasWidth: FLOW_MASTER_FALLBACK_WIDTH,
       canvasHeight: FLOW_MASTER_FALLBACK_HEIGHT,
       gutterPx: 28,
+      forceCharacter3Col: params.forceCharacter3Col,
     });
     fallbackCanvas = rendered3200.canvas;
     const png3200 = await encodeCanvasToBlob(fallbackCanvas, 'image/png');
@@ -826,7 +1485,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
         handle: params.handle,
         lightingClock: effectiveClock,
         gridLayout: rendered3200.plan.gridLayout,
-        plateCount: Math.min(6, params.slices.length),
+        plateCount: Math.min(maxPlates, params.slices.length),
         width: FLOW_MASTER_FALLBACK_WIDTH,
         height: FLOW_MASTER_FALLBACK_HEIGHT,
         byteSize: png3200.size,
@@ -843,7 +1502,7 @@ async function encodeMasterCanvasWithSizeGuard(params: {
       handle: params.handle,
       lightingClock: effectiveClock,
       gridLayout: rendered4k.plan.gridLayout,
-      plateCount: Math.min(6, params.slices.length),
+      plateCount: Math.min(maxPlates, params.slices.length),
       width: FLOW_MASTER_WIDTH,
       height: FLOW_MASTER_HEIGHT,
       byteSize: webp4k.size,
@@ -852,6 +1511,41 @@ async function encodeMasterCanvasWithSizeGuard(params: {
     releaseCanvasMemory(primaryCanvas);
     releaseCanvasMemory(fallbackCanvas);
   }
+}
+
+/**
+ * Stitches 3 Human Character panels — Left (`1340x1980` 4-View Turnaround),
+ * Center (`1052x1980` 2x2 Facial Busts), and Right (`1240x1980` 8-Pose Arm/Sleeve/Wrist/Hand Panel) —
+ * onto a uniform `3840 x 2160` (`16:9`) `#FAF5E8` Pure-Artwork Character Master `.png`.
+ */
+export async function stitchCharacter3ColMaster16x9(params: {
+  panelBlobs: readonly Blob[];
+  handle: `@${string}`;
+  customMasterFilenameOverride?: string;
+}): Promise<StitchedFlowMasterPngResult> {
+  if (params.panelBlobs.length === 0) {
+    throw new Error(
+      'Select 1 to 3 character panels (Turnaround, 2x2 Faces, and 8-Pose Arms/Hands) to stitch.',
+    );
+  }
+  const capped = params.panelBlobs.slice(0, 3);
+  const decoded = await Promise.all(capped.map((b) => loadHtmlImageFromBlob(b)));
+  const slices: DrawableSourceSlice[] = decoded.map((img) => ({
+    source: img,
+    sx: 0,
+    sy: 0,
+    sw: Math.max(1, img.naturalWidth || img.width),
+    sh: Math.max(1, img.naturalHeight || img.height),
+  }));
+
+  return encodeMasterCanvasWithSizeGuard({
+    slices,
+    handle: params.handle,
+    kind: 'character',
+    lightingClock: 'OUTFIT',
+    forceCharacter3Col: true,
+    customMasterFilenameOverride: params.customMasterFilenameOverride,
+  });
 }
 
 /**
@@ -864,6 +1558,7 @@ export async function stitchFlowMasterGrid16x9(params: {
   handle: `@${string}`;
   kind: 'character' | 'scene' | 'prop';
   lightingClock: LightingClock | 'OUTFIT';
+  customMasterFilenameOverride?: string;
 }): Promise<StitchedFlowMasterPngResult> {
   if (params.plateBlobs.length === 0) {
     throw new Error('Select between 1 and 6 image plates (.png, .jpg, or .webp) to stitch.');
@@ -883,6 +1578,7 @@ export async function stitchFlowMasterGrid16x9(params: {
     handle: params.handle,
     kind: params.kind,
     lightingClock: params.lightingClock,
+    customMasterFilenameOverride: params.customMasterFilenameOverride,
   });
 }
 
@@ -911,7 +1607,7 @@ export async function repackTallVerticalStripTo16x9Grid(params: {
     slices.push({
       source: img,
       sx: 0,
-      sy,
+      sy: 0,
       sw: totalW,
       sh,
     });

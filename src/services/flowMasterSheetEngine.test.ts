@@ -39,7 +39,7 @@ describe('flowMasterSheetEngine — 16:9 Pure-Artwork Master PNG Engine & 135-Sc
       'Google Flow accepts image plates only (.png/.jpg/.webp). Export or attach the 16:9 Pure-Artwork Master .png instead of the PDF packet.',
     );
     expect(FLOW_TALL_STRIP_BANNER_MESSAGE).toBe(
-      'Tall vertical strip detected — Flow will shrink its details. Click [Repack into 16:9 Grid] to keep full 4K sharpness.',
+      'Tall vertical strip detected — Flow will shrink its details. Click [Repack into 16:9 Pure-Artwork Master PNG] to keep full 4K sharpness.',
     );
   });
 
@@ -172,16 +172,17 @@ describe('flowMasterSheetEngine — 16:9 Pure-Artwork Master PNG Engine & 135-Sc
         },
       ],
       slotTargetAngles: {
-        3: 'interior_cabin',
+        1: 'interior_cabin',
       },
     });
 
     expect(vehicleResolved.lightingClock).toBe('NIGHT');
-    expect(vehicleResolved.slots).toHaveLength(3);
-    expect(vehicleResolved.slots[0].masterFilename).toBe('Scene_Queens_Street_Night_Master.png');
+    expect(vehicleResolved.slots).toHaveLength(2);
+    expect(vehicleResolved.slots[0].masterFilename).toBe('Prop_Corvette_Night_Master.png');
+    expect(vehicleResolved.slots[0].isVehicleOrCabinSubject).toBe(true);
+    expect(vehicleResolved.slots[0].resolvedAngleCue).toContain('#FAF5E8');
+    expect(vehicleResolved.stagingGuide.windowCompositingCue).toContain('Queens Street Night');
     expect(vehicleResolved.slots[1].masterFilename).toBe('Freddie_July_01_Outfit_Master.png');
-    expect(vehicleResolved.slots[2].masterFilename).toBe('Prop_Corvette_Night_Master.png');
-    expect(vehicleResolved.slots[2].resolvedAngleCue).toContain('#FAF5E8');
 
     const pack = buildDefaultGoldStandardProjectPack();
     const basePkg = compileProjectSceneFlowPackage(pack, 1);
@@ -220,7 +221,10 @@ describe('flowMasterSheetEngine — 16:9 Pure-Artwork Master PNG Engine & 135-Sc
 
         for (const slot of shot.flowReferenceSlots) {
           if (slot.lightingClock === 'OUTFIT') {
-            expect(slot.masterFilename.endsWith('_Outfit_Master.png')).toBe(true);
+            expect(
+              slot.masterFilename.endsWith('_Outfit_Master.png') ||
+                slot.masterFilename.endsWith('_Props_Master.png'),
+            ).toBe(true);
           } else if (pkg.lightingClock === 'NIGHT') {
             expect(slot.masterFilename.endsWith('_Night_Master.png')).toBe(true);
             expect(slot.masterFilename.includes('_Day_Master.png')).toBe(false);

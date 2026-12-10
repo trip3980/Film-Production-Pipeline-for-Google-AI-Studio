@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Layers,
+  Link2,
   Lock,
   Plus,
   RotateCcw,
@@ -23,9 +24,10 @@ import {
   type InsertDirectorShotParams,
   inferFramingPresetFromCut,
 } from '../lib/directorOverrides';
-import type {
-  CompiledFlowShot,
-  FlowGenerationMode,
+import {
+  type CompiledFlowShot,
+  type FlowGenerationMode,
+  formatShotPromptForCopy,
 } from '../lib/googleFlowCompiler';
 import { SpeechMode } from '../lib/pipelineRules';
 import type { ChronologicalSceneRoadmap } from '../lib/sceneAutoResolver';
@@ -38,7 +40,10 @@ import {
   FLOW_SLOT_TARGET_ANGLE_OPTIONS,
   buildFlowMasterId,
 } from '../services/flowMasterSheetEngine';
+import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
+import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
 import type {
+  DeferredHandheldPropCue,
   DialogueDeliveryType,
   FlowSlotTargetAngle,
   LightingClock,
@@ -49,6 +54,7 @@ import type {
 } from '../types/promptBubbles';
 import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
+import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
 import { copyTextSafe } from '../utils/exportSafe';
 
 export interface SelectedShotInspectorProps {
@@ -57,10 +63,13 @@ export interface SelectedShotInspectorProps {
   rawCut: TheatricalCutDescriptor | null;
   shotIndex: number;
   totalSceneShots: number;
+  sceneNumber: number;
+  project: ProjectPack;
   roadmap: ChronologicalSceneRoadmap;
   promptMode: StudioPromptMode;
   flowMode: FlowGenerationMode;
   voFlowMode: VoiceoverFlowMode;
+  includePlateHandlesOnCopy: boolean;
   isCompleted: boolean;
   projectId: string;
   projectTitle: string;
@@ -73,10 +82,32 @@ export interface SelectedShotInspectorProps {
   onSelectNextShot: () => void;
   onChangeFlowMode: (mode: FlowGenerationMode) => void;
   onChangeVoFlowMode: (mode: VoiceoverFlowMode) => void;
+  onToggleIncludePlateHandlesOnCopy: (enabled: boolean) => void;
   onChangeSlotTargetAngle: (
     shotId: string,
     slotNumber: 1 | 2 | 3,
     angle: FlowSlotTargetAngle,
+  ) => void;
+  onLinkSlotPlate: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    link: ManualSlotPlateLink,
+    scope: 'shot' | 'scene',
+  ) => void;
+  onDropFilesOnSlot: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    files: FileList | readonly File[],
+    scope?: 'shot' | 'scene',
+  ) => void;
+  onClearManualSlotLink: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    scope: 'shot' | 'scene',
+  ) => void;
+  onInsert4sPropCutaway: (
+    shotIndex: number,
+    deferredProp: DeferredHandheldPropCue,
   ) => void;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onChangeFraming: (shotIndex: number, presetId: DirectorFramingPresetId) => void;
@@ -106,10 +137,13 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   rawCut,
   shotIndex,
   totalSceneShots,
+  sceneNumber,
+  project,
   roadmap,
   promptMode,
   flowMode,
   voFlowMode,
+  includePlateHandlesOnCopy,
   isCompleted,
   projectId,
   projectTitle,
@@ -122,7 +156,12 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   onSelectNextShot,
   onChangeFlowMode,
   onChangeVoFlowMode,
+  onToggleIncludePlateHandlesOnCopy,
   onChangeSlotTargetAngle,
+  onLinkSlotPlate,
+  onDropFilesOnSlot,
+  onClearManualSlotLink,
+  onInsert4sPropCutaway,
   onOpenMasterStitcher,
   onChangeFraming,
   onEditShot,
@@ -159,13 +198,18 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showShotCutTools, setShowShotCutTools] = useState<boolean>(false);
+  const [dragOverSlot, setDragOverSlot] = useState<1 | 2 | 3 | null>(null);
+  const [activePopoverSlot, setActivePopoverSlot] = useState<{
+    slotNumber: 1 | 2 | 3;
+    rect: DOMRect;
+  } | null>(null);
 
   const activeAutoOrCustomPrompt = useMemo(() => {
     if (!shot) return '';
     if (promptMode === 'blender_3d') {
       return shot.customBlenderPromptText ?? shot.compiledBlenderPrompt;
     }
-    return shot.customFlowPromptText ? shot.flowPrompt : shot.compiledFlowPrompt;
+    return shot.plainDirectionPrompt;
   }, [shot, promptMode]);
 
   useEffect(() => {
@@ -225,6 +269,56 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
       }, 1500);
     }
   };
+
+  const handleInspectorSlotDrop = (
+    e: React.DragEvent<HTMLElement>,
+    slotNumber: 1 | 2 | 3,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverSlot(null);
+
+    const linkedPlateId = e.dataTransfer.getData('application/x-flow-plate-id');
+    if (linkedPlateId && project.linkedPlatesById?.[linkedPlateId]) {
+      const link = linkedPlateToManualSlotLink(project.linkedPlatesById[linkedPlateId]);
+      onLinkSlotPlate(shot.shotId, slotNumber, link, 'shot');
+      return;
+    }
+
+    const serializedManualLink = e.dataTransfer.getData('application/x-flow-manual-link');
+    if (serializedManualLink) {
+      try {
+        const parsed = JSON.parse(serializedManualLink) as ManualSlotPlateLink;
+        if (parsed && parsed.handle && parsed.humanDisplayBadge) {
+          onLinkSlotPlate(shot.shotId, slotNumber, parsed, 'shot');
+          return;
+        }
+      } catch {
+        // Ignore malformed drag payload
+      }
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onDropFilesOnSlot(shot.shotId, slotNumber, e.dataTransfer.files, 'shot');
+    }
+  };
+
+  const inspectorSlots = shot.flowReferenceSlots.slice(0, 3);
+  const openSlotNumber =
+    inspectorSlots.length < 3 ? ((inspectorSlots.length + 1) as 1 | 2 | 3) : null;
+  const formattedCopyText = formatShotPromptForCopy(
+    {
+      ...shot,
+      plainDirectionPrompt:
+        promptMode === 'flow_2d' ? promptDraft || shot.plainDirectionPrompt : shot.plainDirectionPrompt,
+      compiledBlenderPrompt:
+        promptMode === 'blender_3d' ? promptDraft || shot.compiledBlenderPrompt : shot.compiledBlenderPrompt,
+    },
+    {
+      promptMode,
+      includePlateHandlesOnCopy,
+    },
+  );
 
   const commitActionAndDuration = () => {
     const trimmedAction = actionDraft.trim();
@@ -384,31 +478,46 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
           {openSections.slots && (
             <div className="space-y-2.5 pt-1">
-              {shot.flowReferenceSlots.map((slot) => {
+              {inspectorSlots.map((slot) => {
                 const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
                 const masterKey = `${projectId}::MASTER::${masterId}`;
                 const thumbUrl =
+                  (slot.linkedAssetId ? masterThumbUrlsByKey?.get(slot.linkedAssetId) : null) ??
                   masterThumbUrlsByKey?.get(masterKey) ??
                   masterThumbUrlsByKey?.get(slot.handle) ??
                   null;
+                const isDraggingOver = dragOverSlot === slot.slotNumber;
 
                 return (
                   <div
                     key={`inspector-slot-${slot.slotNumber}`}
                     data-testid={`inspector-flow-slot-${slot.slotNumber}`}
-                    className="rounded-[3px] border border-[var(--st-border)] bg-[#14161b] p-2.5 space-y-2"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (dragOverSlot !== slot.slotNumber) setDragOverSlot(slot.slotNumber);
+                    }}
+                    onDragLeave={() => {
+                      setDragOverSlot((cur) => (cur === slot.slotNumber ? null : cur));
+                    }}
+                    onDrop={(e) => handleInspectorSlotDrop(e, slot.slotNumber)}
+                    className={`rounded-[3px] border p-2.5 space-y-2 transition-colors ${
+                      isDraggingOver
+                        ? 'border-[#2d81ff] bg-[#1e2638]'
+                        : 'border-[var(--st-border)] bg-[#14161b]'
+                    }`}
                   >
                     <div className="flex items-start gap-2.5">
                       <button
                         type="button"
                         onClick={() => onOpenMasterStitcher(slot.handle, slot.lightingClock)}
-                        title={`Build or attach ${slot.masterFilename}`}
+                        title={`Build or attach 16:9 Master PNG for ${slot.humanDisplayBadge}`}
                         className="w-20 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15"
                       >
                         {thumbUrl ? (
                           <img
                             src={thumbUrl}
-                            alt={slot.masterFilename}
+                            alt={slot.humanDisplayBadge}
                             referrerPolicy="no-referrer"
                             className="h-full w-full object-contain"
                           />
@@ -433,18 +542,18 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                             {slot.lightingClock}
                           </span>
                         </div>
-                        <div className="truncate font-mono text-xs font-medium text-slate-100">
-                          {slot.masterFilename}
+                        <div className="truncate text-xs font-medium text-slate-100">
+                          {slot.humanDisplayBadge}
                         </div>
                         <div className="truncate text-[11px] text-slate-400">
-                          {slot.handle} · {slot.label}
+                          {slot.handle} · {slot.resolvedAngleCue}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                      <label className="flex items-center gap-2 min-w-0 flex-1 text-[11px] text-slate-300">
-                        <span className="shrink-0 text-slate-400">Target Angle</span>
+                    <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-white/[0.06]">
+                      <label className="flex items-center gap-1.5 min-w-0 flex-1 text-[11px] text-slate-300">
+                        <span className="shrink-0 text-slate-400">Angle</span>
                         <select
                           aria-label={`Target Angle for Slot ${slot.slotNumber}`}
                           data-testid={`slot-target-angle-${slot.slotNumber}`}
@@ -468,16 +577,122 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
                       <button
                         type="button"
+                        data-testid={`inspector-link-slot-${slot.slotNumber}`}
+                        onClick={(e) =>
+                          setActivePopoverSlot({
+                            slotNumber: slot.slotNumber,
+                            rect: e.currentTarget.getBoundingClientRect(),
+                          })
+                        }
+                        title="Swap linked plate or drop image file"
+                        className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 text-[10.5px] font-medium text-slate-200 hover:text-white whitespace-nowrap shrink-0"
+                      >
+                        <Link2 className="h-3 w-3 text-[#60a5fa]" aria-hidden="true" />
+                        <span>Swap</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => onOpenMasterStitcher(slot.handle, slot.lightingClock)}
+                        title="Open 16:9 Pure-Artwork Master Builder"
                         className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 text-[10.5px] font-medium text-slate-300 hover:text-white whitespace-nowrap shrink-0"
                       >
                         <Layers className="h-3 w-3 text-[#60a5fa]" aria-hidden="true" />
-                        <span>16:9 PNG…</span>
+                        <span>16:9…</span>
                       </button>
                     </div>
                   </div>
                 );
               })}
+
+              {openSlotNumber && (
+                <button
+                  type="button"
+                  data-testid={`inspector-open-slot-${openSlotNumber}`}
+                  onClick={(e) =>
+                    setActivePopoverSlot({
+                      slotNumber: openSlotNumber,
+                      rect: e.currentTarget.getBoundingClientRect(),
+                    })
+                  }
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (dragOverSlot !== openSlotNumber) setDragOverSlot(openSlotNumber);
+                  }}
+                  onDragLeave={() => {
+                    setDragOverSlot((cur) => (cur === openSlotNumber ? null : cur));
+                  }}
+                  onDrop={(e) => handleInspectorSlotDrop(e, openSlotNumber)}
+                  className={`flex w-full h-8 items-center justify-center gap-1.5 rounded-[3px] border border-dashed text-xs font-medium transition-colors ${
+                    dragOverSlot === openSlotNumber
+                      ? 'border-[#2d81ff] bg-[#1e2638] text-white'
+                      : 'border-white/15 bg-[#14161b]/60 text-slate-300 hover:border-white/30 hover:text-white'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Drop or Link Plate (Slot {openSlotNumber})</span>
+                </button>
+              )}
+
+              {/* Calm 4-Bucket Routing & Window-Compositing Inspector Notes */}
+              {(shot.stagingGuide.windowCompositingCue ||
+                shot.stagingGuide.suppressedWearables.length > 0 ||
+                shot.stagingGuide.suppressedRoomProps.length > 0 ||
+                shot.stagingGuide.deferredHandheldProp) && (
+                <div
+                  data-testid="inspector-routing-notes"
+                  className="rounded-[3px] border border-[var(--st-border)] bg-[#14161b] p-2.5 space-y-1.5 text-[11px] leading-relaxed text-slate-300"
+                >
+                  {shot.stagingGuide.windowCompositingCue && (
+                    <p className="text-slate-200">
+                      <span className="font-medium text-[#60a5fa]">Window Compositing:</span>{' '}
+                      {shot.stagingGuide.windowCompositingCue}
+                    </p>
+                  )}
+                  {shot.stagingGuide.suppressedWearables.length > 0 && (
+                    <p>
+                      <span className="font-medium text-slate-200">
+                        Included on Character Plate:
+                      </span>{' '}
+                      {shot.stagingGuide.suppressedWearables.join(', ')} (uses 0 extra slots).
+                    </p>
+                  )}
+                  {shot.stagingGuide.suppressedRoomProps.length > 0 && (
+                    <p>
+                      <span className="font-medium text-slate-200">
+                        Included on Room Plate:
+                      </span>{' '}
+                      {shot.stagingGuide.suppressedRoomProps.join(', ')} (uses 0 extra slots).
+                    </p>
+                  )}
+                  {shot.stagingGuide.deferredHandheldProp && (
+                    <div className="pt-1 border-t border-white/[0.06] space-y-1.5">
+                      <p className="text-amber-100/90">
+                        2 actors keep Slots 2–3 filled, so{' '}
+                        <span className="font-medium">
+                          {shot.stagingGuide.deferredHandheldProp.label}
+                        </span>{' '}
+                        is held for a dedicated close-up insert.
+                      </p>
+                      <button
+                        type="button"
+                        data-testid="insert-4s-prop-cutaway-btn"
+                        onClick={() =>
+                          onInsert4sPropCutaway(
+                            shotIndex,
+                            shot.stagingGuide.deferredHandheldProp!,
+                          )
+                        }
+                        className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2.5 text-[11px] font-medium text-slate-100 hover:bg-white/10"
+                      >
+                        <Plus className="h-3 w-3 text-[#60a5fa]" aria-hidden="true" />
+                        <span>Insert 4s Close-Up Prop Cutaway</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -843,7 +1058,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
               </div>
 
               <label htmlFor="inspector-compiled-prompt" className="sr-only">
-                Editable compiled prompt
+                Editable plain-English direction prompt
               </label>
               <textarea
                 id="inspector-compiled-prompt"
@@ -856,15 +1071,27 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   const autoBaseline =
                     promptMode === 'blender_3d'
                       ? shot.compiledBlenderPrompt.trim()
-                      : shot.compiledFlowPrompt.trim();
+                      : shot.plainDirectionPrompt.trim();
                   if (trimmed && trimmed !== autoBaseline) {
                     onSaveCustomCompiledPrompt(shot.shotId, promptMode, trimmed);
                   } else if (!trimmed) {
                     setPromptDraft(activeAutoOrCustomPrompt);
                   }
                 }}
-                className="w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] p-2.5 font-mono text-xs leading-relaxed text-slate-100 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+                className="w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] p-2.5 text-xs leading-relaxed text-slate-100 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
               />
+
+              {/* Copy-Time @Plate Handle Toggle */}
+              <label className="flex items-center justify-between gap-2 rounded-[3px] border border-[var(--st-border)] bg-[#14161b] px-2.5 py-2 text-xs text-slate-200 cursor-pointer select-none">
+                <span>Include @Plate handles when copying</span>
+                <input
+                  type="checkbox"
+                  data-testid="toggle-include-plate-handles"
+                  checked={includePlateHandlesOnCopy}
+                  onChange={(e) => onToggleIncludePlateHandlesOnCopy(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-white/25 bg-[#0d0e11] accent-[#2d81ff]"
+                />
+              </label>
 
               {promptMode === 'blender_3d' && (
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
@@ -901,7 +1128,17 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
               <button
                 type="button"
                 data-testid="inspector-copy-prompt-btn"
-                onClick={() => void handleCopy('main_prompt', promptDraft)}
+                onClick={() => {
+                  const trimmed = promptDraft.trim();
+                  const autoBaseline =
+                    promptMode === 'blender_3d'
+                      ? shot.compiledBlenderPrompt.trim()
+                      : shot.plainDirectionPrompt.trim();
+                  if (trimmed && trimmed !== autoBaseline) {
+                    onSaveCustomCompiledPrompt(shot.shotId, promptMode, trimmed);
+                  }
+                  void handleCopy('main_prompt', formattedCopyText);
+                }}
                 className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[3px] bg-[#2d81ff] px-3 text-xs font-medium text-white hover:bg-[#3b8bff] transition-colors"
               >
                 {copiedKey === 'main_prompt' ? (
@@ -920,6 +1157,35 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
           )}
         </section>
       </div>
+
+      <SlotPlateLinkPopover
+        isOpen={Boolean(activePopoverSlot)}
+        anchorRect={activePopoverSlot?.rect ?? null}
+        slotNumber={activePopoverSlot?.slotNumber ?? 1}
+        sceneNumber={sceneNumber}
+        project={project}
+        hasManualLink={Boolean(
+          activePopoverSlot &&
+            (project.shotManualSlotLinksByShotId?.[shot.shotId]?.[activePopoverSlot.slotNumber] ||
+              project.sceneManualSlotLinksByScene?.[sceneNumber]?.[activePopoverSlot.slotNumber]),
+        )}
+        onClose={() => setActivePopoverSlot(null)}
+        onLinkOption={(link, scope) => {
+          if (activePopoverSlot) {
+            onLinkSlotPlate(shot.shotId, activePopoverSlot.slotNumber, link, scope);
+          }
+        }}
+        onPickDesktopFile={(file, scope) => {
+          if (activePopoverSlot) {
+            onDropFilesOnSlot(shot.shotId, activePopoverSlot.slotNumber, [file], scope);
+          }
+        }}
+        onClearManualLink={(scope) => {
+          if (activePopoverSlot) {
+            onClearManualSlotLink(shot.shotId, activePopoverSlot.slotNumber, scope);
+          }
+        }}
+      />
     </aside>
   );
 };

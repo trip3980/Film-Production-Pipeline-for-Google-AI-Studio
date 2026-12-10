@@ -424,11 +424,32 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
       if (typeof rawProj.includeFlowAgentCollectionDirective === 'boolean') {
         baseGold.includeFlowAgentCollectionDirective = rawProj.includeFlowAgentCollectionDirective;
       }
+      if (typeof rawProj.includePlateHandlesOnCopy === 'boolean') {
+        baseGold.includePlateHandlesOnCopy = rawProj.includePlateHandlesOnCopy;
+      }
       if (typeof rawProj.projectTitle === 'string' && rawProj.projectTitle.trim()) {
         baseGold.projectTitle = rawProj.projectTitle.trim();
       }
       if (rawProj.flowMasterSheetsById && typeof rawProj.flowMasterSheetsById === 'object') {
         baseGold.flowMasterSheetsById = deepCloneJson(rawProj.flowMasterSheetsById);
+      }
+      if (rawProj.linkedPlatesById && typeof rawProj.linkedPlatesById === 'object') {
+        baseGold.linkedPlatesById = deepCloneJson(rawProj.linkedPlatesById);
+      }
+      if (
+        rawProj.shotManualSlotLinksByShotId &&
+        typeof rawProj.shotManualSlotLinksByShotId === 'object'
+      ) {
+        baseGold.shotManualSlotLinksByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotManualSlotLinksByShotId),
+          migrationCounter,
+        );
+      }
+      if (
+        rawProj.sceneManualSlotLinksByScene &&
+        typeof rawProj.sceneManualSlotLinksByScene === 'object'
+      ) {
+        baseGold.sceneManualSlotLinksByScene = deepCloneJson(rawProj.sceneManualSlotLinksByScene);
       }
       if (
         rawProj.shotSlotTargetAnglesByShotId &&
@@ -562,6 +583,12 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
       if (clonedCustom.shotSlotTargetAnglesByShotId) {
         clonedCustom.shotSlotTargetAnglesByShotId = countAndMigrateShotMap(
           clonedCustom.shotSlotTargetAnglesByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotManualSlotLinksByShotId) {
+        clonedCustom.shotManualSlotLinksByShotId = countAndMigrateShotMap(
+          clonedCustom.shotManualSlotLinksByShotId,
           migrationCounter,
         );
       }

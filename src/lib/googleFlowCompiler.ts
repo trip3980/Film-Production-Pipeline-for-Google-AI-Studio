@@ -26,6 +26,8 @@ import {
 import {
   type CameraLockPresetId,
   type FlowMasterSheetRecord,
+  type LinkedReferencePlateRecord,
+  type ManualSlotPlateLink,
   type ProjectPack,
   type VisualStylePresetId,
   getCameraLockPresetSpec,
@@ -41,6 +43,7 @@ import {
   type SixShotBatchRange,
   buildBaselineBubblesForScene,
   buildBaselineBubblesForShot,
+  buildCopyTimePlateHeaderLine,
   compileDualShotPrompts,
   computeSixShotBatchRanges,
   countWords,
@@ -48,6 +51,7 @@ import {
   handleToImagePlateFilename,
   sanitizeQuoteFreeDialogue,
   splitSpokenDialogueForWordCap,
+  stripPlateFilenamesAndHandlesFromProse,
 } from '../services/dualPromptCompiler';
 import {
   parseSceneLightingClock,
@@ -63,6 +67,8 @@ import type {
   PromptBubble,
   RenderSafetyReport,
   ShotDialogueLine,
+  ShotPlainStagingGuide,
+  StudioPromptMode,
   VoiceoverFlowMode,
 } from '../types/promptBubbles';
 
@@ -107,6 +113,7 @@ export interface CompiledFlowShot {
   hasPromptOverrideEdits?: boolean;
   lightingClock: LightingClock;
   flowReferenceSlots: BoundFlowReferenceSlot[];
+  stagingGuide: ShotPlainStagingGuide;
   // 1. Character Sheet (@Handle) — max 1 chronological character sheet (or null on room/prop plates)
   characterIngredient: FlowIngredientSpec | null;
   // 2. Scene / Prop Sheet(s) (@Handle) — 1-2 room/prop sheets (strictly <= 3 total ingredients per shot)
@@ -139,6 +146,7 @@ export interface CompiledFlowShot {
   // Phase 1 & 2 Dual Compiler & Cascading Prompt Bubbles
   bubbles: PromptBubble[];
   compiledFlowPrompt: string;
+  plainDirectionPrompt: string;
   compiledBlenderPrompt: string;
   blenderSections: BlenderPrevizSections;
   renderSafetyReport: RenderSafetyReport;
@@ -691,7 +699,11 @@ export function compileSceneFlowPackage(
     shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
     shotDialogueDirtyByShotId?: Record<string, boolean>;
     includeFlowAgentCollectionDirective?: boolean;
+    includePlateHandlesOnCopy?: boolean;
     flowMasterSheetsById?: Record<string, FlowMasterSheetRecord>;
+    linkedPlatesById?: Record<string, LinkedReferencePlateRecord>;
+    shotManualSlotLinksByShotId?: Record<string, Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>>;
+    sceneManualSlotLinksByScene?: Record<number, Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>>;
     shotSlotTargetAnglesByShotId?: Record<string, Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>>;
     customFlowPromptByShotId?: Record<string, string>;
     customBlenderPromptByShotId?: Record<string, string>;
@@ -1064,7 +1076,7 @@ export function compileSceneFlowPackage(
 
     const shotCombinedTextLower = `${cut.title} ${settleClean} ${coreClean} ${COMPOSITION_LABELS[cut.composition]}`.toLowerCase();
     const secondaryCharacterCandidate =
-      characterIngredient !== null && sceneIngredients.length < 2
+      characterIngredient !== null
         ? (roadmap.characterIngredients.find((c) => {
             if (c.handle === characterIngredient.handle) return false;
             const firstName = c.label
@@ -1081,8 +1093,13 @@ export function compileSceneFlowPackage(
     const slotTargetAngles =
       options.shotSlotTargetAnglesByShotId?.[shotId] ??
       options.shotSlotTargetAnglesByShotId?.[legacyShotId];
+    const shotManualSlotLinks =
+      options.shotManualSlotLinksByShotId?.[shotId] ??
+      options.shotManualSlotLinksByShotId?.[legacyShotId];
+    const sceneManualSlotLinks = options.sceneManualSlotLinksByScene?.[sceneNumber];
 
-    const { slots: flowReferenceSlots } = resolveShotFlowReferenceSlots({
+    const { slots: flowReferenceSlots, stagingGuide } = resolveShotFlowReferenceSlots({
+      sceneNumber,
       slugline: scene.slugline,
       era: scene.era,
       isNocturnalHint: roadmap.isNocturnalFloresHouse,
@@ -1093,6 +1110,9 @@ export function compileSceneFlowPackage(
       sceneAndPropIngredients: sceneIngredients,
       slotTargetAngles,
       availableMasterSheets: options.flowMasterSheetsById,
+      linkedPlatesById: options.linkedPlatesById,
+      shotManualSlotLinks,
+      sceneManualSlotLinks,
     });
 
     const secondaryCharacterBoundInSlot = Boolean(
@@ -1105,17 +1125,23 @@ export function compileSceneFlowPackage(
           secondaryCharacterCandidate?.characterKey?.startsWith('freddie_')),
     );
 
-    const allHandlesWithSlots: `@${string}`[] = Array.from(
-      new Set<`@${string}`>([
-        ...allHandles,
-        ...flowReferenceSlots.map((s) => s.handle),
-      ]),
-    ).slice(0, 3);
+    const allHandlesWithSlots: `@${string}`[] =
+      flowReferenceSlots.length > 0
+        ? Array.from(new Set<`@${string}`>(flowReferenceSlots.map((s) => s.handle))).slice(0, 3)
+        : allHandles.slice(0, 3);
     for (const sl of flowReferenceSlots) {
       if (!usedIngredientsMap.has(sl.handle) && secondaryCharacterCandidate?.handle === sl.handle) {
         usedIngredientsMap.set(sl.handle, secondaryCharacterCandidate);
       }
     }
+
+    const routedNonPrimaryHandles: `@${string}`[] =
+      flowReferenceSlots.length > 0
+        ? flowReferenceSlots
+            .filter((s) => s.handle !== characterIngredient?.handle)
+            .map((s) => s.handle)
+            .slice(0, characterIngredient ? 2 : 3)
+        : sceneIngredients.map((s) => s.handle);
 
     const dualResult = compileDualShotPrompts({
       shotId,
@@ -1137,12 +1163,7 @@ export function compileSceneFlowPackage(
       characterHandle: characterIngredient?.handle ?? null,
       characterLabel: characterIngredient?.label ?? null,
       characterVisualDescriptor: characterIngredient?.visualDescriptor ?? null,
-      sceneHandles: [
-        ...sceneIngredients.map((s) => s.handle),
-        ...(secondaryCharacterBoundInSlot && secondaryCharacterCandidate
-          ? [secondaryCharacterCandidate.handle]
-          : []),
-      ],
+      sceneHandles: routedNonPrimaryHandles,
       sceneLabels: sceneIngredients.map((s) => s.label),
       ensembleCastLabels:
         allHandlesWithSlots.length >= 3 || roadmap.characterIngredients.length >= 3
@@ -1179,6 +1200,7 @@ export function compileSceneFlowPackage(
       bubbles: shotSpecificBubbles ?? mergedSceneOverlayBubbles,
       hasArtistEdits: hasShotEdits || hasSceneEdits,
       flowReferenceSlots,
+      stagingGuide,
     });
 
     const explicitFlowOverride =
@@ -1200,6 +1222,12 @@ export function compileSceneFlowPackage(
       : cut.customFlowPromptText?.trim()
         ? flowPrompt
         : dualResult.compiledFlowPrompt;
+    const finalPlainDirectionPrompt = explicitFlowOverride?.trim()
+      ? stripPlateFilenamesAndHandlesFromProse(explicitFlowOverride.trim())
+      : cut.customFlowPromptText?.trim()
+        ? stripPlateFilenamesAndHandlesFromProse(cut.customFlowPromptText.trim())
+        : (dualResult.plainDirectionPrompt ??
+          stripPlateFilenamesAndHandlesFromProse(dualResult.compiledFlowPrompt));
     const finalCompiledBlenderPrompt = explicitBlenderOverride?.trim()
       ? explicitBlenderOverride.trim()
       : dualResult.compiledBlenderPrompt;
@@ -1234,6 +1262,7 @@ export function compileSceneFlowPackage(
       hasPromptOverrideEdits,
       lightingClock: sceneLightingClock,
       flowReferenceSlots,
+      stagingGuide,
       characterIngredient,
       sceneIngredients,
       totalIngredientCount: (characterIngredient ? 1 : 0) + sceneIngredients.length,
@@ -1261,12 +1290,14 @@ export function compileSceneFlowPackage(
       screenplayBeatRef: cut.screenplayBeatRef,
       bubbles: dualResult.bubbles,
       compiledFlowPrompt: finalCompiledFlowPrompt,
+      plainDirectionPrompt: finalPlainDirectionPrompt,
       compiledBlenderPrompt: finalCompiledBlenderPrompt,
       blenderSections: dualResult.blenderSections,
       renderSafetyReport: dualResult.renderSafetyReport,
       hasArtistEdits:
         hasShotEdits ||
         hasPromptOverrideEdits ||
+        Boolean(shotManualSlotLinks && Object.keys(shotManualSlotLinks).length > 0) ||
         Boolean(slotTargetAngles && Object.values(slotTargetAngles).some((a) => a && a !== 'auto')),
     };
   });
@@ -1513,6 +1544,7 @@ export function compileProjectSceneFlowPackage(
       flowMode: options.flowMode,
       voFlowMode,
       includeFlowAgentCollectionDirective,
+      includePlateHandlesOnCopy: project.includePlateHandlesOnCopy,
       customFountainBeats: project.customFountainBeatsByScene[sceneNumber],
       customDirectorCuts: project.sceneShotOverrides[sceneNumber],
       sceneBubbles: projectSceneBubbles,
@@ -1522,6 +1554,9 @@ export function compileProjectSceneFlowPackage(
       shotDialogueByShotId: project.shotDialogueByShotId,
       shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
       flowMasterSheetsById: project.flowMasterSheetsById,
+      linkedPlatesById: project.linkedPlatesById,
+      shotManualSlotLinksByShotId: project.shotManualSlotLinksByShotId,
+      sceneManualSlotLinksByScene: project.sceneManualSlotLinksByScene,
       shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
       customFlowPromptByShotId: project.customFlowPromptByShotId,
       customBlenderPromptByShotId: project.customBlenderPromptByShotId,
@@ -1540,6 +1575,7 @@ export function compileProjectSceneFlowPackage(
       flowMode: options.flowMode,
       voFlowMode,
       includeFlowAgentCollectionDirective,
+      includePlateHandlesOnCopy: project.includePlateHandlesOnCopy,
       customScene: hasBubbleCustomization ? scene : undefined,
       customRoadmap: hasBubbleCustomization ? roadmap : undefined,
       includeRoadmapIngredients: hasBubbleCustomization,
@@ -1555,6 +1591,9 @@ export function compileProjectSceneFlowPackage(
       shotDialogueByShotId: project.shotDialogueByShotId,
       shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
       flowMasterSheetsById: project.flowMasterSheetsById,
+      linkedPlatesById: project.linkedPlatesById,
+      shotManualSlotLinksByShotId: project.shotManualSlotLinksByShotId,
+      sceneManualSlotLinksByScene: project.sceneManualSlotLinksByScene,
       shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
       customFlowPromptByShotId: project.customFlowPromptByShotId,
       customBlenderPromptByShotId: project.customBlenderPromptByShotId,
@@ -1568,6 +1607,7 @@ export function compileProjectSceneFlowPackage(
     flowMode: options.flowMode,
     voFlowMode,
     includeFlowAgentCollectionDirective,
+    includePlateHandlesOnCopy: project.includePlateHandlesOnCopy,
     customScene: scene,
     customRoadmap: roadmap,
     includeRoadmapIngredients: hasBubbleCustomization,
@@ -1584,6 +1624,9 @@ export function compileProjectSceneFlowPackage(
     shotDialogueByShotId: project.shotDialogueByShotId,
     shotDialogueDirtyByShotId: project.shotDialogueDirtyByShotId,
     flowMasterSheetsById: project.flowMasterSheetsById,
+    linkedPlatesById: project.linkedPlatesById,
+    shotManualSlotLinksByShotId: project.shotManualSlotLinksByShotId,
+    sceneManualSlotLinksByScene: project.sceneManualSlotLinksByScene,
     shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
     customFlowPromptByShotId: project.customFlowPromptByShotId,
     customBlenderPromptByShotId: project.customBlenderPromptByShotId,
@@ -2021,4 +2064,106 @@ export function compileDeduplicatedSceneBlenderPacket(
 ): string {
   if (!batchRange) return pkg.deduplicatedBlenderScenePacket;
   return buildDeduplicatedSceneBlenderPacketInternal(pkg, batchRange);
+}
+
+/**
+ * Deterministically formats a single shot's prompt for clipboard copy (`0` AI calls):
+ * - When `includePlateHandlesOnCopy === false`: copies pure filename-free, `@Handle`-free plain-English
+ *   filmmaking direction + dialogue (`shot.plainDirectionPrompt`).
+ * - When `includePlateHandlesOnCopy !== false` (`ON` by default): prepends the active linked
+ *   `<= 3` `@Plate` / `Plate #NN` + target-panel cues (including Bucket A `INT. VEHICLE` `#FAF5E8`
+ *   window-compositing instructions) above the plain-English direction while preserving 100% of
+ *   artist `hasArtistEdits` prose!
+ */
+export function formatShotPromptForCopy(
+  shot: Pick<
+    CompiledFlowShot,
+    | 'shotId'
+    | 'plainDirectionPrompt'
+    | 'compiledFlowPrompt'
+    | 'compiledBlenderPrompt'
+    | 'flowReferenceSlots'
+    | 'stagingGuide'
+    | 'veoExtend7sPrompt'
+  >,
+  options: {
+    promptMode?: StudioPromptMode;
+    includePlateHandlesOnCopy?: boolean;
+  } = {},
+): string {
+  const promptMode = options.promptMode ?? 'flow_2d';
+  const includeHandles = options.includePlateHandlesOnCopy !== false;
+
+  if (promptMode === 'blender_3d') {
+    return includeHandles
+      ? shot.compiledBlenderPrompt
+      : stripPlateFilenamesAndHandlesFromProse(shot.compiledBlenderPrompt);
+  }
+
+  const plainBody =
+    shot.plainDirectionPrompt ||
+    stripPlateFilenamesAndHandlesFromProse(shot.compiledFlowPrompt);
+  const veoTail = shot.veoExtend7sPrompt
+    ? `\n${includeHandles ? shot.veoExtend7sPrompt : stripPlateFilenamesAndHandlesFromProse(shot.veoExtend7sPrompt)}`
+    : '';
+
+  if (!includeHandles) {
+    return `${plainBody}${veoTail}`;
+  }
+
+  const plateHeader = buildCopyTimePlateHeaderLine(
+    shot.flowReferenceSlots,
+    shot.stagingGuide?.windowCompositingCue,
+  );
+  return plateHeader ? `${plateHeader}\n${plainBody}${veoTail}` : `${plainBody}${veoTail}`;
+}
+
+/**
+ * Deterministically formats a Full-Scene or 6-Shot Continuity Batch packet for clipboard copy (`0` AI calls),
+ * honoring `includePlateHandlesOnCopy` (`ON` attaches `@Plate` / `Plate #NN` + panel cues; `OFF` copies pure
+ * plain-English direction + dialogue with zero `.png` filenames or `@Handles`).
+ */
+export function formatScenePacketForCopy(
+  pkg: CompiledSceneFlowPackage,
+  options: {
+    promptMode?: StudioPromptMode;
+    batchRange?: SixShotBatchRange;
+    includePlateHandlesOnCopy?: boolean;
+    includeFlowAgentCollectionDirective?: boolean;
+  } = {},
+): string {
+  const promptMode = options.promptMode ?? 'flow_2d';
+  const includeHandles = options.includePlateHandlesOnCopy !== false;
+
+  if (promptMode === 'blender_3d') {
+    const raw3d = compileDeduplicatedSceneBlenderPacket(pkg, options.batchRange);
+    return includeHandles ? raw3d : stripPlateFilenamesAndHandlesFromProse(raw3d);
+  }
+
+  if (includeHandles) {
+    return compileDeduplicatedSceneFlowPacket(pkg, options.batchRange, {
+      includeFlowAgentCollectionDirective: options.includeFlowAgentCollectionDirective,
+    });
+  }
+
+  // Plain-English filename-free & @Handle-free scene/batch packet
+  const targetShots = sliceShotsForBatch(pkg.shots, options.batchRange);
+  const batchHeaderTag = options.batchRange
+    ? ` — ${options.batchRange.label.toUpperCase()} OF ${pkg.totalCuts} SHOTS`
+    : ` — ALL ${pkg.totalCuts} SHOTS`;
+  const lines: string[] = [
+    `=== SCENE ${pkg.sceneNumber} DIRECTION & DIALOGUE PACKET (${pkg.sceneCode}${batchHeaderTag}) ===`,
+    `LOCATION & ERA: ${pkg.slugline} · ${pkg.title} (${pkg.era})`,
+    '',
+  ];
+  for (const sh of targetShots) {
+    const pad2 = String(sh.shotNumber).padStart(2, '0');
+    const scaleShort = sh.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+    lines.push(
+      `SHOT ${pad2} (${sh.shotId} · ${scaleShort} · ${sh.editorialDurationSec.toFixed(1)}s)`,
+      sh.plainDirectionPrompt,
+      '',
+    );
+  }
+  return lines.join('\n').trim();
 }

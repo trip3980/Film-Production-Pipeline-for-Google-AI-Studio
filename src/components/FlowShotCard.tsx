@@ -1,23 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, RotateCcw } from 'lucide-react';
-import type { CompiledFlowShot } from '../lib/googleFlowCompiler';
+import { Check, ChevronDown, Copy, Plus, RotateCcw } from 'lucide-react';
+import {
+  type CompiledFlowShot,
+  formatShotPromptForCopy,
+} from '../lib/googleFlowCompiler';
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
 import { buildFlowMasterId } from '../services/flowMasterSheetEngine';
+import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
+import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
 import type { StudioPromptMode } from '../types/promptBubbles';
 import { copyTextSafe } from '../utils/exportSafe';
+import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
 
 export interface FlowShotCardProps {
   shot: CompiledFlowShot;
   rawCut: TheatricalCutDescriptor;
+  sceneNumber: number;
+  project: ProjectPack;
   promptMode: StudioPromptMode;
+  includePlateHandlesOnCopy: boolean;
   isSelected: boolean;
   isCompleted: boolean;
   masterThumbUrlsByKey?: ReadonlyMap<string, string>;
-  projectId: string;
   onSelectShot: (shotId: string) => void;
   onToggleComplete: (shotId: string) => void;
   onResetAllShotEdits?: (shotId: string) => void;
+  onLinkSlotPlate: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    link: ManualSlotPlateLink,
+    scope: 'shot' | 'scene',
+  ) => void;
+  onDropFilesOnSlot: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    files: FileList | readonly File[],
+    scope?: 'shot' | 'scene',
+  ) => void;
+  onClearManualSlotLink: (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    scope: 'shot' | 'scene',
+  ) => void;
 }
 
 function formatPlainAudioLabel(shot: CompiledFlowShot): string {
@@ -47,19 +72,30 @@ function formatHumanFramingLabel(shotScaleLabel: string): string {
 const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   shot,
   rawCut,
+  sceneNumber,
+  project,
   promptMode,
+  includePlateHandlesOnCopy,
   isSelected,
   isCompleted,
   masterThumbUrlsByKey,
-  projectId,
   onSelectShot,
   onToggleComplete,
   onResetAllShotEdits,
+  onLinkSlotPlate,
+  onDropFilesOnSlot,
+  onClearManualSlotLink,
 }) => {
   const [copiedState, setCopiedState] = useState<'primary' | 'alt' | 'both' | 'filename' | null>(
     null,
   );
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [dragOverSlot, setDragOverSlot] = useState<1 | 2 | 3 | null>(null);
+  const [activePopoverSlot, setActivePopoverSlot] = useState<{
+    slotNumber: 1 | 2 | 3;
+    rect: DOMRect;
+  } | null>(null);
+
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -91,9 +127,21 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     };
   }, [menuOpen]);
 
-  const activeFlowPrompt = shot.customFlowPromptText ? shot.flowPrompt : shot.compiledFlowPrompt;
-  const activeBlenderPrompt = shot.customBlenderPromptText ?? shot.compiledBlenderPrompt;
-  const primaryPromptText = promptMode === 'blender_3d' ? activeBlenderPrompt : activeFlowPrompt;
+  const effectiveShotForCopy = {
+    ...shot,
+    compiledBlenderPrompt: shot.customBlenderPromptText ?? shot.compiledBlenderPrompt,
+  };
+
+  const activeFlowPromptForCopy = formatShotPromptForCopy(effectiveShotForCopy, {
+    promptMode: 'flow_2d',
+    includePlateHandlesOnCopy,
+  });
+  const activeBlenderPromptForCopy = formatShotPromptForCopy(effectiveShotForCopy, {
+    promptMode: 'blender_3d',
+    includePlateHandlesOnCopy,
+  });
+  const primaryPromptText =
+    promptMode === 'blender_3d' ? activeBlenderPromptForCopy : activeFlowPromptForCopy;
 
   const hasAnyArtistEdits = Boolean(
     shot.hasArtistEdits ||
@@ -119,9 +167,44 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     }
   };
 
+  const handleSlotDrop = (
+    e: React.DragEvent<HTMLButtonElement>,
+    slotNumber: 1 | 2 | 3,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverSlot(null);
+
+    const linkedPlateId = e.dataTransfer.getData('application/x-flow-plate-id');
+    if (linkedPlateId && project.linkedPlatesById?.[linkedPlateId]) {
+      const link = linkedPlateToManualSlotLink(project.linkedPlatesById[linkedPlateId]);
+      onLinkSlotPlate(shot.shotId, slotNumber, link, 'shot');
+      return;
+    }
+
+    const serializedManualLink = e.dataTransfer.getData('application/x-flow-manual-link');
+    if (serializedManualLink) {
+      try {
+        const parsed = JSON.parse(serializedManualLink) as ManualSlotPlateLink;
+        if (parsed && parsed.handle && parsed.humanDisplayBadge) {
+          onLinkSlotPlate(shot.shotId, slotNumber, parsed, 'shot');
+          return;
+        }
+      } catch {
+        // Ignore malformed drag payload
+      }
+    }
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onDropFilesOnSlot(shot.shotId, slotNumber, e.dataTransfer.files, 'shot');
+    }
+  };
+
   const roundedSec = Math.max(1, Math.round(shot.editorialDurationSec));
   const framingLabel = formatHumanFramingLabel(shot.shotScaleLabel);
   const audioLabel = formatPlainAudioLabel(shot);
+  const slots = shot.flowReferenceSlots.slice(0, 3);
+  const openSlotNumber = slots.length < 3 ? ((slots.length + 1) as 1 | 2 | 3) : null;
 
   return (
     <article
@@ -136,7 +219,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
             : 'border-[var(--st-border)] bg-[#14161b] hover:border-white/25'
       }`}
     >
-      {/* Visual Group 1: Header Row + Single Primary [Copy Shot] Action */}
+      {/* Section 1: Header Row + Single Primary [Copy Shot ▾] Split Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 tabular-nums">
           <span
@@ -184,7 +267,6 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
           )}
         </div>
 
-        {/* Single Primary #2d81ff [Copy Shot] Split Control */}
         <div
           ref={menuWrapRef}
           className="relative inline-flex items-center shrink-0"
@@ -237,7 +319,9 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                   setMenuOpen(false);
                   void triggerCopy(
                     'alt',
-                    promptMode === 'blender_3d' ? activeFlowPrompt : activeBlenderPrompt,
+                    promptMode === 'blender_3d'
+                      ? activeFlowPromptForCopy
+                      : activeBlenderPromptForCopy,
                   );
                 }}
                 className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-1.5 text-left text-slate-200 hover:bg-white/10 hover:text-white"
@@ -255,7 +339,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                   setMenuOpen(false);
                   void triggerCopy(
                     'both',
-                    `[2D GOOGLE FLOW — ${shot.shotId}]\n${activeFlowPrompt}\n\n[3D BLENDER PREVIZ — ${shot.shotId}]\n${activeBlenderPrompt}`,
+                    `[2D GOOGLE FLOW — ${shot.shotId}]\n${activeFlowPromptForCopy}\n\n[3D BLENDER PREVIZ — ${shot.shotId}]\n${activeBlenderPromptForCopy}`,
                   );
                 }}
                 className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-1.5 text-left text-slate-200 hover:bg-white/10 hover:text-white"
@@ -269,9 +353,9 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                   setMenuOpen(false);
                   void triggerCopy('filename', shot.dailyFilename);
                 }}
-                className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-1.5 text-left text-slate-200 hover:bg-white/10 hover:text-white"
+                className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-1.5 text-left text-slate-300 hover:bg-white/10 hover:text-white"
               >
-                <span className="truncate font-mono">{shot.dailyFilename}</span>
+                <span>Copy Editorial Clip ID</span>
               </button>
               <div className="my-1 h-px bg-[var(--st-border)]" role="separator" />
               <button
@@ -304,8 +388,126 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
         </div>
       </div>
 
-      {/* Visual Group 2: Clear 2-3 Line Physical Action Summary + Verbatim Formatted Dialogue */}
-      <div className="mt-2.5 space-y-2">
+      {/* Section 2: Plain-English Staging & Plate Checklist Strip (ZERO folder paths, ZERO .png filenames) */}
+      <div
+        data-testid={`shot-staging-strip-${shot.shotId}`}
+        className="mt-2.5 pt-2.5 border-t border-white/[0.08] space-y-2"
+      >
+        <div className="space-y-0.5 text-xs leading-snug">
+          <div className="text-slate-300 break-words">
+            <span className="text-slate-400">Location / Cabin:</span>{' '}
+            <span className="text-slate-100">{shot.stagingGuide.locationOrCabinLine}</span>
+          </div>
+          <div className="text-slate-300 break-words">
+            <span className="text-slate-400">Characters &amp; Props:</span>{' '}
+            <span className="text-slate-100">{shot.stagingGuide.charactersAndPropsLine}</span>
+          </div>
+        </div>
+
+        {/* Interactive Linked Plate Slots (Max 3) */}
+        <div
+          className="flex flex-wrap items-center gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {slots.map((slot) => {
+            const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
+            const masterKey = `${project.projectId}::MASTER::${masterId}`;
+            const thumbUrl =
+              (slot.linkedAssetId ? masterThumbUrlsByKey?.get(slot.linkedAssetId) : null) ??
+              masterThumbUrlsByKey?.get(masterKey) ??
+              masterThumbUrlsByKey?.get(slot.handle) ??
+              null;
+            const isDraggingOver = dragOverSlot === slot.slotNumber;
+
+            return (
+              <button
+                key={`${shot.shotId}-slot-${slot.slotNumber}`}
+                type="button"
+                data-testid={`shot-slot-control-${shot.shotId}-${slot.slotNumber}`}
+                title={`${slot.humanDisplayBadge} — ${slot.resolvedAngleCue} (Click to swap or drop an image plate)`}
+                onClick={(e) => {
+                  onSelectShot(shot.shotId);
+                  setActivePopoverSlot({
+                    slotNumber: slot.slotNumber,
+                    rect: e.currentTarget.getBoundingClientRect(),
+                  });
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragOverSlot !== slot.slotNumber) setDragOverSlot(slot.slotNumber);
+                }}
+                onDragLeave={() => {
+                  setDragOverSlot((cur) => (cur === slot.slotNumber ? null : cur));
+                }}
+                onDrop={(e) => handleSlotDrop(e, slot.slotNumber)}
+                className={`inline-flex items-center gap-2 min-w-0 max-w-[260px] rounded-[3px] border px-2 py-1 text-left transition-colors ${
+                  isDraggingOver
+                    ? 'border-[#2d81ff] bg-[#1e2638]'
+                    : 'border-white/10 bg-[#0d0e11]/70 hover:border-white/25 hover:bg-[#1a1d24]'
+                }`}
+              >
+                <div className="w-10 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15">
+                  {thumbUrl ? (
+                    <img
+                      src={thumbUrl}
+                      alt={slot.humanDisplayBadge}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <div className="grid grid-cols-3 grid-rows-2 gap-[1.5px] w-full h-full p-[2px]">
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                      <span className="bg-stone-400/50 rounded-[0.5px]" />
+                    </div>
+                  )}
+                </div>
+                <span className="truncate text-[11.5px] font-medium text-slate-200">
+                  {slot.humanDisplayBadge}
+                </span>
+              </button>
+            );
+          })}
+
+          {openSlotNumber && (
+            <button
+              type="button"
+              data-testid={`shot-open-slot-${shot.shotId}-${openSlotNumber}`}
+              onClick={(e) => {
+                onSelectShot(shot.shotId);
+                setActivePopoverSlot({
+                  slotNumber: openSlotNumber,
+                  rect: e.currentTarget.getBoundingClientRect(),
+                });
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (dragOverSlot !== openSlotNumber) setDragOverSlot(openSlotNumber);
+              }}
+              onDragLeave={() => {
+                setDragOverSlot((cur) => (cur === openSlotNumber ? null : cur));
+              }}
+              onDrop={(e) => handleSlotDrop(e, openSlotNumber)}
+              className={`inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border border-dashed px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                dragOverSlot === openSlotNumber
+                  ? 'border-[#2d81ff] bg-[#1e2638] text-white'
+                  : 'border-white/15 bg-transparent text-slate-400 hover:border-white/30 hover:text-slate-200'
+              }`}
+            >
+              <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Drop or Link Plate</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Section 3: Clean Visual Action + 100% Verbatim Formatted Dialogue */}
+      <div className="mt-2.5 pt-2.5 border-t border-white/[0.08] space-y-2">
         <p className="text-[13.5px] leading-relaxed text-slate-200 line-clamp-3 break-words">
           {rawCut.coreActionBeat2to13s}
         </p>
@@ -313,7 +515,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
         {shot.dialogueLines.length > 0 && (
           <div
             data-testid={`shot-dialogue-strip-${shot.shotId}`}
-            className="pt-2 border-t border-white/[0.08] space-y-1"
+            className="pt-2 border-t border-white/[0.06] space-y-1"
           >
             {shot.dialogueLines.map((line) => {
               const suffix =
@@ -341,50 +543,38 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
         )}
       </div>
 
-      {/* Visual Group 3: Up to 3 Tiny 16:9 Pure-Artwork Master Plate Thumbnails */}
-      {shot.flowReferenceSlots.length > 0 && (
-        <div className="mt-3 pt-2.5 border-t border-white/[0.07] flex flex-wrap items-center gap-3">
-          {shot.flowReferenceSlots.slice(0, 3).map((slot) => {
-            const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
-            const masterKey = `${projectId}::MASTER::${masterId}`;
-            const thumbUrl =
-              masterThumbUrlsByKey?.get(masterKey) ??
-              masterThumbUrlsByKey?.get(slot.handle) ??
-              null;
-
-            return (
-              <div
-                key={`${shot.shotId}-slot-${slot.slotNumber}`}
-                title={`Slot ${slot.slotNumber} (${slot.roleLabel}): ${slot.masterFilename} — ${slot.resolvedAngleCue}`}
-                className="inline-flex items-center gap-2 min-w-0 max-w-[230px]"
-              >
-                <div className="w-11 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15">
-                  {thumbUrl ? (
-                    <img
-                      src={thumbUrl}
-                      alt={slot.masterFilename}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-contain"
-                    />
-                  ) : (
-                    <div className="grid grid-cols-3 grid-rows-2 gap-[1.5px] w-full h-full p-[2px]">
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                      <span className="bg-stone-400/50 rounded-[0.5px]" />
-                    </div>
-                  )}
-                </div>
-                <span className="truncate font-mono text-[11px] text-slate-400">
-                  {slot.masterFilename}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <SlotPlateLinkPopover
+        isOpen={Boolean(activePopoverSlot)}
+        anchorRect={activePopoverSlot?.rect ?? null}
+        slotNumber={activePopoverSlot?.slotNumber ?? 1}
+        sceneNumber={sceneNumber}
+        project={project}
+        hasManualLink={Boolean(
+          activePopoverSlot &&
+            (project.shotManualSlotLinksByShotId?.[shot.shotId]?.[
+              activePopoverSlot.slotNumber
+            ] ||
+              project.sceneManualSlotLinksByScene?.[sceneNumber]?.[
+                activePopoverSlot.slotNumber
+              ]),
+        )}
+        onClose={() => setActivePopoverSlot(null)}
+        onLinkOption={(link, scope) => {
+          if (activePopoverSlot) {
+            onLinkSlotPlate(shot.shotId, activePopoverSlot.slotNumber, link, scope);
+          }
+        }}
+        onPickDesktopFile={(file, scope) => {
+          if (activePopoverSlot) {
+            onDropFilesOnSlot(shot.shotId, activePopoverSlot.slotNumber, [file], scope);
+          }
+        }}
+        onClearManualLink={(scope) => {
+          if (activePopoverSlot) {
+            onClearManualSlotLink(shot.shotId, activePopoverSlot.slotNumber, scope);
+          }
+        }}
+      />
     </article>
   );
 };

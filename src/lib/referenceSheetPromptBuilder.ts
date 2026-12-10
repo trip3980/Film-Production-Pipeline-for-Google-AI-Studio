@@ -400,15 +400,96 @@ def build_scene_reference_pdf(location_title: str, entries: list[dict], output_p
 
 /**
  * Pure-Artwork 16:9 Google Flow Master PNG Stitcher (`PIL.Image` / Pillow).
- * Stitches 2-6 pure-artwork `#FAF5E8` angle plates for a single lighting clock (`_Day_Master.png`,
- * `_Night_Master.png`, or `_Outfit_Master.png`) into a `3840 x 2160` (`16:9`, `< 10 MB`) sheet
- * with `32px` `#FAF5E8` gutters, zero text captions, zero tables, and zero divider lines.
+ * Supports both:
+ *  - 3-Column Human Character Master (`1340x1980` 4-view turnaround | `1052x1980` 2x2 faces | `1240x1980` 8-pose full-arm/hand/wrist panel)
+ *  - 3x2 / 2x2 Pure-Artwork Grid Master for Locations, Hero Vehicles, Pets, and Handheld Prop Groups
+ * All outputs render on solid `#FAF5E8` (`rgb(250, 245, 232)`) at `3840 x 2160` (`16:9`, `< 10 MB`)
+ * with zero text captions, zero `+` cross-hair dividers, zero tables, and zero border lines.
  */
 export const STATIC_FLOW_MASTER_16X9_PILLOW_CODE: string = `from pathlib import Path
 from PIL import Image
 
 
-def compose_flow_master_grid_16x9(
+def flatten_to_faf5e8(
+    img: Image.Image,
+    bg: tuple[int, int, int] = (250, 245, 232),
+) -> Image.Image:
+    """Flattens any RGBA transparency onto solid matte #FAF5E8 (rgb(250, 245, 232))."""
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        plate = Image.new("RGBA", rgba.size, (*bg, 255))
+        return Image.alpha_composite(plate, rgba).convert("RGB")
+    return img.convert("RGB")
+
+
+def _fit_into_rect(
+    sheet: Image.Image,
+    src_img: Image.Image,
+    rect: tuple[int, int, int, int],
+    bg: tuple[int, int, int] = (250, 245, 232),
+) -> None:
+    rx, ry, rw, rh = rect
+    rgb = flatten_to_faf5e8(src_img, bg)
+    scale = min(rw / max(1, rgb.width), rh / max(1, rgb.height))
+    dw = max(1, round(rgb.width * scale))
+    dh = max(1, round(rgb.height * scale))
+    resized = rgb.resize((dw, dh), Image.Resampling.LANCZOS)
+    dx = rx + (rw - dw) // 2
+    dy = ry + (rh - dh) // 2
+    sheet.paste(resized, (dx, dy))
+
+
+def compose_character_3col_master_16x9(
+    turnaround_path: str,
+    faces_2x2_path: str,
+    arms_8pose_path: str,
+    out_path: str,
+    size: tuple[int, int] = (3840, 2160),
+    bg: tuple[int, int, int] = (250, 245, 232),
+) -> str:
+    """
+    Composes a Human Character 3-Column 3840x2160 (16:9) Google Flow Master .png on #FAF5E8:
+      - Col 1 (x=72,   y=90, w=1340, h=1980): 4-View Full-Body Orthographic Turnaround
+      - Col 2 (x=1444, y=90, w=1052, h=1980): 2x2 Facial Busts (ZERO '+' cross-hair dividers)
+      - Col 3 (x=2528, y=90, w=1240, h=1980): Outfit/Age/Sleeve/Wrist-Locked 8-Pose Full-Arm & Hand Panel
+    Canonical filename: <Character_Name>_<PlateNN>_Sc<ExactSceneRanges>_<Short_Look_Label>_Master.png
+    """
+    cols_spec = [
+        (turnaround_path, (72, 90, 1340, 1980)),
+        (faces_2x2_path, (1444, 90, 1052, 1980)),
+        (arms_8pose_path, (2528, 90, 1240, 1980)),
+    ]
+
+    def _render_scaled(canvas_size: tuple[int, int]) -> Image.Image:
+        cw, ch = canvas_size
+        sx = cw / 3840.0
+        sy = ch / 2160.0
+        sheet = Image.new("RGB", (cw, ch), bg)
+        for p_str, (rx, ry, rw, rh) in cols_spec:
+            p = Path(p_str)
+            if not p.exists():
+                raise ValueError(f"Missing character column image plate: {p}")
+            scaled_rect = (
+                round(rx * sx),
+                round(ry * sy),
+                max(1, round(rw * sx)),
+                max(1, round(rh * sy)),
+            )
+            with Image.open(p) as src:
+                _fit_into_rect(sheet, src, scaled_rect, bg)
+        return sheet
+
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    master = _render_scaled(size)
+    master.save(target, format="PNG", optimize=True)
+    if target.stat().st_size > 10 * 1024 * 1024:
+        fallback = _render_scaled((3200, 1800))
+        fallback.save(target, format="PNG", optimize=True)
+    return str(target)
+
+
+def compose_flow_master_grid_3x2_16x9(
     plate_paths: list[str],
     out_path: str,
     cols: int = 3,
@@ -418,15 +499,16 @@ def compose_flow_master_grid_16x9(
 ) -> str:
     """
     Composes 2-6 pure-artwork angle plates into a single 3840x2160 (16:9) Google Flow Master .png
-    on solid #FAF5E8 (rgb(250, 245, 232)) with 32px breathing gutters and ZERO text, borders, or rules.
+    on solid #FAF5E8 (rgb(250, 245, 232)) with 32px breathing gutters and ZERO text, '+' cross-hairs, or borders.
     NEVER mix sunny DAY plates and nocturnal NIGHT plates on the same Master sheet:
-      - Characters -> <Character>_Outfit_Master.png
-      - Locations / Vehicles (Day) -> <Asset>_Day_Master.png
+      - Locations / Vehicles (Day)   -> <Asset>_Day_Master.png
       - Locations / Vehicles (Night) -> <Asset>_Night_Master.png
+      - Handheld Prop Groups         -> <Location_Or_Scene>_Sc<Ranges>_Props_Master.png
+      - Pets (Day / Nocturnal 10-pose) -> <Pet>_Day_Master.png / <Pet>_Night_Master.png
     """
     valid_paths = [Path(p) for p in plate_paths[: cols * rows] if Path(p).exists()]
     if not valid_paths:
-        raise ValueError("compose_flow_master_grid_16x9 requires at least 1 existing image plate.")
+        raise ValueError("compose_flow_master_grid_3x2_16x9 requires at least 1 existing image plate.")
 
     eff_cols = 2 if len(valid_paths) <= 4 and cols >= 2 else cols
     eff_rows = rows
@@ -439,15 +521,9 @@ def compose_flow_master_grid_16x9(
         cell_h = max(1, (ch - g * (eff_rows + 1)) // eff_rows)
         for idx, img_path in enumerate(valid_paths[: eff_cols * eff_rows]):
             r, c = divmod(idx, eff_cols)
+            rect = (g + c * (cell_w + g), g + r * (cell_h + g), cell_w, cell_h)
             with Image.open(img_path) as src:
-                rgb = src.convert("RGB")
-                scale = min(cell_w / max(1, rgb.width), cell_h / max(1, rgb.height))
-                dw = max(1, round(rgb.width * scale))
-                dh = max(1, round(rgb.height * scale))
-                resized = rgb.resize((dw, dh), Image.Resampling.LANCZOS)
-                dx = g + c * (cell_w + g) + (cell_w - dw) // 2
-                dy = g + r * (cell_h + g) + (cell_h - dh) // 2
-                sheet.paste(resized, (dx, dy))
+                _fit_into_rect(sheet, src, rect, bg)
         return sheet
 
     target = Path(out_path)
@@ -461,6 +537,25 @@ def compose_flow_master_grid_16x9(
         fallback.save(target, format="PNG", optimize=True)
 
     return str(target)
+
+
+def compose_flow_master_grid_16x9(
+    plate_paths: list[str],
+    out_path: str,
+    cols: int = 3,
+    rows: int = 2,
+    size: tuple[int, int] = (3840, 2160),
+    bg: tuple[int, int, int] = (250, 245, 232),
+) -> str:
+    """Alias for compose_flow_master_grid_3x2_16x9 preserving existing production notebooks."""
+    return compose_flow_master_grid_3x2_16x9(
+        plate_paths=plate_paths,
+        out_path=out_path,
+        cols=cols,
+        rows=rows,
+        size=size,
+        bg=bg,
+    )
 `;
 
 // ============================================================================
@@ -1960,31 +2055,22 @@ function describeLookTurnaroundRule(
       return `10-pose everyday behavior & living-world motif sheet on solid matte \`${NEUTRAL_PLATE_HEX}\` plate (${expressionsText}); identical coat patches, ear silhouette, and tail proportions across every vignette.`;
     }
     if (look.archetype === 'nocturnal_closeup_study' || look.isNocturnalCounterpart) {
-      return `Nocturnal moonlight & practical-lamp shading counterpart + close-up face/eye/ear study on solid matte \`${NEUTRAL_PLATE_HEX}\` plate (${expressionsText}); zero daylight brightness wash.`;
+      return `Nocturnal moonlight & practical-lamp 10-pose behavior + close-up face/eye/ear study (\`<Pet>_Night_Master.png\`) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate (${expressionsText}); zero daylight brightness wash and zero \`+\` cross-hair dividers.`;
     }
     if (look.archetype === 'framed_portrait_insert') {
       return `Framed/archival inset study on solid matte \`${NEUTRAL_PLATE_HEX}\` plate (${expressionsText}).`;
     }
-    return `Single-animal 4-view orthographic turnaround (front neutral, side profile, rear view, 3/4 walk) + 2x2 close-up expression busts (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate.`;
+    return `Single-animal 4-view orthographic turnaround (front neutral, side profile, rear view, 3/4 walk) + 2x2 close-up expression busts (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate with zero \`+\` cross-hair dividers.`;
   }
 
   if (subjectType === 'prop') {
-    return `4-view orthographic study + tactile detail closeup (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate.`;
+    return `3x2 handheld prop group / 4-view orthographic + tactile detail closeup (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate with zero \`+\` cross-hair dividers or cell borders.`;
   }
 
-  if (look.archetype === 'turnaround_2x2_faces') {
-    return `Single-character 4-view orthographic turnaround (front, 3/4 front, profile, rear) + 2x2 expression portrait busts (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate.`;
-  }
-  if (look.archetype === 'ten_pose_behavior_sheet') {
-    return `10-pose gesture & everyday acting sheet (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate keeping identical silhouette and wardrobe.`;
-  }
-  if (look.archetype === 'nocturnal_closeup_study') {
-    return `Nocturnal practical-light counterpart + close-up facial expression study (${expressionsText}) on solid matte \`${NEUTRAL_PLATE_HEX}\` plate.`;
-  }
   if (look.archetype === 'framed_portrait_insert') {
     return `Framed heirloom portrait study on solid matte \`${NEUTRAL_PLATE_HEX}\` plate.`;
   }
-  return `Single-character 1-look model sheet on solid matte \`${NEUTRAL_PLATE_HEX}\` plate; 8-arm multi-angle views (${EIGHT_ARM_REQUIRED_ANGLES.join(', ')}); expressions: ${expressionsText}.`;
+  return `3-Column \`3840 x 2160\` (\`16:9\`) Character Master on solid matte \`${NEUTRAL_PLATE_HEX}\` plate — Left Column (\`1340 x 1980\`): 4-view full-body orthographic turnaround (front, 3/4 front, side profile, rear); Center Column (\`1052 x 1980\`): 2x2 facial expression busts (${expressionsText}) separated strictly by clean \`${NEUTRAL_PLATE_HEX}\` space (ZERO \`+\` cross-hair divider lines); Right Column (\`1240 x 1980\`): mandatory outfit-, age-, sleeve- & wrist-locked 8-pose full-arm & hand continuity panel (${EIGHT_ARM_REQUIRED_ANGLES.join(', ')}).`;
 }
 
 /**
@@ -2171,25 +2257,15 @@ export function buildCharacterPromptFromBubbles(
     previewLines.push(
       lineText(
         'sec-1-human-a',
-        `- Render **strictly 1 character and 1 outfit per page** on a solid flat \`${NEUTRAL_PLATE_HEX}\` cel-cream paper plate (never multi-character lineup grids).`,
+        `- Render **strictly 1 character and 1 scene-isolated outfit per sheet** on a solid flat \`${NEUTRAL_PLATE_HEX}\` cel-cream paper plate (never multi-character lineup grids, and strict scene-by-scene state isolation — never bleed rain, dirt, tears, blood, or bandages outside their exact scene numbers).`,
       ),
     );
-    const usesEightArm = draft.looks.some((l) => l.archetype === 'eight_arm_sleeve_study');
-    if (usesEightArm) {
-      previewLines.push(
-        lineText(
-          'sec-1-human-b',
-          `- Every full outfit page must show the **8-arm multi-angle turnaround** (${EIGHT_ARM_REQUIRED_ANGLES.join(', ')}) with identical head-to-shoulder ratio, hair silhouette, and hemline geometry across every angle.`,
-        ),
-      );
-    } else {
-      previewLines.push(
-        lineText(
-          'sec-1-human-b2',
-          '- Preserve identical head-to-shoulder ratio, hair silhouette, and hemline geometry across every orthographic angle and close-up bust.',
-        ),
-      );
-    }
+    previewLines.push(
+      lineText(
+        'sec-1-human-b',
+        `- **Uniform \`3840 x 2160\` (\`16:9\`) 3-Column Character Master Layout**: Left Column (\`1340 x 1980\`) = 4-view full-body orthographic turnaround; Center Column (\`1052 x 1980\`) = \`2x2\` facial expression busts with **ZERO \`+\` cross-hair divider lines**; Right Column (\`1240 x 1980\`) = **Mandatory Outfit-, Age-, Sleeve- & Wrist-Locked 8-Pose Full-Arm & Hand Continuity Panel** (${EIGHT_ARM_REQUIRED_ANGLES.join(', ')}) matching exact character age, sleeve length, skin tone, and wrist wearables.`,
+      ),
+    );
   }
 
   previewLines.push(
@@ -2198,7 +2274,7 @@ export function buildCharacterPromptFromBubbles(
   previewLines.push(
     lineText(
       'sec-1-notext',
-      '- Zero floating typography, zero callout leader lines inside the `#FAF5E8` artwork box, and zero readable English print on clothing or paper.',
+      '- Zero floating typography, zero `+` cross-hair grid lines, zero dark cell borders, zero callout leader lines inside the `#FAF5E8` artwork box, and zero readable English print on clothing or paper.',
     ),
   );
 
@@ -2507,7 +2583,9 @@ export function buildCharacterPromptFromBubbles(
   previewLines.push(
     lineText(
       'sec-5-3',
-      `3. **Deliverable B — Pure-Artwork \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Google Flow Master \`.png\` Sheet(s)**: Call \`compose_flow_master_grid_16x9(...)\` below to export one pure-artwork \`<CharacterLook>_Outfit_Master.png\` per costume on solid \`${NEUTRAL_PLATE_HEX}\` with \`32px\` gutters, **zero text captions, zero index tables, and zero border lines** (plus separate \`_Day_Master.png\` and \`_Night_Master.png\` sheets for any nocturnal look counterpart — never mix Day and Night lighting on the same sheet).`,
+      draft.subjectType === 'animal'
+        ? `3. **Deliverable B — Pure-Artwork \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Pet Day/Night Master \`.png\` Sheets**: Call \`compose_flow_master_grid_3x2_16x9(...)\` below to export \`<Pet_Name>_Day_Master.png\` and a separate nocturnal 10-pose \`<Pet_Name>_Night_Master.png\` on solid \`${NEUTRAL_PLATE_HEX}\` with \`32px\` gutters and **zero text captions, zero \`+\` cross-hairs, and zero border lines** (never mix Day and Night lighting on the same sheet).`
+        : `3. **Deliverable B — Pure-Artwork \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) 3-Column Human Character Master \`.png\` Sheet(s)**: Call \`compose_character_3col_master_16x9(turnaround_path, faces_2x2_path, arms_8pose_path, out_path)\` below to export one \`<Character_Name>_<PlateNN>_Sc<ExactSceneRanges>_<Short_Look_Label>_Master.png\` per costume on solid \`${NEUTRAL_PLATE_HEX}\` (\`1340x1980\` turnaround | \`1052x1980\` 2x2 faces with zero \`+\` cross-hairs | \`1240x1980\` outfit/age/wrist-locked 8-pose full-arm & hand continuity panel).`,
     ),
   );
 
@@ -3063,7 +3141,7 @@ export function buildScenePromptFromBubbles(
   previewLines.push(
     lineText(
       'sc-s6-1',
-      `1. Render each character-free wall/cutaway/POV plate and \`${NEUTRAL_PLATE_HEX}\` hero vehicle/prop study above with zero text captions or borders inside the artwork.`,
+      `1. Render each character-free 2D cel/gouache wall/cutaway/POV plate, straight-on eye-level vehicle study (including 4-quadrant all-open rig — NEVER top-down overhead — plus character-free interior cabin views with **100% pure solid \`${NEUTRAL_PLATE_HEX}\` outside all windshields, side windows, and mirrors**), and isolated handheld prop group study on \`${NEUTRAL_PLATE_HEX}\` with **zero text captions, zero \`+\` cross-hair dividers, and zero dark cell borders**.`,
     ),
   );
   previewLines.push(
@@ -3075,7 +3153,7 @@ export function buildScenePromptFromBubbles(
   previewLines.push(
     lineText(
       'sc-s6-3',
-      `3. **Deliverable B — Strictly Separated Day vs. Night \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Pure-Artwork Flow Master \`.png\` Sheets**: Call \`compose_flow_master_grid_16x9(...)\` below to export **\`${slugBase.replace(/-/g, '_')}_Day_Master.png\`** (daytime plates ONLY) and, when nocturnal scenes exist, a separate **\`${slugBase.replace(/-/g, '_')}_Night_Master.png\`** (nighttime / glowing-headlight plates ONLY) on solid \`${NEUTRAL_PLATE_HEX}\` (\`rgb(250, 245, 232)\`) with \`32px\` gutters, **zero text, zero tables, and zero divider lines** — NEVER mix Day and Night renders on the same Master sheet.`,
+      `3. **Deliverable B — Strictly Separated \`3840 x 2160\` (\`16:9\`, \`< 10 MB\`) Pure-Artwork \`3x2\` Flow Master \`.png\` Sheets**: Call \`compose_flow_master_grid_3x2_16x9(...)\` below to export **\`${slugBase.replace(/-/g, '_')}_Day_Master.png\`** (daytime plates ONLY), a separate **\`${slugBase.replace(/-/g, '_')}_Night_Master.png\`** when nocturnal scenes exist (nighttime / glowing-headlight / practical-lamp plates ONLY), and **\`${slugBase.replace(/-/g, '_')}_Sc${sceneRangeText.replace(/[^0-9-]+/g, '_')}_Props_Master.png\`** for active handheld props on solid \`${NEUTRAL_PLATE_HEX}\` (\`rgb(250, 245, 232)\`) with \`32px\` gutters and **zero text, zero \`+\` cross-hairs, zero tables, and zero divider lines** — NEVER mix Day and Night renders on the same Master sheet.`,
     ),
   );
 

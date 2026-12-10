@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, Download, FileUp, Layers } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FileUp,
+  FolderOpen,
+  Layers,
+} from 'lucide-react';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
 import {
   type StoredIngredientBlobRecord,
@@ -16,7 +25,16 @@ import {
   parseSceneLightingClock,
   repackTallVerticalStripTo16x9Grid,
 } from '../services/flowMasterSheetEngine';
-import type { FlowMasterSheetRecord, ProjectPack } from '../types/projectPack';
+import {
+  formatPlainHumanPlateBadge,
+  linkedPlateToManualSlotLink,
+} from '../services/plateAutoMatcher';
+import type {
+  FlowMasterSheetRecord,
+  LinkedReferencePlateRecord,
+  ManualSlotPlateLink,
+  ProjectPack,
+} from '../types/projectPack';
 import type { LightingClock } from '../types/promptBubbles';
 import { copyTextSafe, downloadBlobSafe, isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 
@@ -25,6 +43,7 @@ export interface ReferencePlatesSidebarPanelProps {
   activeScenePackage: CompiledSceneFlowPackage;
   blobCacheVersion: number;
   onIngestFiles: (files: FileList | null) => void;
+  onLinkPlatesFolder: (files: FileList | null) => void;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
@@ -34,9 +53,11 @@ interface MasterEntryDisplay {
   masterId: string;
   handle: `@${string}`;
   label: string;
+  humanDisplayBadge: string;
   masterFilename: string;
   lightingClock: LightingClock | 'OUTFIT';
   kind: 'character' | 'scene' | 'prop';
+  isVehicle: boolean;
   inActiveScene: boolean;
   stitchedRecord?: FlowMasterSheetRecord;
 }
@@ -44,7 +65,6 @@ interface MasterEntryDisplay {
 interface IndividualAngleItem {
   handle: `@${string}`;
   label: string;
-  filename: string;
   isCached: boolean;
 }
 
@@ -72,10 +92,12 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   activeScenePackage,
   blobCacheVersion,
   onIngestFiles,
+  onLinkPlatesFolder,
   onOpenMasterStitcher,
   onMasterSheetSaved,
   onRejectPdfUpload,
 }) => {
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [blobByKey, setBlobByKey] = useState<Map<string, StoredIngredientBlobRecord>>(
     () => new Map(),
@@ -140,6 +162,27 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     };
   }, [project.projectId, blobCacheVersion]);
 
+  const linkedFolderStats = useMemo(() => {
+    const records: LinkedReferencePlateRecord[] = Object.values(project.linkedPlatesById ?? {});
+    const sceneSet = new Set<number>();
+    for (const r of records) {
+      for (const sc of r.sceneNumbers) {
+        sceneSet.add(sc);
+      }
+    }
+    const activeNum = activeScenePackage.sceneNumber;
+    const sorted = [...records].sort((a, b) => {
+      const aActive = a.sceneNumbers.includes(activeNum) ? 0 : 1;
+      const bActive = b.sceneNumbers.includes(activeNum) ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return a.humanBadgeLabel.localeCompare(b.humanBadgeLabel);
+    });
+    return {
+      records: sorted,
+      sceneCount: sceneSet.size,
+    };
+  }, [project.linkedPlatesById, activeScenePackage.sceneNumber]);
+
   const activeSceneHandleSet = useMemo(() => {
     const s = new Set<string>();
     for (const ing of activeScenePackage.roadmap.allSceneIngredients) {
@@ -165,7 +208,6 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   const groupedMasters = useMemo(() => {
     const masterMap = project.flowMasterSheetsById ?? {};
 
-    // 1. Characters (by Outfit) — prioritize active scene characters first
     const characterMasters: MasterEntryDisplay[] = [];
     const characterAngles: IndividualAngleItem[] = [];
     const seenChar = new Set<string>();
@@ -186,25 +228,32 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         availableMasterSheets: masterMap,
       });
       const masterId = buildFlowMasterId(c.handle, 'OUTFIT');
+      const badge = formatPlainHumanPlateBadge({
+        handle: c.handle,
+        label: c.label,
+        slotRole: 'character_primary_master',
+        lightingClock: 'OUTFIT',
+        isVehicle: false,
+      });
       characterMasters.push({
         masterId,
         handle: c.handle,
         label: c.label,
+        humanDisplayBadge: badge.humanDisplayBadge,
         masterFilename,
         lightingClock: 'OUTFIT',
         kind: 'character',
+        isVehicle: false,
         inActiveScene: activeSceneHandleSet.has(c.handle),
         stitchedRecord: masterMap[masterId],
       });
       characterAngles.push({
         handle: c.handle,
-        label: c.label,
-        filename: `${c.handle.replace(/^@/, '')}.png`,
+        label: badge.humanDisplayBadge,
         isCached: blobByKey.has(c.handle),
       });
     }
 
-    // 2. Locations (by Room & Lighting) & 3. Vehicles & Hero Props
     const locationMasters: MasterEntryDisplay[] = [];
     const locationAngles: IndividualAngleItem[] = [];
     const vehicleMasters: MasterEntryDisplay[] = [];
@@ -236,11 +285,15 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       const isVehOrProp =
         entry.kind === 'prop' ||
         isVehicleOrCabinIngredient(entry.handle, entry.label, entry.visualDescriptor);
+      const isVeh = isVehicleOrCabinIngredient(
+        entry.handle,
+        entry.label,
+        entry.visualDescriptor,
+      );
       const targetMasters = isVehOrProp ? vehicleMasters : locationMasters;
       const targetAngles = isVehOrProp ? vehicleAngles : locationAngles;
       const inScene = activeSceneHandleSet.has(entry.handle);
 
-      // Separate Day and Night Master sheets strictly so lighting never bleeds
       const clocksToShow: LightingClock[] = ['DAY', 'NIGHT'];
       const duskId = buildFlowMasterId(entry.handle, 'DUSK');
       if (masterMap[duskId]) {
@@ -256,14 +309,25 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
           preferExplicitDusk: clk === 'DUSK',
         });
         const masterId = buildFlowMasterId(entry.handle, clk);
+        const badge = formatPlainHumanPlateBadge({
+          handle: entry.handle,
+          label: entry.label,
+          slotRole: isVehOrProp ? 'vehicle_or_prop_master' : 'location_master',
+          lightingClock: clk,
+          isVehicle: isVeh,
+          isPropsGroup: entry.kind === 'prop' && !isVeh,
+        });
         targetMasters.push({
           masterId,
           handle: entry.handle,
           label: entry.label,
+          humanDisplayBadge: badge.humanDisplayBadge,
           masterFilename,
           lightingClock: clk,
           kind: entry.kind,
-          inActiveScene: inScene && (clk === activeSceneClock || (activeSceneClock === 'DUSK' && clk === 'DAY')),
+          isVehicle: isVeh,
+          inActiveScene:
+            inScene && (clk === activeSceneClock || (activeSceneClock === 'DUSK' && clk === 'DAY')),
           stitchedRecord: masterMap[masterId],
         });
       }
@@ -271,7 +335,6 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       targetAngles.push({
         handle: entry.handle,
         label: entry.label,
-        filename: `${entry.handle.replace(/^@/, '')}.png`,
         isCached: blobByKey.has(entry.handle),
       });
     }
@@ -320,7 +383,6 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       setPdfNotice(null);
     }
 
-    // Check for tall vertical strips (height / width > 1.35)
     for (const imgFile of validImages) {
       try {
         const dims = await measureUploadedImageFile(imgFile);
@@ -339,7 +401,11 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       }
     }
 
-    onIngestFiles(fileList);
+    if (validImages.length >= 2) {
+      onLinkPlatesFolder(fileList);
+    } else {
+      onIngestFiles(fileList);
+    }
   };
 
   const handleRepackTallStripNow = async () => {
@@ -421,28 +487,41 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     const masterBlobKey = `${project.projectId}::MASTER::${entry.masterId}`;
     const thumbUrl = thumbUrls.get(masterBlobKey) ?? thumbUrls.get(entry.handle) ?? null;
     const isCopied = copiedKey === entry.masterId;
+    const dragManualLink: ManualSlotPlateLink = {
+      handle: entry.handle,
+      label: entry.label,
+      humanDisplayBadge: entry.humanDisplayBadge,
+      masterFilename: entry.masterFilename,
+      lightingClock: entry.lightingClock,
+      isVehicleOrCabinSubject: entry.isVehicle,
+    };
 
     return (
       <div
         key={entry.masterId}
-        className={`rounded-[3px] border p-2 transition-colors ${
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/x-flow-manual-link', JSON.stringify(dragManualLink));
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        title="Drag onto any Shot slot or click to inspect"
+        className={`rounded-[3px] border p-2 transition-colors cursor-grab active:cursor-grabbing ${
           entry.inActiveScene
             ? 'border-white/20 bg-[#14161b]'
             : 'border-[var(--st-border)] bg-[#0d0e11]'
         }`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          {/* 16:9 #FAF5E8 Pure-Artwork Master Thumbnail */}
           <button
             type="button"
             onClick={() => onOpenMasterStitcher(entry.handle, entry.lightingClock)}
-            title={`Build or inspect ${entry.masterFilename}`}
+            title={`Build or inspect ${entry.humanDisplayBadge}`}
             className="w-14 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15"
           >
             {thumbUrl ? (
               <img
                 src={thumbUrl}
-                alt={entry.masterFilename}
+                alt={entry.humanDisplayBadge}
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-contain"
               />
@@ -464,15 +543,15 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
                 type="button"
                 onClick={() => void handleCopyText(entry.masterId, entry.handle)}
                 title={`Copy ${entry.handle}`}
-                className="truncate font-mono text-[11px] font-medium text-slate-100 hover:text-[#60a5fa] text-left"
+                className="truncate text-[11.5px] font-medium text-slate-100 hover:text-[#60a5fa] text-left"
               >
-                {isCopied ? 'Copied' : entry.masterFilename}
+                {isCopied ? 'Copied @Handle' : entry.humanDisplayBadge}
               </button>
               {entry.stitchedRecord && (
                 <button
                   type="button"
                   onClick={() => handleDownloadStitchedMaster(entry)}
-                  aria-label={`Download ${entry.masterFilename}`}
+                  aria-label={`Download ${entry.humanDisplayBadge}`}
                   title={`Download ${entry.masterFilename}`}
                   className="text-emerald-300 hover:text-white shrink-0"
                 >
@@ -557,7 +636,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
                 onClick={() => void handleCopyText(`ang-${ang.handle}`, ang.handle)}
                 className="flex w-full items-center justify-between gap-2 py-1 text-left text-[11px] text-slate-400 hover:text-slate-200"
               >
-                <span className="truncate font-mono">{ang.handle}</span>
+                <span className="truncate">{ang.label}</span>
                 <span className="shrink-0 text-[10px]">
                   {copiedKey === `ang-${ang.handle}` ? (
                     <span className="text-emerald-300 inline-flex items-center gap-0.5">
@@ -565,7 +644,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
                       Copied
                     </span>
                   ) : ang.isCached ? (
-                    <span className="text-emerald-400">Attached</span>
+                    <span className="text-emerald-400">Linked</span>
                   ) : (
                     <Copy className="h-2.5 w-2.5 inline" />
                   )}
@@ -583,37 +662,77 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       data-testid="reference-plates-sidebar-panel"
       className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0 bg-[var(--st-bg)]"
     >
-      {/* Clean Image Plate Dropzone (.png / .jpg / .webp only — rejects .pdf) */}
+      {/* Hidden Folder & Multi-File Inputs */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        className="sr-only"
+        onChange={(e) => {
+          onLinkPlatesFolder(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+        multiple
+        className="sr-only"
+        onChange={(e) => {
+          void handleFilesReceived(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Deterministic Zero-AI Plates Folder Matcher + Image Dropzone */}
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
           void handleFilesReceived(e.dataTransfer.files);
         }}
-        className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-1.5"
+        className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-2"
       >
-        <input
-          ref={uploadInputRef}
-          type="file"
-          accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-          multiple
-          className="sr-only"
-          onChange={(e) => {
-            void handleFilesReceived(e.target.files);
-            e.target.value = '';
-          }}
-        />
         <p className="text-[11px] text-slate-300 leading-snug">
-          16:9 Pure-Artwork Master `.png` plates (`3840×2160`, `#FAF5E8`)
+          3840×2160 Master PNGs (`#FAF5E8`) · Auto-matches filenames across all {project.scenes.length}{' '}
+          scenes
         </p>
-        <button
-          type="button"
-          onClick={() => uploadInputRef.current?.click()}
-          className="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-[var(--st-border)] bg-[#1a1d24] px-2.5 text-xs font-medium text-slate-100 hover:bg-white/10 transition-colors"
-        >
-          <FileUp className="h-3.5 w-3.5 text-[#60a5fa]" aria-hidden="true" />
-          <span>Attach Image Plates…</span>
-        </button>
+
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            data-testid="link-plates-folder-btn"
+            onClick={() => folderInputRef.current?.click()}
+            className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] bg-[#2d81ff] px-2.5 text-xs font-medium text-white hover:bg-[#3b8bff] transition-colors"
+          >
+            <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Link Plates Folder…</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => uploadInputRef.current?.click()}
+            className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] border border-[var(--st-border)] bg-[#1a1d24] px-2.5 text-xs font-medium text-slate-200 hover:bg-white/10 transition-colors"
+          >
+            <FileUp className="h-3.5 w-3.5 text-[#60a5fa] shrink-0" aria-hidden="true" />
+            <span>Attach Individual Plates…</span>
+          </button>
+        </div>
+
+        {linkedFolderStats.records.length > 0 && (
+          <div
+            data-testid="linked-plates-summary"
+            className="text-[11px] text-emerald-300 tabular-nums"
+          >
+            Linked {linkedFolderStats.records.length}{' '}
+            {linkedFolderStats.records.length === 1 ? 'plate' : 'plates'} across{' '}
+            {linkedFolderStats.sceneCount}{' '}
+            {linkedFolderStats.sceneCount === 1 ? 'scene' : 'scenes'}
+          </div>
+        )}
       </div>
 
       {pdfNotice && (
@@ -639,9 +758,78 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             onClick={() => void handleRepackTallStripNow()}
             className="h-6 rounded-[3px] border border-amber-300/50 bg-[#1a1d24] px-2 text-[11px] font-medium text-amber-100 hover:bg-amber-500/20"
           >
-            {isRepacking ? 'Repacking…' : 'Repack into 16:9 Grid'}
+            {isRepacking ? 'Repacking…' : 'Repack into 16:9 Pure-Artwork Master PNG'}
           </button>
         </div>
+      )}
+
+      {/* Draggable Linked Folder Plates */}
+      {linkedFolderStats.records.length > 0 && (
+        <section className="space-y-1.5 pt-1 border-t border-[var(--st-border)]">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-slate-200">
+              Linked Folder Plates (Drag to Shot)
+            </h3>
+            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              {linkedFolderStats.records.length}
+            </span>
+          </div>
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+            {linkedFolderStats.records.map((plate) => {
+              const thumbUrl = thumbUrls.get(plate.assetId) ?? null;
+              const matchesActiveScene = plate.sceneNumbers.includes(
+                activeScenePackage.sceneNumber,
+              );
+              const dragLink = linkedPlateToManualSlotLink(plate);
+              return (
+                <div
+                  key={plate.plateId}
+                  draggable
+                  data-testid={`linked-plate-item-${plate.plateId}`}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-flow-plate-id', plate.plateId);
+                    e.dataTransfer.setData(
+                      'application/x-flow-manual-link',
+                      JSON.stringify(dragLink),
+                    );
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  title="Drag onto any Shot Card slot or Inspector slot"
+                  className={`flex items-center gap-2 rounded-[3px] border p-1.5 cursor-grab active:cursor-grabbing ${
+                    matchesActiveScene
+                      ? 'border-white/20 bg-[#14161b]'
+                      : 'border-[var(--st-border)] bg-[#0d0e11]'
+                  }`}
+                >
+                  <div className="w-12 aspect-video rounded-[2px] bg-[#FAF5E8] shrink-0 overflow-hidden flex items-center justify-center border border-black/15">
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={plate.humanBadgeLabel}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[9px] text-stone-500">16:9</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] font-medium text-slate-100">
+                      {plate.humanBadgeLabel}
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400 tabular-nums">
+                      {plate.sceneNumbers.length > 0
+                        ? `Scenes ${plate.sceneNumbers.slice(0, 4).join(', ')}${
+                            plate.sceneNumbers.length > 4 ? '…' : ''
+                          }`
+                        : 'Ready to drag onto any shot'}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {renderGroupSection({

@@ -36,6 +36,7 @@ export interface CraftToolRailSidebarProps {
   onUndo: () => void;
   onRedo: () => void;
   onIngestFiles: (files: FileList | null) => void;
+  onLinkPlatesFolder: (files: FileList | null) => void;
   onExecuteCommand: (commandId: CraftCommandId) => void;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
@@ -54,6 +55,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   onChangeTab,
   onSelectScene,
   onIngestFiles,
+  onLinkPlatesFolder,
   onOpenMasterStitcher,
   onMasterSheetSaved,
   onRejectPdfUpload,
@@ -70,6 +72,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           activeScenePackage={activeScenePackage}
           blobCacheVersion={blobCacheVersion}
           onIngestFiles={onIngestFiles}
+          onLinkPlatesFolder={onLinkPlatesFolder}
           onOpenMasterStitcher={onOpenMasterStitcher}
           onMasterSheetSaved={onMasterSheetSaved}
           onRejectPdfUpload={onRejectPdfUpload}

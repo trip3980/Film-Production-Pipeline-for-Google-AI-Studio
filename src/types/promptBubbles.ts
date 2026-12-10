@@ -36,7 +36,14 @@ export type FlowSlotTargetAngle =
   | 'exterior_closed'
   | 'all_open_rig'
   | 'interior_cabin'
-  | 'closeup_detail';
+  | 'closeup_detail'
+  | 'arm_hand_wrist_detail';
+
+export type PropRoutingBucket =
+  | 'hero_vehicle'
+  | 'baked_on_character'
+  | 'baked_on_location'
+  | 'handheld_prop';
 
 export interface BoundFlowReferenceSlot {
   slotNumber: 1 | 2 | 3;
@@ -48,11 +55,44 @@ export interface BoundFlowReferenceSlot {
   roleLabel: string;
   handle: `@${string}`;
   label: string;
+  /** Human-readable UI plate identifier (zero folder paths, zero .png filenames) */
+  humanDisplayBadge: string;
+  plateNumber?: string;
+  shortSubjectLabel?: string;
+  shortLookOrRoleLabel?: string;
   masterFilename: string;
   lightingClock: LightingClock | 'OUTFIT';
   targetAngle: FlowSlotTargetAngle;
   resolvedAngleCue: string;
   isVehicleOrCabinSubject: boolean;
+  isLinkedFile?: boolean;
+  linkedPlateId?: string;
+  linkedAssetId?: string;
+  windowCompositingCue?: string;
+  routingBucket?: PropRoutingBucket;
+}
+
+export interface DeferredHandheldPropCue {
+  handle: `@${string}`;
+  label: string;
+  propsMasterFilename: string;
+  characterHandle: `@${string}` | null;
+  characterLabel: string | null;
+}
+
+export interface ShotPlainStagingGuide {
+  /** Plain-English room, exterior, or vehicle-cabin staging + lighting clock (zero filenames/paths) */
+  locationOrCabinLine: string;
+  /** Plain-English character blocking, wardrobe, and handheld-prop cue (zero filenames/paths) */
+  charactersAndPropsLine: string;
+  /** Bucket B wearables baked onto character plate (0 extra slots) */
+  suppressedWearables: string[];
+  /** Bucket C fixed room/wall/furniture props baked onto room plate (0 extra slots) */
+  suppressedRoomProps: string[];
+  /** Bucket D handheld prop deferred on 2+ character shots so Inspector offers 4s close-up cutaway */
+  deferredHandheldProp: DeferredHandheldPropCue | null;
+  /** Bucket A INT. VEHICLE #FAF5E8 window-compositing instruction */
+  windowCompositingCue: string | null;
 }
 
 export interface ShotDialogueLine {
@@ -160,6 +200,7 @@ export interface DualCompiledShotPrompts {
   shotId: string;
   bubbles: PromptBubble[];
   compiledFlowPrompt: string;
+  plainDirectionPrompt?: string;
   compiledBlenderPrompt: string;
   blenderSections: BlenderPrevizSections;
   renderSafetyReport: RenderSafetyReport;

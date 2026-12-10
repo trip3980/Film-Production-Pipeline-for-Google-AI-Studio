@@ -10,6 +10,7 @@ import {
   detectTallVerticalStrip,
   isVehicleOrCabinIngredient,
   repackTallVerticalStripTo16x9Grid,
+  stitchCharacter3ColMaster16x9,
   stitchFlowMasterGrid16x9,
 } from '../services/flowMasterSheetEngine';
 import type { FlowMasterSheetRecord, ProjectPack } from '../types/projectPack';
@@ -75,6 +76,10 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedHandle, setSelectedHandle] = useState<`@${string}`>('@Freddie_July_01');
   const [selectedClock, setSelectedClock] = useState<LightingClock>('DAY');
+  const [characterLayoutMode, setCharacterLayoutMode] = useState<'character_3col' | 'grid'>(
+    'character_3col',
+  );
+  const [customFilenameInput, setCustomFilenameInput] = useState<string>('');
   const [plates, setPlates] = useState<StitchCandidatePlate[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isStitching, setIsStitching] = useState<boolean>(false);
@@ -168,12 +173,23 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
   const effectiveClock: LightingClock | 'OUTFIT' =
     activeAsset.kind === 'character' ? 'OUTFIT' : selectedClock;
 
-  const targetFilenamePreview = buildMasterSheetFilename({
+  const isCharacter3ColActive =
+    activeAsset.kind === 'character' && characterLayoutMode === 'character_3col';
+
+  const defaultFilenamePreview = buildMasterSheetFilename({
     handle: activeAsset.handle,
     kind: activeAsset.kind,
     lightingClock: effectiveClock,
     preferExplicitDusk: effectiveClock === 'DUSK',
   }).masterFilename;
+
+  const normalizedCustomFilename = customFilenameInput.trim()
+    ? customFilenameInput.trim().endsWith('.png')
+      ? customFilenameInput.trim()
+      : `${customFilenameInput.trim()}.png`
+    : '';
+
+  const targetFilenamePreview = normalizedCustomFilename || defaultFilenamePreview;
 
   const tallStripPlate = plates.find((p) => p.isTallStrip) ?? null;
 
@@ -289,15 +305,28 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
       setErrorBanner('Add 1 to 6 image plates (.png, .jpg, or .webp) first.');
       return;
     }
+    if (isCharacter3ColActive && plates.length < 3) {
+      setErrorBanner(
+        '3-Column Character Master requires 3 plates in order: (1) 4-View Turnaround, (2) 2×2 Facial Busts, and (3) 8-Pose Full-Arm & Hand Continuity Panel.',
+      );
+      return;
+    }
     setIsStitching(true);
     setErrorBanner(null);
     try {
-      const stitched = await stitchFlowMasterGrid16x9({
-        plateBlobs: plates.map((p) => p.file),
-        handle: activeAsset.handle,
-        kind: activeAsset.kind,
-        lightingClock: effectiveClock,
-      });
+      const stitched = isCharacter3ColActive
+        ? await stitchCharacter3ColMaster16x9({
+            panelBlobs: [plates[0]!.file, plates[1]!.file, plates[2]!.file],
+            handle: activeAsset.handle,
+            customMasterFilenameOverride: normalizedCustomFilename || undefined,
+          })
+        : await stitchFlowMasterGrid16x9({
+            plateBlobs: plates.map((p) => p.file),
+            handle: activeAsset.handle,
+            kind: activeAsset.kind,
+            lightingClock: effectiveClock,
+            customMasterFilenameOverride: normalizedCustomFilename || undefined,
+          });
       await persistAndPreviewResult(stitched);
     } catch (err) {
       setErrorBanner(
@@ -400,8 +429,39 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
                 Lighting Clock (Never Mix Day &amp; Night)
               </span>
               {activeAsset.kind === 'character' ? (
-                <div className="flex h-8 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2.5 text-xs text-slate-300">
-                  Outfit Turnaround Master (_Outfit_Master.png)
+                <div
+                  role="group"
+                  aria-label="Character Master layout"
+                  className="grid grid-cols-2 gap-1 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] p-0.5 h-8"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCharacterLayoutMode('character_3col');
+                      setStitchedResultMeta(null);
+                    }}
+                    className={`rounded-[2px] text-xs font-medium transition-colors whitespace-nowrap truncate px-1.5 ${
+                      characterLayoutMode === 'character_3col'
+                        ? 'bg-[#252a36] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    3-Column (1340·1052·1240)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCharacterLayoutMode('grid');
+                      setStitchedResultMeta(null);
+                    }}
+                    className={`rounded-[2px] text-xs font-medium transition-colors whitespace-nowrap truncate px-1.5 ${
+                      characterLayoutMode === 'grid'
+                        ? 'bg-[#252a36] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    2×2 / 3×2 Grid
+                  </button>
                 </div>
               ) : (
                 <div
@@ -434,13 +494,28 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
             </div>
           </div>
 
+          <label className="block space-y-1">
+            <span className="text-xs font-medium text-slate-300">
+              Output Master Filename (Optional Override)
+            </span>
+            <input
+              type="text"
+              value={customFilenameInput}
+              onChange={(e) => setCustomFilenameInput(e.target.value)}
+              placeholder={defaultFilenamePreview}
+              className="h-8 w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+            />
+          </label>
+
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span>
+            <span className="truncate">
               Output file:{' '}
               <code className="font-mono text-slate-200">{targetFilenamePreview}</code>
             </span>
-            <span className="tabular-nums">
-              {plates.length <= 4 ? '2×2 grid' : '3×2 grid'} ({plates.length}/6 plates)
+            <span className="tabular-nums whitespace-nowrap shrink-0">
+              {isCharacter3ColActive
+                ? `3-Column Character (${Math.min(plates.length, 3)}/3 plates)`
+                : `${plates.length <= 4 ? '2×2 grid' : '3×2 grid'} (${plates.length}/6 plates)`}
             </span>
           </div>
 
@@ -465,8 +540,18 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
               }}
             />
             <p className="text-xs text-slate-300">
-              Drop 2 to 6 pure-artwork angle plates (`.png`, `.jpg`, `.webp`) for{' '}
-              <span className="font-medium text-white">{effectiveClock}</span> lighting only.
+              {isCharacter3ColActive ? (
+                <>
+                  Drop 3 pure-artwork plates in order: <span className="text-white font-medium">1. 4-View Turnaround</span> ·{' '}
+                  <span className="text-white font-medium">2. 2×2 Facial Busts</span> ·{' '}
+                  <span className="text-white font-medium">3. 8-Pose Arm &amp; Hand Panel</span>.
+                </>
+              ) : (
+                <>
+                  Drop 2 to 6 pure-artwork angle plates (`.png`, `.jpg`, `.webp`) for{' '}
+                  <span className="font-medium text-white">{effectiveClock}</span> lighting only.
+                </>
+              )}
             </p>
             <button
               type="button"
@@ -501,7 +586,7 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
                 onClick={() => void handleRepackTallStrip(tallStripPlate)}
                 className="h-7 rounded-[3px] border border-amber-300/50 bg-[#1a1d24] px-2.5 text-xs font-medium text-amber-100 hover:bg-amber-500/20 whitespace-nowrap shrink-0"
               >
-                Repack into 16:9 Grid
+                Repack into 16:9 Pure-Artwork Master PNG
               </button>
             </div>
           )}

@@ -276,13 +276,47 @@ export interface FlowMasterSheetRecord {
   assetGroupKind: 'character' | 'location' | 'vehicle_prop';
   label: string;
   lightingClock: LightingClock | 'OUTFIT';
-  gridLayout: '2x2' | '3x2';
+  gridLayout: '2x2' | '3x2' | 'character_3col';
   plateCount: number;
   width: number;
   height: number;
   byteSize: number;
   mimeType: 'image/png' | 'image/webp';
   updatedAtIso: string;
+}
+
+export type LinkedPlateAssetType = 'character' | 'vehicle' | 'pet' | 'location' | 'props';
+
+export interface LinkedReferencePlateRecord {
+  plateId: string;
+  assetId: string;
+  filename: string;
+  assetType: LinkedPlateAssetType;
+  subjectName: string;
+  plateNumber?: string;
+  sceneNumbers: number[];
+  lightingClock: LightingClock | 'OUTFIT';
+  shortLookLabel: string;
+  /** Human-readable UI plate identifier (never a raw folder path or .png filename) */
+  humanBadgeLabel: string;
+  matchedHandle?: `@${string}`;
+  width: number;
+  height: number;
+  byteSize: number;
+  mimeType: string;
+  isTallStrip?: boolean;
+  updatedAtIso: string;
+}
+
+export interface ManualSlotPlateLink {
+  plateId?: string;
+  assetId?: string;
+  handle: `@${string}`;
+  label: string;
+  humanDisplayBadge: string;
+  masterFilename: string;
+  lightingClock?: LightingClock | 'OUTFIT';
+  isVehicleOrCabinSubject?: boolean;
 }
 
 export interface ProjectPack {
@@ -315,7 +349,17 @@ export interface ProjectPack {
   shotDialogueByShotId?: Record<string, ShotDialogueLine[]>;
   shotDialogueDirtyByShotId?: Record<string, boolean>;
   includeFlowAgentCollectionDirective?: boolean;
+  includePlateHandlesOnCopy?: boolean;
   flowMasterSheetsById?: Record<string, FlowMasterSheetRecord>;
+  linkedPlatesById?: Record<string, LinkedReferencePlateRecord>;
+  shotManualSlotLinksByShotId?: Record<
+    string,
+    Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>
+  >;
+  sceneManualSlotLinksByScene?: Record<
+    number,
+    Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>
+  >;
   shotSlotTargetAnglesByShotId?: Record<
     string,
     Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>

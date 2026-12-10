@@ -85,13 +85,12 @@ import {
 import { getPhysicalSceneState } from './lib/filmLanguageTriggers';
 import {
   type FlowGenerationMode,
-  compileDeduplicatedSceneBlenderPacket,
-  compileDeduplicatedSceneFlowPacket,
   compileProjectFlowSummary,
   compileProjectSceneFlowPackage,
   compileStandaloneSceneFlowQueueList,
   exportSceneFlowJson,
   exportSceneFlowMarkdown,
+  formatScenePacketForCopy,
 } from './lib/googleFlowCompiler';
 import { ingestSingleOrBatchIngredients } from './lib/ingredientAutoPopulator';
 import type { ScriptBeatSpec } from './lib/movieBibleData';
@@ -119,9 +118,19 @@ import {
   buildSceneBlenderBlockoutPyScript,
 } from './services/dualPromptCompiler';
 import { FLOW_PDF_REJECTION_TOAST } from './services/flowMasterSheetEngine';
+import { build4sPropCutawayInsertSpec } from './services/plateAutoMatcher';
+import {
+  ingestLinkedPlatesFromFileList,
+  ingestSingleFileForSlotLink,
+} from './services/plateLinkingService';
 import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
-import type { FlowMasterSheetRecord, ProjectPack } from './types/projectPack';
 import type {
+  FlowMasterSheetRecord,
+  ManualSlotPlateLink,
+  ProjectPack,
+} from './types/projectPack';
+import type {
+  DeferredHandheldPropCue,
   FlowSlotTargetAngle,
   LightingClock,
   PromptBubble,
@@ -146,6 +155,7 @@ import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import {
   copyTextSafe,
   downloadBlobSafe,
+  isAllowedFlowImagePlateFile,
   normalizeCanonicalShotId,
   parseJsonSafe,
 } from './utils/exportSafe';
@@ -859,8 +869,10 @@ export function App(): React.ReactElement {
           const dialogueText = shot.dialogueLines
             .map((l) => `${l.speaker} ${l.speakerHandle ?? ''} ${l.text}`)
             .join(' ');
-          const slotFiles = shot.flowReferenceSlots.map((s) => s.masterFilename).join(' ');
-          const haystack = `${shot.shotId} ${shot.dailyFilename} ${shot.title} ${shot.shotPurpose} ${shot.triggerLabel} ${shot.lensMm} ${shot.allHandles.join(' ')} ${slotFiles} ${shot.flowPrompt} ${shot.voiceoverEditorialLine ?? ''} ${dialogueText}`.toLowerCase();
+          const slotBadges = shot.flowReferenceSlots
+            .map((s) => `${s.humanDisplayBadge} ${s.masterFilename}`)
+            .join(' ');
+          const haystack = `${shot.shotId} ${shot.dailyFilename} ${shot.title} ${shot.shotPurpose} ${shot.triggerLabel} ${shot.lensMm} ${shot.allHandles.join(' ')} ${slotBadges} ${shot.plainDirectionPrompt} ${shot.flowPrompt} ${shot.voiceoverEditorialLine ?? ''} ${dialogueText}`.toLowerCase();
           return haystack.includes(q);
         }
         return true;
@@ -900,8 +912,14 @@ export function App(): React.ReactElement {
     }, 1800);
   };
 
+  const includePlateHandlesOnCopy = activeProject.includePlateHandlesOnCopy ?? true;
+
   const handleCopyEntireSceneAsOnePrompt = async () => {
-    const packet = compileDeduplicatedSceneFlowPacket(activeScenePackage);
+    const packet = formatScenePacketForCopy(activeScenePackage, {
+      promptMode: 'flow_2d',
+      includePlateHandlesOnCopy,
+      includeFlowAgentCollectionDirective,
+    });
     const ok = await copyTextSafe(packet);
     if (ok) {
       flashSceneCopyLabel(`Copied 2D Scene (${activeScenePackage.totalCuts})`);
@@ -917,7 +935,10 @@ export function App(): React.ReactElement {
   };
 
   const handleCopyAllSceneBlenderPrompts = async () => {
-    const packet = compileDeduplicatedSceneBlenderPacket(activeScenePackage);
+    const packet = formatScenePacketForCopy(activeScenePackage, {
+      promptMode: 'blender_3d',
+      includePlateHandlesOnCopy,
+    });
     const ok = await copyTextSafe(packet);
     if (ok) {
       flashSceneCopyLabel(`Copied 3D Scene (${activeScenePackage.totalCuts})`);
@@ -925,7 +946,12 @@ export function App(): React.ReactElement {
   };
 
   const handleCopyFlowSixShotBatch = async (batch: SixShotBatchRange) => {
-    const packet = compileDeduplicatedSceneFlowPacket(activeScenePackage, batch);
+    const packet = formatScenePacketForCopy(activeScenePackage, {
+      promptMode: 'flow_2d',
+      batchRange: batch,
+      includePlateHandlesOnCopy,
+      includeFlowAgentCollectionDirective,
+    });
     const ok = await copyTextSafe(packet);
     if (ok) {
       flashSceneCopyLabel(`Copied Batch ${batch.batchIndex} (${batch.startShotNumber}–${batch.endShotNumber})`);
@@ -933,7 +959,11 @@ export function App(): React.ReactElement {
   };
 
   const handleCopyBlenderSixShotBatch = async (batch: SixShotBatchRange) => {
-    const packet = compileDeduplicatedSceneBlenderPacket(activeScenePackage, batch);
+    const packet = formatScenePacketForCopy(activeScenePackage, {
+      promptMode: 'blender_3d',
+      batchRange: batch,
+      includePlateHandlesOnCopy,
+    });
     const ok = await copyTextSafe(packet);
     if (ok) {
       flashSceneCopyLabel(`Copied 3D Batch ${batch.batchIndex} (${batch.startShotNumber}–${batch.endShotNumber})`);
@@ -1062,6 +1092,233 @@ export function App(): React.ReactElement {
     });
   };
 
+  const handleToggleIncludePlateHandlesOnCopy = (enabled: boolean) => {
+    updateActiveProject(
+      enabled
+        ? 'Enabled @Plate Handles When Copying Prompts'
+        : 'Disabled @Plate Handles When Copying Prompts (Plain-English Mode)',
+      (proj) => ({
+        ...proj,
+        includePlateHandlesOnCopy: enabled,
+      }),
+    );
+  };
+
+  const handleLinkPlatesFolder = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    try {
+      const result = await ingestLinkedPlatesFromFileList(fileList, activeProject);
+      if (result.linkedRecords.length === 0) {
+        setStudioStatusBanner(result.statusMessage);
+        return;
+      }
+      setBlobCacheVersion((v) => v + 1);
+      updateActiveProject(
+        `Linked ${result.linkedRecords.length} Reference Plates (${result.matchedSceneCount} scenes)`,
+        (proj) => {
+          const nextLinked = { ...(proj.linkedPlatesById ?? {}) };
+          for (const rec of result.linkedRecords) {
+            nextLinked[rec.plateId] = rec;
+          }
+          return {
+            ...proj,
+            linkedPlatesById: nextLinked,
+          };
+        },
+      );
+      setStudioStatusBanner(result.statusMessage);
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : 'Unable to link reference plates folder.',
+      );
+    }
+  };
+
+  const handleLinkSlotPlate = (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    link: ManualSlotPlateLink,
+    scope: 'shot' | 'scene',
+  ) => {
+    if (scope === 'scene') {
+      updateActiveProject(
+        `Linked ${link.humanDisplayBadge} to ${activeScenePackage.sceneCode} Slot ${slotNumber}`,
+        (proj) => {
+          const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
+          const existingSceneSlots = { ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}) };
+          existingSceneSlots[slotNumber] = link;
+          nextSceneLinks[clampedSelectedSceneNumber] = existingSceneSlots;
+          return {
+            ...proj,
+            sceneManualSlotLinksByScene: nextSceneLinks,
+          };
+        },
+      );
+      return;
+    }
+
+    updateActiveProject(
+      `Linked ${link.humanDisplayBadge} to ${shotId} Slot ${slotNumber}`,
+      (proj) => {
+        const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
+        const existingShotSlots = { ...(nextShotLinks[shotId] ?? {}) };
+        existingShotSlots[slotNumber] = link;
+        nextShotLinks[shotId] = existingShotSlots;
+        return {
+          ...proj,
+          shotManualSlotLinksByShotId: nextShotLinks,
+        };
+      },
+    );
+  };
+
+  const handleClearManualSlotLink = (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    scope: 'shot' | 'scene',
+  ) => {
+    if (scope === 'scene') {
+      updateActiveProject(
+        `Reset ${activeScenePackage.sceneCode} Slot ${slotNumber} to Auto Link`,
+        (proj) => {
+          const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
+          const existingSceneSlots = { ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}) };
+          delete existingSceneSlots[slotNumber];
+          if (Object.keys(existingSceneSlots).length === 0) {
+            delete nextSceneLinks[clampedSelectedSceneNumber];
+          } else {
+            nextSceneLinks[clampedSelectedSceneNumber] = existingSceneSlots;
+          }
+          return {
+            ...proj,
+            sceneManualSlotLinksByScene: nextSceneLinks,
+          };
+        },
+      );
+      return;
+    }
+
+    updateActiveProject(`Reset ${shotId} Slot ${slotNumber} to Auto Link`, (proj) => {
+      const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
+      const existingShotSlots = { ...(nextShotLinks[shotId] ?? {}) };
+      delete existingShotSlots[slotNumber];
+      if (Object.keys(existingShotSlots).length === 0) {
+        delete nextShotLinks[shotId];
+      } else {
+        nextShotLinks[shotId] = existingShotSlots;
+      }
+      return {
+        ...proj,
+        shotManualSlotLinksByShotId: nextShotLinks,
+      };
+    });
+  };
+
+  const handleDropFilesOnSlot = async (
+    shotId: string,
+    slotNumber: 1 | 2 | 3,
+    files: FileList | readonly File[],
+    scope: 'shot' | 'scene' = 'shot',
+  ) => {
+    const fileArr = Array.from(files);
+    const hasPdf = fileArr.some(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+    );
+    const validImage = fileArr.find((f) => isAllowedFlowImagePlateFile(f));
+    if (!validImage) {
+      if (hasPdf) {
+        setStudioStatusBanner(FLOW_PDF_REJECTION_TOAST);
+      }
+      return;
+    }
+
+    try {
+      const { plateRecord, manualLink } = await ingestSingleFileForSlotLink(
+        validImage,
+        activeProject,
+        clampedSelectedSceneNumber,
+      );
+      setBlobCacheVersion((v) => v + 1);
+      updateActiveProject(
+        `Dropped ${manualLink.humanDisplayBadge} onto ${
+          scope === 'scene' ? `${activeScenePackage.sceneCode} Slot ${slotNumber}` : `${shotId} Slot ${slotNumber}`
+        }`,
+        (proj) => {
+          const nextLinked = {
+            ...(proj.linkedPlatesById ?? {}),
+            [plateRecord.plateId]: plateRecord,
+          };
+          if (scope === 'scene') {
+            const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
+            nextSceneLinks[clampedSelectedSceneNumber] = {
+              ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}),
+              [slotNumber]: manualLink,
+            };
+            return {
+              ...proj,
+              linkedPlatesById: nextLinked,
+              sceneManualSlotLinksByScene: nextSceneLinks,
+            };
+          }
+          const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
+          nextShotLinks[shotId] = {
+            ...(nextShotLinks[shotId] ?? {}),
+            [slotNumber]: manualLink,
+          };
+          return {
+            ...proj,
+            linkedPlatesById: nextLinked,
+            shotManualSlotLinksByShotId: nextShotLinks,
+          };
+        },
+      );
+      setStudioStatusBanner(`Linked ${manualLink.humanDisplayBadge} to Slot ${slotNumber}.`);
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : FLOW_PDF_REJECTION_TOAST,
+      );
+    }
+  };
+
+  const handleInsert4sPropCutaway = (
+    shotIndex: number,
+    deferredProp: DeferredHandheldPropCue,
+  ) => {
+    const anchorCut = activeRawCuts[shotIndex] ?? null;
+    const spec = build4sPropCutawayInsertSpec({
+      deferredProp,
+      anchorCut,
+      roadmap: activeScenePackage.roadmap,
+    });
+    const newShotId = `${activeScenePackage.sceneCode}_SH${String(shotIndex + 2).padStart(2, '0')}`;
+    updateActiveProject(`Inserted 4s Close-Up Prop Cutaway (${newShotId})`, (proj) => {
+      const current = proj.sceneShotOverrides[clampedSelectedSceneNumber] ?? activeRawCuts;
+      const updatedCuts = insertDirectorShotBelow(
+        clampedSelectedSceneNumber,
+        current,
+        shotIndex,
+        spec.insertParams,
+      );
+      const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
+      nextShotLinks[newShotId] = {
+        ...(nextShotLinks[newShotId] ?? {}),
+        3: spec.slot3ManualLink,
+      };
+      return {
+        ...proj,
+        sceneShotOverrides: {
+          ...proj.sceneShotOverrides,
+          [clampedSelectedSceneNumber]: updatedCuts,
+        },
+        shotManualSlotLinksByShotId: nextShotLinks,
+      };
+    });
+    setSelectedShotId(newShotId);
+    setStudioStatusBanner(
+      `Inserted ${newShotId} (4s 85mm Close-Up Prop Cutaway for ${deferredProp.label}).`,
+    );
+  };
+
   const handleResetAllShotEdits = (shotId: string) => {
     updateActiveProject(`Reset All Shot Edits (${shotId})`, (proj) => {
       const nextFlow = { ...(proj.customFlowPromptByShotId ?? {}) };
@@ -1071,6 +1328,7 @@ export function App(): React.ReactElement {
       const nextDialogue = { ...(proj.shotDialogueByShotId ?? {}) };
       const nextDialogueDirty = { ...(proj.shotDialogueDirtyByShotId ?? {}) };
       const nextAngles = { ...(proj.shotSlotTargetAnglesByShotId ?? {}) };
+      const nextSlotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
       delete nextFlow[shotId];
       delete nextBlender[shotId];
       delete nextShotBubbles[shotId];
@@ -1078,6 +1336,7 @@ export function App(): React.ReactElement {
       delete nextDialogue[shotId];
       delete nextDialogueDirty[shotId];
       delete nextAngles[shotId];
+      delete nextSlotLinks[shotId];
       return {
         ...proj,
         customFlowPromptByShotId: nextFlow,
@@ -1087,6 +1346,7 @@ export function App(): React.ReactElement {
         shotDialogueByShotId: nextDialogue,
         shotDialogueDirtyByShotId: nextDialogueDirty,
         shotSlotTargetAnglesByShotId: nextAngles,
+        shotManualSlotLinksByShotId: nextSlotLinks,
       };
     });
   };
@@ -2281,6 +2541,7 @@ export function App(): React.ReactElement {
             onUndo={handleUndo}
             onRedo={handleRedo}
             onIngestFiles={(files) => void handleIngestFilesFromSidebar(files)}
+            onLinkPlatesFolder={(files) => void handleLinkPlatesFolder(files)}
             onExecuteCommand={executeCraftCommand}
             onOpenMasterStitcher={handleOpenMasterStitcher}
             onMasterSheetSaved={handleMasterSheetSaved}
@@ -2739,11 +3000,13 @@ export function App(): React.ReactElement {
                       key={shot.shotId}
                       shot={shot}
                       rawCut={rawCut}
+                      sceneNumber={clampedSelectedSceneNumber}
+                      project={activeProject}
                       promptMode={promptMode}
+                      includePlateHandlesOnCopy={includePlateHandlesOnCopy}
                       isSelected={selectedShotEntry?.shot.shotId === shot.shotId}
                       isCompleted={Boolean(completedShotIds[shot.shotId])}
                       masterThumbUrlsByKey={masterThumbUrlsByKey}
-                      projectId={activeProject.projectId}
                       onSelectShot={(shotId) => {
                         setSelectedShotId(shotId);
                         if (!isRightInspectorOpen) {
@@ -2752,6 +3015,11 @@ export function App(): React.ReactElement {
                       }}
                       onToggleComplete={handleToggleShotComplete}
                       onResetAllShotEdits={handleResetAllShotEdits}
+                      onLinkSlotPlate={handleLinkSlotPlate}
+                      onDropFilesOnSlot={(sid, slotNum, files, scope) =>
+                        void handleDropFilesOnSlot(sid, slotNum, files, scope)
+                      }
+                      onClearManualSlotLink={handleClearManualSlotLink}
                     />
                   ))}
                 </div>
@@ -2772,10 +3040,13 @@ export function App(): React.ReactElement {
             rawCut={selectedShotEntry?.rawCut ?? null}
             shotIndex={selectedShotEntry?.index ?? 0}
             totalSceneShots={activeScenePackage.totalCuts}
+            sceneNumber={clampedSelectedSceneNumber}
+            project={activeProject}
             roadmap={activeScenePackage.roadmap}
             promptMode={promptMode}
             flowMode={flowMode}
             voFlowMode={activeProject.voFlowMode ?? 'nle_track'}
+            includePlateHandlesOnCopy={includePlateHandlesOnCopy}
             isCompleted={Boolean(
               selectedShotEntry && completedShotIds[selectedShotEntry.shot.shotId],
             )}
@@ -2803,7 +3074,14 @@ export function App(): React.ReactElement {
             }}
             onChangeFlowMode={setFlowMode}
             onChangeVoFlowMode={handleSetVoFlowMode}
+            onToggleIncludePlateHandlesOnCopy={handleToggleIncludePlateHandlesOnCopy}
             onChangeSlotTargetAngle={handleChangeSlotTargetAngle}
+            onLinkSlotPlate={handleLinkSlotPlate}
+            onDropFilesOnSlot={(sid, slotNum, files, scope) =>
+              void handleDropFilesOnSlot(sid, slotNum, files, scope)
+            }
+            onClearManualSlotLink={handleClearManualSlotLink}
+            onInsert4sPropCutaway={handleInsert4sPropCutaway}
             onOpenMasterStitcher={handleOpenMasterStitcher}
             onChangeFraming={handleChangeFraming}
             onEditShot={handleEditShot}

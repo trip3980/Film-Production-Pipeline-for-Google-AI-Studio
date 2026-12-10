@@ -12,6 +12,7 @@ import type {
   RenderSafetyIssue,
   RenderSafetyReport,
   ShotDialogueLine,
+  ShotPlainStagingGuide,
   VoiceoverFlowMode,
 } from '../types/promptBubbles';
 import {
@@ -81,6 +82,7 @@ export interface DualCompileShotInput {
   bubbles?: PromptBubble[];
   hasArtistEdits?: boolean;
   flowReferenceSlots?: BoundFlowReferenceSlot[];
+  stagingGuide?: ShotPlainStagingGuide;
 }
 
 export interface SixShotBatchRange {
@@ -121,6 +123,52 @@ export function handleToImagePlateFilename(
 ): string {
   const stem = handle.replace(/^@+/, '').replace(/[^A-Za-z0-9_-]/g, '').trim() || 'Reference_Plate_01';
   return `${stem}.${ext}`;
+}
+
+/**
+ * Strips raw folder paths, `.png`/`.jpg`/`.webp` filenames, and `@Handle` code tokens from
+ * prose so editable prompt boxes contain 100% pure plain-English filmmaking direction and dialogue.
+ */
+export function stripPlateFilenamesAndHandlesFromProse(raw: string): string {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/Attach\s+Image\s+Plates\s*\([^)]*\)\s*:\s*/gi, '')
+        .replace(/(?:[A-Za-z0-9_.-]+[/\\])+[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)\b/gi, '')
+        .replace(/\b[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)\b/gi, '')
+        .replace(/@[A-Za-z0-9_]+/g, '')
+        .replace(/\(\s*,+\s*\)/g, '')
+        .replace(/\(\s*\)/g, '')
+        .replace(/\s+,/g, ',')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim(),
+    )
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
+/**
+ * Deterministically formats the copy-time `@Plate` reference header line (`<= 3` slots + `#FAF5E8`
+ * interior cabin window-compositing cue when applicable) with `0` AI calls.
+ */
+export function buildCopyTimePlateHeaderLine(
+  slots: readonly BoundFlowReferenceSlot[],
+  windowCompositingCue?: string | null,
+): string {
+  if (slots.length === 0) return '';
+  const capped = slots.slice(0, 3);
+  const slotItems = capped.map(
+    (sl) =>
+      `Slot ${sl.slotNumber} ${sl.handle} (${sl.humanDisplayBadge} — ${sl.resolvedAngleCue})`,
+  );
+  const winCue =
+    windowCompositingCue ??
+    capped.find((s) => s.windowCompositingCue)?.windowCompositingCue ??
+    null;
+  const winTail = winCue ? ` ${winCue}` : '';
+  return `REFERENCE PLATES (MAX 3): ${slotItems.join(' · ')}.${winTail}`;
 }
 
 /**
@@ -684,6 +732,7 @@ export function buildBaselineBubblesForScene(input: {
  */
 export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   compiledFlowPrompt: string;
+  plainDirectionPrompt: string;
   renderSafetyReport: RenderSafetyReport;
   resolvedBubbles: PromptBubble[];
 } {
@@ -1183,8 +1232,25 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     issues,
   };
 
+  // Pure plain-English direction & dialogue for the Inspector editable prompt box (zero filenames, zero @Handles)
+  const plainStagingBody = rawInput.stagingGuide
+    ? `${rawInput.stagingGuide.locationOrCabinLine}. ${rawInput.stagingGuide.charactersAndPropsLine}${ensembleSuffix}.`
+    : stripPlateFilenamesAndHandlesFromProse(
+        ingredientsLine.replace(/^INGREDIENTS:\s*/i, ''),
+      );
+  const plainDirectionPrompt = stripPlateFilenamesAndHandlesFromProse(
+    [
+      lines[0],
+      `STAGING: ${plainStagingBody}`,
+      lines[2],
+      lines[3],
+      lines[4],
+    ].join('\n'),
+  );
+
   return {
     compiledFlowPrompt,
+    plainDirectionPrompt,
     renderSafetyReport,
     resolvedBubbles,
   };
@@ -1393,7 +1459,7 @@ export function compileBlenderHiggsfieldShotPrompt(
 export function compileDualShotPrompts(
   rawInput: DualCompileShotInput,
 ): DualCompiledShotPrompts {
-  const { compiledFlowPrompt, renderSafetyReport, resolvedBubbles } =
+  const { compiledFlowPrompt, plainDirectionPrompt, renderSafetyReport, resolvedBubbles } =
     compileFlowShotPrompt(rawInput);
   const { compiledBlenderPrompt, blenderSections } =
     compileBlenderHiggsfieldShotSections(rawInput, resolvedBubbles);
@@ -1401,6 +1467,7 @@ export function compileDualShotPrompts(
     shotId: rawInput.shotId,
     bubbles: resolvedBubbles,
     compiledFlowPrompt,
+    plainDirectionPrompt,
     compiledBlenderPrompt,
     blenderSections,
     renderSafetyReport,

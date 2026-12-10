@@ -75,8 +75,10 @@ function isCharacterCueLine(trimmed: string): boolean {
   if (trimmed.startsWith('.') || trimmed.startsWith('!') || trimmed.startsWith('>')) return false;
   if (trimmed.startsWith('@')) return true;
   const base = trimmed.replace(/\([^)]*\)/g, '').replace(/\^$/, '').trim();
-  if (!base || !/[A-Z]/.test(base)) return false;
-  if (/[a-z]/.test(base)) return false;
+  if (!base) return false;
+  const hasCasedLetters = base.toLocaleLowerCase() !== base.toLocaleUpperCase();
+  if (!hasCasedLetters) return false;
+  if (base !== base.toLocaleUpperCase()) return false;
   if (/[!?]$/.test(base)) return false;
   return true;
 }
@@ -260,16 +262,23 @@ export function parseFountainDocument(
       continue;
     }
 
-    // Standalone [[Production Note]]
-    if (/^\[\[[\s\S]*\]\]$/.test(trimmed)) {
+    // Standalone [[Production Note]] (single-line or multi-line block)
+    if (trimmed.startsWith('[[')) {
       flushAction();
-      const inner = trimmed.slice(2, -2).trim();
+      let block = trimmed.slice(2);
+      let endIdx = block.indexOf(']]');
+      while (endIdx === -1 && idx + 1 < lines.length) {
+        idx += 1;
+        block += ` ${lines[idx].trim()}`;
+        endIdx = block.indexOf(']]');
+      }
+      const inner = (endIdx >= 0 ? block.slice(0, endIdx) : block).replace(/\s+/g, ' ').trim();
       if (inner) pushParagraph('note', inner);
       idx += 1;
       continue;
     }
 
-    // Scene heading
+    // Scene heading (supports trailing Fountain #SceneNumber# tag)
     const isForcedHeading = trimmed.startsWith('.') && trimmed.length > 2 && !trimmed.startsWith('..');
     if (SLUGLINE_REGEX.test(trimmed) || isForcedHeading) {
       flushAction();
@@ -277,9 +286,15 @@ export function parseFountainDocument(
         currentSceneNumber += 1;
       }
       hasEncounteredSceneHeading = true;
-      const cleanedSlug = (isForcedHeading ? trimmed.slice(1) : trimmed).trim().toUpperCase();
+      const rawHeading = (isForcedHeading ? trimmed.slice(1) : trimmed).trim();
+      const sceneTagMatch = /\s*#([A-Za-z0-9.-]+)#\s*$/.exec(rawHeading);
+      const sceneNumberTag = sceneTagMatch?.[1] ?? null;
+      const cleanedSlug = rawHeading
+        .replace(/\s*#[A-Za-z0-9.-]+#\s*$/, '')
+        .trim()
+        .toUpperCase();
       sceneHeadingByNumber.set(currentSceneNumber, cleanedSlug);
-      pushParagraph('scene_heading', cleanedSlug);
+      pushParagraph('scene_heading', cleanedSlug, sceneNumberTag ? { sceneNumberTag } : undefined);
       idx += 1;
       continue;
     }
@@ -424,12 +439,21 @@ export function parseFountainDocument(
   };
 }
 
+function safeCodePoint(cp: number, fallback: string): string {
+  if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) {
+    return fallback;
+  }
+  return String.fromCodePoint(cp);
+}
+
 function decodeXmlEntities(raw: string): string {
   return raw
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) =>
-      String.fromCodePoint(parseInt(hex, 16)),
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, hex: string) =>
+      safeCodePoint(Number.parseInt(hex, 16), m),
     )
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&#(\d+);/g, (m, dec: string) =>
+      safeCodePoint(Number.parseInt(dec, 10), m),
+    )
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')

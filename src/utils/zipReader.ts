@@ -142,13 +142,36 @@ async function decompressDeflateRaw(
   const stream = new Blob([safeCopy])
     .stream()
     .pipeThrough(new DecompressionStream('deflate-raw'));
-  const ab = await new Response(stream).arrayBuffer();
-  if (ab.byteLength > maxBytes) {
-    throw new Error(
-      `ZIP entry "${entryPath}" expanded beyond ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
-    );
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+        throw new Error(
+          `ZIP entry "${entryPath}" expanded beyond ${limitMb} MB safety limit.`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
   }
-  return new Uint8Array(ab);
+
+  const out = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 /**

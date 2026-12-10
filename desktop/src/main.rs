@@ -121,6 +121,8 @@ fn resolve_portable_vault_paths() -> PortableVaultPaths {
     }
 }
 
+const MAX_TAURI_JSON_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+
 /// Atomic temp-file write + rename (`craft-atomic` semantics) so crashes or power loss never leave
 /// truncated `config.toml`, `craft_settings_v2.json`, or `session_guard_v2.json` files on disk.
 fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String> {
@@ -128,12 +130,16 @@ fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String>
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let tmp_path = target_path.with_extension("tmp_atomic");
-    {
+    let write_res = (|| -> Result<(), String> {
         let mut file = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
         file.write_all(contents.as_bytes()).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
+        fs::rename(&tmp_path, target_path).map_err(|e| e.to_string())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
     }
-    fs::rename(&tmp_path, target_path).map_err(|e| e.to_string())
+    write_res
 }
 
 /// Marks the on-disk `session_guard_v2.json` as `"clean_exit"` during normal window close (`craft-quit`).
@@ -174,6 +180,9 @@ fn craft_write_settings_bak_json(
     state: tauri::State<'_, HostRuntimeState>,
     raw_json: String,
 ) -> Result<(), String> {
+    if raw_json.len() > MAX_TAURI_JSON_PAYLOAD_BYTES {
+        return Err("Settings backup JSON exceeds maximum allowed payload size.".to_string());
+    }
     let _guard = state
         .io_lock
         .lock()
@@ -186,6 +195,9 @@ fn craft_write_settings_json(
     state: tauri::State<'_, HostRuntimeState>,
     raw_json: String,
 ) -> Result<(), String> {
+    if raw_json.len() > MAX_TAURI_JSON_PAYLOAD_BYTES {
+        return Err("Settings JSON exceeds maximum allowed payload size.".to_string());
+    }
     let _guard = state
         .io_lock
         .lock()
@@ -212,6 +224,9 @@ fn craft_write_session_guard_json(
     state: tauri::State<'_, HostRuntimeState>,
     raw_json: String,
 ) -> Result<(), String> {
+    if raw_json.len() > MAX_TAURI_JSON_PAYLOAD_BYTES {
+        return Err("Session guard JSON exceeds maximum allowed payload size.".to_string());
+    }
     let _guard = state
         .io_lock
         .lock()

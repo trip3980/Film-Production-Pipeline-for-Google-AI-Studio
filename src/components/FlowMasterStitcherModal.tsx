@@ -154,6 +154,14 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
   stitchedPreviewUrlRef.current = stitchedPreviewUrl;
 
   useEffect(() => {
+    if (stitchedPreviewUrlRef.current) {
+      URL.revokeObjectURL(stitchedPreviewUrlRef.current);
+      setStitchedPreviewUrl(null);
+    }
+    setStitchedResultMeta(null);
+  }, [project.projectId]);
+
+  useEffect(() => {
     return () => {
       for (const p of platesRef.current) {
         URL.revokeObjectURL(p.previewUrl);
@@ -213,8 +221,8 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
       setErrorBanner(null);
     }
 
+    const measured: StitchCandidatePlate[] = [];
     try {
-      const measured: StitchCandidatePlate[] = [];
       for (const file of validImages.slice(0, 6)) {
         const dims = await measureImageFileDimensions(file);
         measured.push({
@@ -228,6 +236,9 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
       }
       setPlates((prev) => [...prev, ...measured].slice(0, 6));
     } catch (err) {
+      for (const m of measured) {
+        URL.revokeObjectURL(m.previewUrl);
+      }
       setErrorBanner(
         err instanceof Error ? err.message : 'Unable to decode selected image plate.',
       );
@@ -292,8 +303,8 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
       });
     }
 
-    if (stitchedPreviewUrl) {
-      URL.revokeObjectURL(stitchedPreviewUrl);
+    if (stitchedPreviewUrlRef.current) {
+      URL.revokeObjectURL(stitchedPreviewUrlRef.current);
     }
     setStitchedPreviewUrl(URL.createObjectURL(stitched.blob));
     setStitchedResultMeta({ blob: stitched.blob, record });

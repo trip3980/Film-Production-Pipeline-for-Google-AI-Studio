@@ -233,6 +233,30 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
   };
 }
 
+let lastVerifiedParentOrigin: string | null = null;
+
+function resolveParentTargetOrigin(explicitOrigin?: string): string | null {
+  if (explicitOrigin && explicitOrigin !== 'null') {
+    lastVerifiedParentOrigin = explicitOrigin;
+    return explicitOrigin;
+  }
+  if (lastVerifiedParentOrigin) {
+    return lastVerifiedParentOrigin;
+  }
+  if (typeof document !== 'undefined' && document.referrer) {
+    try {
+      const refOrigin = new URL(document.referrer).origin;
+      if (refOrigin && refOrigin !== 'null') {
+        lastVerifiedParentOrigin = refOrigin;
+        return refOrigin;
+      }
+    } catch {
+      // Ignore malformed referrer URLs
+    }
+  }
+  return null;
+}
+
 /**
  * Attaches `window.flowcraft` and optional `?host=parent` `postMessage` listener,
  * returning an unmount cleanup function.
@@ -254,6 +278,7 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
       return;
     }
 
+    const replyOrigin = resolveParentTargetOrigin(event.origin) ?? '*';
     const requestId = data.id ?? null;
     const params =
       data.params && typeof data.params === 'object'
@@ -270,7 +295,7 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
             id: requestId,
             result,
           },
-          '*',
+          replyOrigin,
         );
       })
       .catch((err) => {
@@ -283,7 +308,7 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
               message: err instanceof Error ? err.message : 'craft-web-api error',
             },
           },
-          '*',
+          replyOrigin,
         );
       });
   };
@@ -316,6 +341,10 @@ export function notifyParentHostSave(
   if (hostFlags.hostMode !== 'parent' || typeof window === 'undefined' || window.parent === window) {
     return;
   }
+  const targetOrigin = resolveParentTargetOrigin();
+  if (!targetOrigin) {
+    return;
+  }
   window.parent.postMessage(
     {
       jsonrpc: '2.0',
@@ -323,6 +352,6 @@ export function notifyParentHostSave(
       method: 'host.exportSaved',
       params: payload,
     },
-    '*',
+    targetOrigin,
   );
 }

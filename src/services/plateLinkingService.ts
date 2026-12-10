@@ -19,12 +19,15 @@ import type {
 import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 import { inspectAndExtractZipFile, isZipArchiveFile } from '../utils/zipReader';
 
+import { FLOW_MASTER_PNG_TARGET_MAX_BYTES } from './flowMasterLayout';
+
 export interface LinkedPlatesIngestionResult {
   linkedRecords: LinkedReferencePlateRecord[];
   matchedSceneCount: number;
   pdfRejected: boolean;
   tallStripDetected: boolean;
   expandedZipCount: number;
+  oversizedFilenames: string[];
   statusMessage: string;
 }
 
@@ -157,16 +160,25 @@ async function probeImageDimensions(file: File): Promise<{ width: number; height
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
+    let settled = false;
+    const finish = (dims: { width: number; height: number }) => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
       URL.revokeObjectURL(url);
-      resolve({
+      resolve(dims);
+    };
+    const timer = globalThis.setTimeout(() => {
+      finish({ width: 3840, height: 2160 });
+    }, 4000);
+    img.onload = () => {
+      finish({
         width: img.naturalWidth || img.width || 3840,
         height: img.naturalHeight || img.height || 2160,
       });
     };
     img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: 3840, height: 2160 });
+      finish({ width: 3840, height: 2160 });
     };
     img.src = url;
   });
@@ -206,6 +218,7 @@ export async function ingestLinkedPlatesFromFileList(
       pdfRejected,
       tallStripDetected: false,
       expandedZipCount,
+      oversizedFilenames: [],
       statusMessage: pdfRejected
         ? `${FLOW_PDF_REJECTION_TOAST}${zipWarning}`
         : zipErrors.length > 0
@@ -223,6 +236,7 @@ export async function ingestLinkedPlatesFromFileList(
 
   const linkedRecords: LinkedReferencePlateRecord[] = [];
   const matchedScenesSet = new Set<number>();
+  const oversizedFilenames: string[] = [];
   let tallStripDetected = false;
 
   for (let i = 0; i < validImages.length; i += 1) {
@@ -232,6 +246,9 @@ export async function ingestLinkedPlatesFromFileList(
     const isTall = detectTallVerticalStrip(dims.width, dims.height);
     if (isTall) {
       tallStripDetected = true;
+    }
+    if (file.size > FLOW_MASTER_PNG_TARGET_MAX_BYTES) {
+      oversizedFilenames.push(matched.cleanFilename);
     }
 
     const plateId = buildPlateIdFromFilename(matched.cleanFilename);
@@ -315,10 +332,14 @@ export async function ingestLinkedPlatesFromFileList(
     expandedZipCount > 0
       ? ` from ${expandedZipCount} .zip archive${expandedZipCount === 1 ? '' : 's'}`
       : '';
+  const sizeWarn =
+    oversizedFilenames.length > 0
+      ? ` Warning: ${oversizedFilenames.length} plate${oversizedFilenames.length === 1 ? ' exceeds' : 's exceed'} Google Flow's 10 MB cap (${oversizedFilenames.slice(0, 2).join(', ')}${oversizedFilenames.length > 2 ? '…' : ''}).`
+      : '';
   const zipWarn = zipErrors.length > 0 ? ` (${zipErrors.join(' ')})` : '';
   const baseSummary = `Linked ${count} ${count === 1 ? 'plate' : 'plates'}${zipSuffix} across ${sceneCount} ${
     sceneCount === 1 ? 'scene' : 'scenes'
-  } (0 AI calls).${zipWarn}`;
+  } (0 AI calls).${sizeWarn}${zipWarn}`;
 
   return {
     linkedRecords,
@@ -326,6 +347,7 @@ export async function ingestLinkedPlatesFromFileList(
     pdfRejected,
     tallStripDetected,
     expandedZipCount,
+    oversizedFilenames,
     statusMessage: pdfRejected ? `${FLOW_PDF_REJECTION_TOAST} ${baseSummary}` : baseSummary,
   };
 }

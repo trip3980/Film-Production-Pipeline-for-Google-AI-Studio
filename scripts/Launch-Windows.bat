@@ -22,8 +22,8 @@ if not exist "dist\index.html" (
 
 where npx >nul 2>nul
 if %ERRORLEVEL% equ 0 (
-  echo Launching Google Flow Feature-Film Studio at http://localhost:4173 ...
-  start "" "http://localhost:4173"
+  echo Launching Google Flow Feature-Film Studio at http://127.0.0.1:4173 ...
+  start "" "http://127.0.0.1:4173"
   call npx vite preview --port 4173 --host 127.0.0.1
 ) else (
   start "" "dist\index.html"

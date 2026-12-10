@@ -213,4 +213,45 @@ describe('ScriptCraft Layered Screenplay Architecture (0 AI calls)', () => {
     );
     expect(onReset).toHaveBeenCalledWith('SC001_SH01');
   });
+
+  it('handles UTF-8 uppercase character cues, #SceneNumber# slugline tags, multi-line [[notes]], and out-of-range XML entities safely', () => {
+    const fountainEdge = `INT. PALACIO COURTYARD - NIGHT #12A#
+
+[[Continuity Note line one
+Line two stays inside the same note block.]]
+
+SEÑORITA (V.O.)
+Listen closely across the courtyard.
+
+MARTÍN
+Every lantern stays lit until dawn.`;
+
+    const doc = parseFountainDocument(fountainEdge);
+    expect(doc.scenes).toHaveLength(1);
+    const sc1 = doc.scenes[0]!;
+    const heading = sc1.paragraphs.find((p) => p.type === 'scene_heading')!;
+    expect(heading.text).toBe('INT. PALACIO COURTYARD - NIGHT');
+    expect(heading.meta?.sceneNumberTag).toBe('12A');
+
+    const notes = sc1.paragraphs.filter((p) => p.type === 'note');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.text).toContain('Line two stays inside the same note block.');
+    expect(sc1.paragraphs.some((p) => p.type === 'action')).toBe(false);
+
+    const characters = sc1.paragraphs
+      .filter((p) => p.type === 'character')
+      .map((p) => p.text);
+    expect(characters).toEqual(['SEÑORITA (V.O.)', 'MARTÍN']);
+
+    const badEntityFdx = `<?xml version="1.0" encoding="UTF-8"?>
+<FinalDraft DocumentType="Script" Template="No" Version="5">
+  <Content>
+    <Paragraph Type="Scene Heading"><Text>INT. ARCHIVE - DAY</Text></Paragraph>
+    <Paragraph Type="Action"><Text>Bad entity &#x9999999; and &#99999999; plus valid &#x41;.</Text></Paragraph>
+  </Content>
+</FinalDraft>`;
+    const parsedBad = parseFdxXmlToDocument(badEntityFdx);
+    expect(parsedBad.scenes).toHaveLength(1);
+    expect(parsedBad.paragraphs.find((p) => p.type === 'action')?.text).toContain('plus valid A.');
+  });
 });

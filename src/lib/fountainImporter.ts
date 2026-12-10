@@ -126,11 +126,14 @@ function resolveSpeakerCue(
 function isCharacterCueLine(trimmed: string): boolean {
   if (!trimmed || trimmed.length > 64) return false;
   if (SLUGLINE_REGEX.test(trimmed) || TRANSITION_LINE_REGEX.test(trimmed)) return false;
-  if (trimmed.startsWith('.')) return false;
+  if (trimmed.startsWith('.') || trimmed.startsWith('!') || trimmed.startsWith('>')) return false;
   if (trimmed.startsWith('@')) return true;
   const withoutParens = trimmed.replace(/\([^)]*\)/g, '').replace(/\^$/, '').trim();
-  if (!withoutParens || !/[A-Z]/.test(withoutParens)) return false;
-  if (/[a-z]/.test(withoutParens)) return false;
+  if (!withoutParens) return false;
+  const hasCasedLetters =
+    withoutParens.toLocaleLowerCase() !== withoutParens.toLocaleUpperCase();
+  if (!hasCasedLetters) return false;
+  if (withoutParens !== withoutParens.toLocaleUpperCase()) return false;
   if (/[!?]$/.test(withoutParens)) return false;
   return true;
 }
@@ -198,13 +201,14 @@ export function parseFountainSceneToScriptBeats(
       continue;
     }
 
-    // Scene heading (INT./EXT. or forced leading dot `.INT.`)
+    // Scene heading (INT./EXT. or forced leading dot `.INT.`, stripping optional #SceneNumber# tag)
     if (
       SLUGLINE_REGEX.test(trimmed) ||
       (trimmed.startsWith('.') && trimmed.length > 2 && !trimmed.startsWith('..'))
     ) {
       flushPendingAction();
-      const cleanedSlug = trimmed.startsWith('.') ? trimmed.slice(1).trim() : trimmed;
+      const rawSlug = trimmed.startsWith('.') ? trimmed.slice(1).trim() : trimmed;
+      const cleanedSlug = rawSlug.replace(/\s*#[A-Za-z0-9.-]+#\s*$/, '').trim();
       if (!slugline) {
         slugline = cleanedSlug;
       }

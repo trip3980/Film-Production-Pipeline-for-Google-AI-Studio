@@ -10,6 +10,11 @@ import {
   mergeLinkedPlatesIntoProject,
 } from './plateLinkingService';
 import { inspectProjectAssets } from './projectFolderInspector';
+import {
+  mountFlowCraftWebApiOnWindow,
+  notifyParentHostSave,
+  parseCraftHostUrlFlags,
+} from '../craft/craftWebBridge';
 import { inspectAndExtractZipFile, readZipEntries } from '../utils/zipReader';
 
 const TINY_PNG_BYTES = new Uint8Array([
@@ -307,5 +312,117 @@ Elena walks along the wet granite blocks beside the sea wall.`;
     expect(sc1.shots[0]?.flowReferenceSlots[0]?.linkedAssetId).toBe(
       `${pack.projectId}::PLATE::lantern_room_night_master`,
     );
+  });
+
+  it('aborts streaming DEFLATE decompression when forged ZIP header hides an oversized payload and warns on >10 MB plates', async () => {
+    const bigPayload = new Uint8Array(128 * 1024); // 128 KB compresses down tiny with DEFLATE
+    bigPayload.fill(0x41);
+    const forgedZip = buildCustomDeflatedZip([
+      {
+        path: 'bomb.txt',
+        data: bigPayload,
+        useDeflate: true,
+      },
+    ]);
+    // Forge Central Directory uncompressedSize down to 16 bytes so pre-check passes and streaming cap catches it
+    const eocdView = new DataView(forgedZip.buffer, forgedZip.length - 22, 22);
+    const cdOffset = eocdView.getUint32(16, true);
+    const cdView = new DataView(forgedZip.buffer, cdOffset, 46);
+    cdView.setUint32(24, 16, true);
+
+    await expect(
+      readZipEntries(forgedZip, { maxSingleFileBytes: 4096 }),
+    ).rejects.toThrow(/expanded beyond/i);
+
+    // > 10 MB plate triggers warning in ingestLinkedPlatesFromFileList
+    const pack = buildProjectPackFromScreenplayAndPdfs({
+      projectTitle: 'Size Guard Test',
+      screenplayText: SAMPLE_FOUNTAIN_TEXT,
+    });
+    const oversizedBytes = new Uint8Array(10 * 1024 * 1024 + 512);
+    oversizedBytes.set(TINY_PNG_BYTES, 0);
+    const bigPlate = new File([oversizedBytes], 'Elena_Oversized_Outfit_Master.png', {
+      type: 'image/png',
+    });
+    const result = await ingestLinkedPlatesFromFileList([bigPlate], pack);
+    expect(result.oversizedFilenames).toEqual(['Elena_Oversized_Outfit_Master.png']);
+    expect(result.statusMessage).toContain('10 MB');
+  });
+
+  it('replies to ?host=parent postMessage RPC using the verified parent origin instead of wildcard *', async () => {
+    const posted: Array<{ msg: unknown; targetOrigin: string }> = [];
+    const fakeParent = {
+      postMessage: (msg: unknown, targetOrigin: string) => {
+        posted.push({ msg, targetOrigin });
+      },
+    };
+    const listeners = new Map<string, (e: unknown) => void>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+
+    (globalThis as Record<string, unknown>).window = {
+      parent: fakeParent,
+      location: { search: '?host=parent' },
+      addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
+      removeEventListener: (type: string) => listeners.delete(type),
+    };
+
+    const hostFlags = parseCraftHostUrlFlags('?host=parent', false);
+    const cleanup = mountFlowCraftWebApiOnWindow({
+      hostFlags,
+      onExecuteCommand: () => {},
+      getDocInspect: () => ({
+        appId: 'google-flow-feature-film-studio',
+        version: '2.2.0',
+        projectId: 'p1',
+        projectTitle: 'Test',
+        isBuiltInGoldStandard: false,
+        totalScenes: 1,
+        selectedSceneNumber: 1,
+        selectedSceneCode: 'SC001',
+        selectedSceneSlugline: 'INT. ROOM - DAY',
+        selectedSceneCuts: 1,
+        totalFilmCuts: 1,
+        flowMode: 'OMNI_FLASH_15S_720P',
+      }),
+      getUiInspect: () => ({
+        chromeMode: 'full',
+        hostMode: 'parent',
+        portableMode: false,
+        backstageOpen: false,
+        actionsPaletteOpen: false,
+        activeModal: 'none',
+        settingsLoadStatus: 'clean',
+      }),
+    });
+
+    try {
+      const handler = listeners.get('message');
+      expect(handler).toBeTypeOf('function');
+      handler?.({
+        source: fakeParent,
+        origin: 'https://studio.example.com',
+        data: {
+          namespace: 'craft-web-api',
+          method: 'app.ping',
+          id: 42,
+        },
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(posted[0]?.targetOrigin).toBe('https://studio.example.com');
+
+      notifyParentHostSave(hostFlags, {
+        filename: 'SC001.xml',
+        mimeType: 'application/xml',
+        byteLength: 100,
+      });
+      expect(posted[1]?.targetOrigin).toBe('https://studio.example.com');
+    } finally {
+      cleanup();
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
   });
 });

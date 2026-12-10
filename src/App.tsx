@@ -1238,7 +1238,9 @@ export function App(): React.ReactElement {
     try {
       const result = await ingestLinkedPlatesFromFileList(filesSnapshot, targetProject);
       if (result.linkedRecords.length === 0) {
-        setStudioStatusBanner(result.statusMessage);
+        if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
+          setStudioStatusBanner(result.statusMessage);
+        }
         return;
       }
       setBlobCacheVersion((v) => v + 1);
@@ -1256,11 +1258,15 @@ export function App(): React.ReactElement {
         },
         { targetProjectId: targetProject.projectId },
       );
-      setStudioStatusBanner(result.statusMessage);
+      if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
+        setStudioStatusBanner(result.statusMessage);
+      }
     } catch (err) {
-      setStudioStatusBanner(
-        err instanceof Error ? err.message : 'Unable to link reference plates folder.',
-      );
+      if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
+        setStudioStatusBanner(
+          err instanceof Error ? err.message : 'Unable to link reference plates folder.',
+        );
+      }
     }
   };
 
@@ -2635,15 +2641,19 @@ export function App(): React.ReactElement {
           actionLabel: `Ingested Reference Plates (${targetSceneCode})`,
         });
       }
-      setStudioStatusBanner(
-        pdfDropped
-          ? `${FLOW_PDF_REJECTION_TOAST} ${summary.statusMessage}`
-          : summary.statusMessage,
-      );
+      if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
+        setStudioStatusBanner(
+          pdfDropped
+            ? `${FLOW_PDF_REJECTION_TOAST} ${summary.statusMessage}`
+            : summary.statusMessage,
+        );
+      }
     } catch (err) {
-      setStudioStatusBanner(
-        err instanceof Error ? err.message : 'Unable to ingest uploaded reference image plates.',
-      );
+      if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
+        setStudioStatusBanner(
+          err instanceof Error ? err.message : 'Unable to ingest uploaded reference image plates.',
+        );
+      }
     }
   };
 

@@ -254,4 +254,25 @@ Every lantern stays lit until dawn.`;
     expect(parsedBad.scenes).toHaveLength(1);
     expect(parsedBad.paragraphs.find((p) => p.type === 'action')?.text).toContain('plus valid A.');
   });
+
+  it('formats single-scene preview pages as clean plain-text sides with dual dialogue and pagination markers', async () => {
+    const { formatPaginatedScenePreviewAsText } = await import('./scriptLayout');
+    const doc = parseFountainDocument(`INT. RADIO BOOTH - NIGHT
+
+MARCUS sits across from ELENA.
+
+MARCUS
+Wait for the cue.
+
+ELENA ^
+Rolling tape now.`);
+
+    const preview = paginateSingleScene(doc.scenes[0]!, { startPage: 7 });
+    const text = formatPaginatedScenePreviewAsText(preview);
+    expect(text).toContain('SC001 ONLY — p. 7');
+    expect(text).toContain('INT. RADIO BOOTH - NIGHT');
+    expect(text).toContain('MARCUS');
+    expect(text).toContain('ELENA');
+    expect(text).toContain('Rolling tape now.');
+  });
 });

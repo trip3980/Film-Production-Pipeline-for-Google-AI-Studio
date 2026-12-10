@@ -343,3 +343,62 @@ export function paginateSingleScene(
     pages,
   };
 }
+
+/**
+ * Formats a paginated single-scene preview into clean US Letter Courier plain text
+ * suitable for clipboard sides or voiceover scratch sheets.
+ */
+export function formatPaginatedScenePreviewAsText(preview: PaginatedScenePreview): string {
+  const blocks: string[] = [];
+
+  for (const page of preview.pages) {
+    const pageLines: string[] = [`${preview.sceneCode} ONLY — p. ${page.pageNumber} (${preview.eighthsLabel})`, ''];
+    for (let idx = 0; idx < page.items.length; idx += 1) {
+      const item = page.items[idx]!;
+      if (idx > 0 && item.spaceBeforeLines > 0) {
+        for (let b = 0; b < item.spaceBeforeLines; b += 1) {
+          pageLines.push('');
+        }
+      }
+
+      if (item.type === 'scene_heading' || item.type === 'shot') {
+        for (const l of item.lines) pageLines.push(l.toUpperCase());
+      } else if (item.type === 'action') {
+        for (const l of item.lines) pageLines.push(l);
+      } else if (item.type === 'character') {
+        for (const l of item.lines) pageLines.push(`${' '.repeat(22)}${l.toUpperCase()}`);
+      } else if (item.type === 'parenthetical') {
+        for (const l of item.lines) pageLines.push(`${' '.repeat(16)}${l}`);
+      } else if (item.type === 'dialogue') {
+        for (const l of item.lines) pageLines.push(`${' '.repeat(10)}${l}`);
+      } else if (item.type === 'more_marker') {
+        pageLines.push(`${' '.repeat(22)}(MORE)`);
+      } else if (item.type === 'transition') {
+        for (const l of item.lines) pageLines.push(`${' '.repeat(44)}${l.toUpperCase()}`);
+      } else if (item.type === 'note') {
+        pageLines.push(`[[${item.lines.join(' ')}]]`);
+      } else if (item.type === 'dual_dialogue' && item.dualLeft && item.dualRight) {
+        const formatCol = (col: NonNullable<typeof item.dualLeft>): string[] => {
+          const colOut: string[] = [`      ${col.character.toUpperCase()}`];
+          for (const b of col.blocks) {
+            for (const l of b.lines) {
+              colOut.push(b.kind === 'parenthetical' ? `  ${l}` : l);
+            }
+          }
+          return colOut;
+        };
+        const leftCol = formatCol(item.dualLeft);
+        const rightCol = formatCol(item.dualRight);
+        const maxRows = Math.max(leftCol.length, rightCol.length);
+        for (let r = 0; r < maxRows; r += 1) {
+          const left = (leftCol[r] ?? '').padEnd(32, ' ');
+          const right = rightCol[r] ?? '';
+          pageLines.push(`${left}${right}`.trimEnd());
+        }
+      }
+    }
+    blocks.push(pageLines.join('\n').trimEnd());
+  }
+
+  return blocks.join('\n\n---\n\n');
+}

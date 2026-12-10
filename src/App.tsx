@@ -3400,6 +3400,20 @@ export function App(): React.ReactElement {
               preview={activeScriptPreview}
               showNotes={showScriptNotes}
               hideMenuBar={hostFlags.hideMenuBar}
+              hasPrevScene={activeScriptPreview.sceneNumber > 1}
+              hasNextScene={activeScriptPreview.sceneNumber < totalScenesInProject}
+              onSelectPrevScene={() => {
+                const prevNum = Math.max(1, activeScriptPreview.sceneNumber - 1);
+                setSelectedSceneNumber(prevNum);
+                setShotSearchQuery('');
+                setScriptPreviewSceneNumber(prevNum);
+              }}
+              onSelectNextScene={() => {
+                const nextNum = Math.min(totalScenesInProject, activeScriptPreview.sceneNumber + 1);
+                setSelectedSceneNumber(nextNum);
+                setShotSearchQuery('');
+                setScriptPreviewSceneNumber(nextNum);
+              }}
               onToggleShowNotes={() => setShowScriptNotes((v) => !v)}
               onClose={() =>
                 void dispatchScriptCraftCommand(

@@ -73,6 +73,22 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
       }
       if (!q) return true;
 
+      if (q === 'unlinked' || q === '@unlinked') {
+        return !row.hasLinkedPlates;
+      }
+      if (q === 'linked' || q === '@linked') {
+        return Boolean(row.hasLinkedPlates);
+      }
+      if (q === 'done' || q === '@done' || q === 'rendered') {
+        return row.cutCount > 0 && row.completedShotsCount >= row.cutCount;
+      }
+      if (q === 'remaining' || q === '@remaining' || q === 'todo') {
+        return row.cutCount > 0 && row.completedShotsCount < row.cutCount;
+      }
+      if (q === 'edited' || q === '@edited') {
+        return row.hasDirectorOverride || row.hasFountainOverride;
+      }
+
       const pad3 = String(row.scene.sceneNumber).padStart(3, '0');
       if (/^\d{1,3}$/.test(q) && Number(q) === row.scene.sceneNumber) {
         return true;
@@ -116,7 +132,7 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${totalSceneCount} scenes…`}
+            placeholder={`Search ${totalSceneCount} scenes or @unlinked…`}
             className="w-full h-7 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 bg-[#0d0e11] border border-[var(--st-border)] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff] transition-colors"
           />
         </div>

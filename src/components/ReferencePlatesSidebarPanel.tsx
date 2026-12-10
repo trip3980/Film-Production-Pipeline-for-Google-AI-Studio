@@ -9,6 +9,7 @@ import {
   FileUp,
   FolderOpen,
   Layers,
+  Search,
 } from 'lucide-react';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
 import { getDefaultIngredientBlobDriver } from '../lib/studioSettingsStore';
@@ -27,6 +28,7 @@ import {
   linkedPlateToManualSlotLink,
   prettifySlugLabelIfNeeded,
 } from '../services/plateAutoMatcher';
+import { readDroppedDataTransferFiles } from '../services/projectFolderInspector';
 import type {
   FlowMasterSheetRecord,
   LinkedReferencePlateRecord,
@@ -112,6 +114,16 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     clock: LightingClock | 'OUTFIT';
   } | null>(null);
   const [isRepacking, setIsRepacking] = useState<boolean>(false);
+  const [plateFilterQuery, setPlateFilterQuery] = useState<string>('');
+  const [expandedMasterGroups, setExpandedMasterGroups] = useState<
+    Record<'characters' | 'vehicles' | 'pets' | 'props' | 'locations', boolean>
+  >({
+    characters: false,
+    vehicles: false,
+    pets: false,
+    props: false,
+    locations: false,
+  });
   const [expandedIndividualGroups, setExpandedIndividualGroups] = useState<
     Record<'characters' | 'vehicles' | 'pets' | 'props' | 'locations', boolean>
   >({
@@ -644,6 +656,8 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     );
   };
 
+  const normalizedPlateQuery = plateFilterQuery.trim().toLowerCase();
+
   const renderGroupSection = (params: {
     groupKey: 'characters' | 'vehicles' | 'pets' | 'props' | 'locations';
     title: string;
@@ -653,8 +667,28 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     defaultStitchHandle?: `@${string}`;
     defaultStitchClock: LightingClock | 'OUTFIT';
   }) => {
-    const visibleMasters = params.masters.slice(0, 8);
-    const linkedList = params.linkedPlates ?? [];
+    const filteredMasters = normalizedPlateQuery
+      ? params.masters.filter((m) =>
+          `${m.humanDisplayBadge} ${m.label} ${m.handle} ${m.masterFilename} ${m.lightingClock}`
+            .toLowerCase()
+            .includes(normalizedPlateQuery),
+        )
+      : params.masters;
+    const isGroupExpanded = expandedMasterGroups[params.groupKey];
+    const visibleMasters =
+      normalizedPlateQuery || isGroupExpanded ? filteredMasters : filteredMasters.slice(0, 8);
+    const hasMoreMasters = !normalizedPlateQuery && filteredMasters.length > 8;
+    const rawLinkedList = params.linkedPlates ?? [];
+    const linkedList = normalizedPlateQuery
+      ? rawLinkedList.filter((r) =>
+          `${r.humanBadgeLabel} ${r.subjectName} ${r.shortLookLabel} ${r.filename} ${r.matchedHandle ?? ''}`
+            .toLowerCase()
+            .includes(normalizedPlateQuery),
+        )
+      : rawLinkedList;
+    if (normalizedPlateQuery && visibleMasters.length === 0 && linkedList.length === 0) {
+      return null;
+    }
     const showAngles = expandedIndividualGroups[params.groupKey];
 
     return (
@@ -732,10 +766,30 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         <div className="space-y-1.5">
           {visibleMasters.length === 0 && linkedList.length === 0 ? (
             <p className="rounded-[3px] border border-white/10 bg-[#0b0c0e] px-2.5 py-2 text-[11px] text-slate-500">
-              No plates indexed in {params.title} yet.
+              {normalizedPlateQuery
+                ? `No ${params.title.toLowerCase()} plates match "${plateFilterQuery.trim()}".`
+                : `No plates indexed in ${params.title} yet.`}
             </p>
           ) : (
             visibleMasters.map(renderMasterRow)
+          )}
+
+          {hasMoreMasters && (
+            <button
+              type="button"
+              data-testid={`plates-show-all-${params.groupKey}`}
+              onClick={() =>
+                setExpandedMasterGroups((prev) => ({
+                  ...prev,
+                  [params.groupKey]: !prev[params.groupKey],
+                }))
+              }
+              className="w-full h-6 rounded-[3px] border border-white/10 bg-[#0b0c0e] text-[11px] font-medium text-slate-300 hover:border-white/25 hover:text-white transition-colors tabular-nums"
+            >
+              {isGroupExpanded
+                ? 'Show top 8'
+                : `Show all ${filteredMasters.length} ${params.title.toLowerCase()}`}
+            </button>
           )}
         </div>
 
@@ -843,7 +897,9 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
-          void handleFilesReceived(e.dataTransfer.files);
+          void readDroppedDataTransferFiles(e.dataTransfer).then((droppedFiles) =>
+            handleFilesReceived(droppedFiles),
+          );
         }}
         className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-2"
       >
@@ -884,6 +940,26 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             {linkedFolderStats.sceneCount === 1 ? 'scene' : 'scenes'}
           </div>
         )}
+      </div>
+
+      {/* Quick Filter across Characters, Vehicles, Pets, Props & Locations */}
+      <div className="relative">
+        <label htmlFor="reference-plates-filter" className="sr-only">
+          Filter reference plates
+        </label>
+        <Search
+          aria-hidden="true"
+          className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+        />
+        <input
+          id="reference-plates-filter"
+          data-testid="reference-plates-filter-input"
+          type="search"
+          value={plateFilterQuery}
+          onChange={(e) => setPlateFilterQuery(e.target.value)}
+          placeholder="Filter cast, vehicles, props, locations…"
+          className="w-full h-7 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 bg-[#0d0e11] border border-[var(--st-border)] rounded-[3px] focus:outline-none focus:ring-1 focus:ring-[#2d81ff] transition-colors"
+        />
       </div>
 
       {pdfNotice && (
@@ -963,6 +1039,39 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         defaultStitchHandle: groupedMasters.locationMasters[0]?.handle,
         defaultStitchClock: activeSceneClock,
       })}
+
+      {normalizedPlateQuery &&
+        [
+          ...groupedMasters.characterMasters,
+          ...groupedMasters.vehicleMasters,
+          ...groupedMasters.petMasters,
+          ...groupedMasters.propMasters,
+          ...groupedMasters.locationMasters,
+        ].every(
+          (m) =>
+            !`${m.humanDisplayBadge} ${m.label} ${m.handle} ${m.masterFilename} ${m.lightingClock}`
+              .toLowerCase()
+              .includes(normalizedPlateQuery),
+        ) &&
+        linkedFolderStats.records.every(
+          (r) =>
+            !`${r.humanBadgeLabel} ${r.subjectName} ${r.shortLookLabel} ${r.filename} ${r.matchedHandle ?? ''}`
+              .toLowerCase()
+              .includes(normalizedPlateQuery),
+        ) && (
+          <div className="rounded-[3px] border border-white/10 bg-[#0b0c0e] p-3 text-center space-y-2">
+            <p className="text-[11px] text-slate-400">
+              No plates match &ldquo;{plateFilterQuery.trim()}&rdquo;.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPlateFilterQuery('')}
+              className="h-6 rounded-[3px] border border-white/15 bg-[#171a1f] px-2.5 text-[11px] font-medium text-slate-200 hover:text-white transition-colors"
+            >
+              Clear filter
+            </button>
+          </div>
+        )}
     </div>
   );
 };

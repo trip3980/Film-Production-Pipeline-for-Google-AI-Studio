@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-import React from 'react';
-import { FileText, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Copy, FileText, X } from 'lucide-react';
 import type { InlineTextRun } from '../lib/scriptcraft/scriptDoc';
-import type { LaidOutScriptItem, PaginatedScenePreview } from '../lib/scriptcraft/scriptLayout';
+import {
+  formatPaginatedScenePreviewAsText,
+  type LaidOutScriptItem,
+  type PaginatedScenePreview,
+} from '../lib/scriptcraft/scriptLayout';
+import { copyTextSafe } from '../utils/exportSafe';
 
 export interface SceneScriptPreviewPaneProps {
   preview: PaginatedScenePreview;
   showNotes: boolean;
   hideMenuBar?: boolean;
+  hasPrevScene?: boolean;
+  hasNextScene?: boolean;
+  onSelectPrevScene?: () => void;
+  onSelectNextScene?: () => void;
   onToggleShowNotes: () => void;
   onClose: () => void;
 }
@@ -44,9 +53,42 @@ export const SceneScriptPreviewPane: React.FC<SceneScriptPreviewPaneProps> = ({
   preview,
   showNotes,
   hideMenuBar = false,
+  hasPrevScene = false,
+  hasNextScene = false,
+  onSelectPrevScene,
+  onSelectNextScene,
   onToggleShowNotes,
   onClose,
 }) => {
+  const [copiedSides, setCopiedSides] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopiedSides(false);
+  }, [preview.sceneNumber, showNotes]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopySides = async () => {
+    const formatted = formatPaginatedScenePreviewAsText(preview);
+    const ok = await copyTextSafe(formatted);
+    if (!ok) return;
+    setCopiedSides(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedSides(false);
+    }, 1500);
+  };
+
   return (
     <aside
       data-testid="scene-script-preview-pane"
@@ -77,7 +119,56 @@ export const SceneScriptPreviewPane: React.FC<SceneScriptPreviewPaneProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          {(onSelectPrevScene || onSelectNextScene) && (
+            <div className="inline-flex items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e]">
+              <button
+                type="button"
+                data-testid="script-preview-prev-scene-btn"
+                aria-label="Previous scene script preview"
+                title="Previous scene"
+                disabled={!hasPrevScene}
+                onClick={onSelectPrevScene}
+                className="inline-flex h-7 w-6 items-center justify-center text-slate-400 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span aria-hidden="true" className="h-3.5 w-px bg-white/10" />
+              <button
+                type="button"
+                data-testid="script-preview-next-scene-btn"
+                aria-label="Next scene script preview"
+                title="Next scene"
+                disabled={!hasNextScene}
+                onClick={onSelectNextScene}
+                className="inline-flex h-7 w-6 items-center justify-center text-slate-400 hover:text-white disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="copy-script-sides-btn"
+            aria-label="Copy formatted single-scene script sides"
+            title="Copy formatted script sides"
+            onClick={() => void handleCopySides()}
+            className="inline-flex h-7 items-center gap-1 rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-[11px] font-medium text-slate-300 hover:border-white/25 hover:text-white transition-colors whitespace-nowrap"
+          >
+            {copiedSides ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                <span className="text-emerald-200">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" aria-hidden="true" />
+                <span>Copy Sides</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             data-testid="script-preview-notes-toggle"
@@ -89,7 +180,7 @@ export const SceneScriptPreviewPane: React.FC<SceneScriptPreviewPaneProps> = ({
                 : 'border-[var(--st-border)] bg-[#0b0c0e] text-slate-300 hover:border-white/25 hover:text-white'
             }`}
           >
-            {showNotes ? 'Hide Production Notes' : 'Show Production Notes'}
+            {showNotes ? 'Hide Notes' : 'Notes'}
           </button>
 
           <button

@@ -263,7 +263,14 @@ export function auditCompiledSceneRenderSafety(
       );
     } else if (
       blenderText &&
-      (!blenderText.includes('24.000 fps') || !blenderText.includes(expectedBlenderEndToken))
+      (!blenderText.includes('24.000 fps') ||
+        (!blenderText.includes(expectedBlenderEndToken) &&
+          !blenderText.includes(`F${String(Math.max(24, roundedFrames)).padStart(4, '0')}`) &&
+          !blenderText.includes(`${roundedFrames}f`) &&
+          !(
+            typeof shot.sceneTimelineEndFrame24 === 'number' &&
+            blenderText.includes(`F${String(shot.sceneTimelineEndFrame24).padStart(4, '0')}`)
+          )))
     ) {
       addViolation(
         'EXACT_24FPS_FRAME_MATCH',

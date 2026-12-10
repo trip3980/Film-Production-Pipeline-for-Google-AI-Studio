@@ -469,7 +469,8 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                 <p className="text-[11px] text-slate-400">
                   Additional open-source dependencies: React 19 (MIT), Vite (MIT), Tailwind CSS
                   (MIT), Lucide Icons (ISC), and Mozilla PDF.js / pdfjs-dist (Apache-2.0). See root{' '}
-                  <span className="font-mono">NOTICE</span> and{' '}
+                  <span className="font-mono">NOTICE</span>,{' '}
+                  <span className="font-mono">THIRD_PARTY_NOTICES.md</span>, and{' '}
                   <span className="font-mono">ATTRIBUTION.md</span> for full notices.
                 </p>
               </div>

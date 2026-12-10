@@ -37,7 +37,9 @@ const CHARACTER_CUE_TO_SPEAKER: Record<string, { speakerId: string; characterKey
   'WILFREDO FLORES': { speakerId: 'wilfredo', characterKey: 'wilfredo' },
   TILDA: { speakerId: 'tilda', characterKey: 'tilda' },
   'AUNT MATILDA': { speakerId: 'tilda', characterKey: 'tilda' },
+  'AUNT TILDA': { speakerId: 'tilda', characterKey: 'tilda' },
   MATILDA: { speakerId: 'tilda', characterKey: 'tilda' },
+  'MATILDA FLORES': { speakerId: 'tilda', characterKey: 'tilda' },
   CONSUELO: { speakerId: 'consuelo', characterKey: 'consuelo' },
   'MRS. FERNANDEZ': { speakerId: 'consuelo', characterKey: 'consuelo' },
   GEORGE: { speakerId: 'george', characterKey: 'george' },
@@ -45,14 +47,24 @@ const CHARACTER_CUE_TO_SPEAKER: Record<string, { speakerId: string; characterKey
   GROBER: { speakerId: 'grober', characterKey: 'grober' },
   'ANDY GROBER': { speakerId: 'grober', characterKey: 'grober' },
   LENNY: { speakerId: 'lenny', characterKey: 'lenny_valverde' },
+  'LEONARD ROSENFELD': { speakerId: 'lenny', characterKey: 'lenny_valverde' },
+  'LENNY ROSENFELD': { speakerId: 'lenny', characterKey: 'lenny_valverde' },
   NATALIE: { speakerId: 'natalie', characterKey: 'natalie' },
+  'NATALIE SIMPSON': { speakerId: 'natalie', characterKey: 'natalie' },
   RODDIE: { speakerId: 'roddie', characterKey: 'roddie' },
+  'RODERIGO ALONDRA': { speakerId: 'roddie', characterKey: 'roddie' },
+  'RODDIE ALONDRA': { speakerId: 'roddie', characterKey: 'roddie' },
+  'GENERALISSIMO ALONDRA': { speakerId: 'generalissimo_alondra', characterKey: 'generalissimo_alondra' },
+  DONG: { speakerId: 'dong', characterKey: 'dong' },
+  LESTER: { speakerId: 'lester', characterKey: 'lester' },
+  'LESTER WORTHINGTON': { speakerId: 'lester', characterKey: 'lester' },
   SCHULER: { speakerId: 'schuler', characterKey: 'schuler' },
   'ALLEN SCHULER': { speakerId: 'schuler', characterKey: 'schuler' },
   SCHWARTZBERG: { speakerId: 'schwartzberg', characterKey: 'schwartzberg' },
   LANDESMAN: { speakerId: 'landesman', characterKey: 'landesman' },
   'MR. LANDESMAN': { speakerId: 'landesman', characterKey: 'landesman' },
   HARRY: { speakerId: 'harry', characterKey: 'harry' },
+  'HARRY ROSENFELD': { speakerId: 'harry', characterKey: 'harry' },
   ARTHUR: { speakerId: 'arthur', characterKey: 'arthur' },
   ELEANOR: { speakerId: 'eleanor', characterKey: 'eleanor' },
 };
@@ -152,10 +164,13 @@ export function parseFountainSceneToScriptBeats(
 ): ParsedFountainSceneResult {
   const prefix = `S${String(options.sceneNumber ?? 1).padStart(3, '0')}`;
   const preferredKeys = options.preferredCharacterKeys ?? [];
-  const normalizedInput = isLikelyFdxXml(fountainText)
-    ? fdxXmlToFountainText(fountainText)
-    : fountainText;
-  const rawLines = normalizedInput.replace(/\r\n/g, '\n').split('\n');
+  const normalizedInput = (
+    isLikelyFdxXml(fountainText) ? fdxXmlToFountainText(fountainText) : fountainText
+  )
+    .replace(/\r\n/g, '\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\[\[[\s\S]*?\]\]/g, '');
+  const rawLines = normalizedInput.split('\n');
 
   let slugline: string | null = null;
   const beats: ScriptBeatSpec[] = [];

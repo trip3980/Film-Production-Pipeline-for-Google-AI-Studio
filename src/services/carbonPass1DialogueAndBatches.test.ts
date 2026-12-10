@@ -293,7 +293,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
 
     const fullBlenderPacket = compileDeduplicatedSceneBlenderPacket(sc001);
     const blenderMasterMatches =
-      fullBlenderPacket.match(/MASTER 3D ROOM SHELL, PROPS & LIGHTS/g) ?? [];
+      fullBlenderPacket.match(/TIER 1 LOCATION WORLD SET/g) ?? [];
     expect(blenderMasterMatches).toHaveLength(1);
     const batch1Blender = compileDeduplicatedSceneBlenderPacket(sc001, sc001.sixShotBatches[0]);
     expect(batch1Blender).toContain('SHOT 01 (SC001_SH01');

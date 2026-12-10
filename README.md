@@ -59,4 +59,4 @@ See [`SKILLS.md`](./SKILLS.md) (and [`AGENTS.md`](./AGENTS.md)) for the complete
 
 ## License & Attribution
 
-Licensed under **Apache-2.0** (`LICENSE`). Includes architectural shell contracts and native desktop host integration (`desktop/`) for [`storytold/craft-libs`](https://github.com/storytold/craft-libs) (`Copyright (c) 2026 ArtCraft Team and the craft-libs contributors`, `MIT OR Apache-2.0`, pinned to `3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f`); see [`NOTICE`](./NOTICE) and [`ATTRIBUTION.md`](./ATTRIBUTION.md).
+Licensed under **Apache-2.0** (`LICENSE`). Includes architectural shell contracts and native desktop host integration (`desktop/`) for [`storytold/craft-libs`](https://github.com/storytold/craft-libs) (`Copyright (c) 2026 ArtCraft Team and the craft-libs contributors`, `MIT OR Apache-2.0`, pinned to `3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f`); see [`NOTICE`](./NOTICE), [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md), and [`ATTRIBUTION.md`](./ATTRIBUTION.md).

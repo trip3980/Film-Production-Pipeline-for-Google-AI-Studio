@@ -123,7 +123,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Sun-warmed lived-in neighborhood brushwork with tactile sketchbooks, brass desk clutter, open window breezes, and unhurried teenage creative concentration in late afternoon golden light.',
     blenderCameraTranslation:
-      'Locked 35mm-50mm tripod prime at desk eye-level framing sketchbook hand paths against window depth markers.',
+      'Locked tripod prime at desk eye-level framing sketchbook hand paths against window depth markers.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['art room', 'sketch', 'charcoal', 'desk', 'bedroom', 'drawing', 'notebook', 'teen', 'santa amelia'],
@@ -137,7 +137,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Rich poster-color gouache architectural walls with amber morning light shafts across worn timber floorboards, communal tables, and dignified everyday household ritual.',
     blenderCameraTranslation:
-      'Balanced 28mm-35mm level tripod architectural master framing three-point depth across room doors and dining table.',
+      'Balanced level tripod architectural master framing three-point depth across room doors and dining table.',
     blenderFocalMm: '28mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['kitchen', 'porch', 'hallway', 'breakfast', 'stairs', 'clubhouse', 'campus', 'courtyard', 'harbor'],
@@ -151,7 +151,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Grounded wry teen eye-level staging in uncluttered middle-class daylight rooms with crisp conversational reaction timing, subtle deadpan eyebrow beats, and tactile everyday props.',
     blenderCameraTranslation:
-      'Clean 50mm single-subject tripod setups alternating cleanly on the 180-degree eyeline axis with zero float.',
+      'Clean single-subject tripod setups alternating cleanly on the 180-degree eyeline axis with zero float.',
     blenderFocalMm: '50mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['lorene', 'esperanza', 'teasing', 'bedroom', 'hallway', 'phone', 'diner', 'honest'],
@@ -165,7 +165,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'High-clarity kinetic object focus with crisp silhouette contrast between cramped modest rooms and bright aspirational treasures gleaming in focused key light.',
     blenderCameraTranslation:
-      'Dynamic 24mm-35mm tracked spatial reveal moving cleanly from tight tactile prop box to full room scale.',
+      'Dynamic tracked spatial reveal moving cleanly from tight tactile prop box to full room scale.',
     blenderFocalMm: '24mm',
     blenderRigMode: 'dolly_pan_track',
     keywords: ['showroom', 'corvette', 'moog', 'neon', 'marquee', 'city', 'manhattan', 'arcade'],
@@ -179,7 +179,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Sharp forensic close-ups of tactile evidence keepsakes—wristwatches, sepia photographs, folded paper, and motel keys—anchored cleanly in crisp memory lighting without readable printed text.',
     blenderCameraTranslation:
-      'Locked 65mm-85mm macro-insert tripod camera square to tabletop prop plane with tight key-light shadow falloff.',
+      'Locked macro-insert tripod camera square to tabletop prop plane with tight key-light shadow falloff.',
     blenderFocalMm: '85mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['watch', 'wristwatch', 'photograph', 'portrait', 'flashback', 'memory', 'probate', 'evidence', 'back to'],
@@ -195,7 +195,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Hushed tender stillness inside grief with warm twilight glow, quiet breathing room around small hands and silent faces, muted earth pigments, and dignified contemplative pacing.',
     blenderCameraTranslation:
-      'Slow stationary 50mm-65mm tripod hold leaving generous negative architectural space above seated or bowed rigs.',
+      'Slow stationary tripod hold leaving generous negative architectural space above seated or bowed rigs.',
     blenderFocalMm: '50mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['grief', 'mourning', 'flight 245', 'cemetery', 'panteon', 'tilda', 'hospital', 'funeral', 'empty chair', 'sierra'],
@@ -209,7 +209,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Expressive small animal companion observation in quiet doorways paired with breezy coastal daylight, weathered wood textures, and self-reliant teenage determination.',
     blenderCameraTranslation:
-      'Low floor-height 50mm tripod plate tracking subtle cat/pet head-turn arcs at 14-inch eye height.',
+      'Low floor-height tripod plate tracking subtle cat/pet head-turn arcs at 14-inch eye height.',
     blenderFocalMm: '50mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['cat', 'calico', 'kitty', 'animal', 'coastal', 'palos verdes', 'painting', 'easel', 'studio', 'alone'],
@@ -223,7 +223,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Controlled architectural chill in still hallways with lingering doorways, subtle cool indigo shadows offset by a single warm tungsten lamp, and motionless dread or grief.',
     blenderCameraTranslation:
-      'Rigid centered 35mm hallway tripod placement aligned down doorway thresholds toward darkened room interiors.',
+      'Rigid centered hallway tripod placement aligned down doorway thresholds toward darkened room interiors.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['midnight', '12:28', 'night', 'hallway', 'dark', 'shadow', 'ghost', 'chill', 'knock', 'nocturnal'],
@@ -237,7 +237,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Sun-dappled golden youth candor with honest dusty street-level perspective, quiet reflective pauses between friends, and bittersweet nostalgia around growing up too fast.',
     blenderCameraTranslation:
-      'Eye-level 35mm-50mm steady tripod two-shot and single rigs aligned across street curbs and granite ridges.',
+      'Eye-level steady tripod two-shot and single rigs aligned across street curbs and granite ridges.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['ray', 'artie', 'friends', 'drive-in', '1969', 'watts', '1955', 'sierra', 'ridge', 'boyhood'],
@@ -251,7 +251,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Luminous warm family-legend glow where weathered kitchen light or sepia lawn sunlight heightens mythic storytelling tenderness between father and son.',
     blenderCameraTranslation:
-      'Balanced 35mm medium-wide frame placing elder and youth rigs across oak table axis under warm key beam.',
+      'Balanced medium-wide frame placing elder and youth rigs across oak table axis under warm key beam.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['jose', 'wilfredo', 'abuelo', 'story', 'legend', '1920', 'mexico city', 'father', 'captain'],
@@ -265,7 +265,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Clear earnest chronological storytelling across distinct American eras with clean foreground keepsakes, calm centered eyelines, and gentle breeze movement through stillness.',
     blenderCameraTranslation:
-      'Straight-on centered 35mm-50mm tripod framing preserving foreground bench/porch anchor against era backdrop.',
+      'Straight-on centered tripod framing preserving foreground bench/porch anchor against era backdrop.',
     blenderFocalMm: '50mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['bench', 'bus', 'airport', 'lax', 'journey', 'highway', 'decade', '1974', '1969'],
@@ -279,7 +279,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Warm domestic ensemble interplay where overlapping affection, kitchen ritual humor, and shared tears unfold in bright lived-in family rooms.',
     blenderCameraTranslation:
-      'Grouped 35mm-50mm ensemble tripod layout keeping four household rigs clearly separated across room perimeter.',
+      'Grouped ensemble tripod layout keeping four household rigs clearly separated across room perimeter.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['irene', 'esperanza', 'lorene', 'consuelo', 'family', 'living room', 'porch', 'kitchen', 'sisters'],
@@ -293,7 +293,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Warm amber 1970s-80s memory saturation cooling toward stark shadow as glittering excess gives way to solitary regret and quiet family reckoning.',
     blenderCameraTranslation:
-      'Controlled 50mm-65mm close-single tripod camera isolating lone protagonist rig inside sparse room light.',
+      'Controlled close-single tripod camera isolating lone protagonist rig inside sparse room light.',
     blenderFocalMm: '65mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['freeway', 'jaguar', 'detox', 'crash', 'westwood', 'pawn', 'regret', 'alone', 'hotel'],
@@ -309,7 +309,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Crisp tailored mid-century-to-1981 poise with confident stride geometry, gleaming brass bank windows, crisp checkbooks, and poised teen charm masking vulnerability.',
     blenderCameraTranslation:
-      'Smooth 35mm eye-level tracking rig following brisk upright walk cycle past bank counter and doorway.',
+      'Smooth eye-level tracking rig following brisk upright walk cycle past bank counter and doorway.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'dolly_pan_track',
     keywords: ['check', 'bank', 'suit', 'airport', 'hotel', 'tailor', 'rodeo', 'teller', 'cash', 'checkbook'],
@@ -323,7 +323,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Propulsive narrative swagger pairing crisp closed-lip reflective narration cues with tight vinyl booth power angles, knowing glances, and deliberate hand-prop punctuation.',
     blenderCameraTranslation:
-      'Phone-tracked 35mm-50mm Higgsfield foreground booth framing gliding cleanly to tight reaction eye-line.',
+      'Phone-tracked Higgsfield foreground booth framing gliding cleanly to tight reaction eye-line.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'handheld_phone_track',
     keywords: ['booth', 'restaurant', 'diner', 'voiceover', 'narrator', 'spree', 'money', 'car', 'club'],
@@ -337,7 +337,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Balanced symmetrical neon-and-mahogany framing with crisp rim reflections on polished lacquer, tailored lapels, and measured stillness masking unspoken power.',
     blenderCameraTranslation:
-      'Dead-level symmetrical 28mm-35mm tripod camera centering power desk or desert horizon on frame axis.',
+      'Dead-level symmetrical tripod camera centering power desk or desert horizon on frame axis.',
     blenderFocalMm: '28mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['castillo', 'palacio', 'bel-air', 'harry', 'conservatory', 'neon', 'champagne', 'suit'],
@@ -351,7 +351,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Rapid glittering boutique-and-showroom momentum with crisp bright specular highlights on silk shirts, leather interiors, and brisk kinetic gesture.',
     blenderCameraTranslation:
-      'Handheld Higgsfield 28mm-35mm phone-tracked kinetic sweep snapping rapidly onto crisp prop handoff poses.',
+      'Handheld Higgsfield phone-tracked kinetic sweep snapping rapidly onto crisp prop handoff poses.',
     blenderFocalMm: '28mm',
     blenderRigMode: 'handheld_phone_track',
     keywords: ['spree', 'rodeo drive', 'qiana', 'suede', 'salon', 'boutique', 'champagne', 'excess', 'montage'],
@@ -365,7 +365,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Sardonic sun-bleached institutional realism showing two young bluffers stepping into oversized walnut offices and bright parking lots over escalating stakes.',
     blenderCameraTranslation:
-      'Balanced 35mm-50mm phone-tracked two-shot contrasting foreground visitor rig with broad executive table.',
+      'Balanced phone-tracked two-shot contrasting foreground visitor rig with broad executive table.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'handheld_phone_track',
     keywords: ['dealership', 'grober', 'fleischer', 'salesman', 'bluff', 'contract', 'office'],
@@ -379,7 +379,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Dry clinical detachment framing formal state portraits, polished mahogany tables, and nocturnal oil-derrick harbors with cool composed geometry.',
     blenderCameraTranslation:
-      'Clinical centered 35mm-50mm tripod framing aligned squarely with state portrait wall and desk edges.',
+      'Clinical centered tripod framing aligned squarely with state portrait wall and desk edges.',
     blenderFocalMm: '50mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['castillo', 'generalissimo', 'palacio', 'san martin', 'state', 'colonnade', 'diplomat', 'military'],
@@ -393,7 +393,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Crisp geometric precision centering analog wristwatches, orderly desks, chalkboards, and dry reflective inner-voice stillness inside structured rooms.',
     blenderCameraTranslation:
-      'Locked 50mm-85mm symmetrical tripod placement snapping from upright posture grid to exact wrist-level prop box.',
+      'Locked symmetrical tripod placement snapping from upright posture grid to exact wrist-level prop box.',
     blenderFocalMm: '65mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['wristwatch', 'clock', 'probate', 'callen', 'math', 'chalkboard', 'schuler', 'dean', 'schedule'],
@@ -407,7 +407,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       '1981 prep-dorm tactile eccentricity packed with patch cords, chess boards, analog electronics, chalkboard glare, and sly late-night intellectual wit.',
     blenderCameraTranslation:
-      'Grounded 28mm-35mm dorm room master showing twin halves contrast and dense desk prop bounding volumes.',
+      'Grounded dorm room master showing twin halves contrast and dense desk prop bounding volumes.',
     blenderFocalMm: '28mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['moog', 'chess', 'dorm', 'room 204', 'room 208', 'lenny', 'physics', 'dong', 'valverde', 'slate'],
@@ -421,7 +421,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Crisp 1980s suburban teen absurdism balancing awkward bedroom props, mismatched roommate spaces, and bright neon roadside humor.',
     blenderCameraTranslation:
-      'Wide 28mm split-room tripod composition isolating contrasting left and right bedroom prop clusters.',
+      'Wide split-room tripod composition isolating contrasting left and right bedroom prop clusters.',
     blenderFocalMm: '28mm',
     blenderRigMode: 'tripod_locked',
     keywords: ['roommate', 'roddie', 'alpaca', 'tv', 'drive-in', '1981', 'teen', 'bedroom', 'lester'],
@@ -435,7 +435,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Sun-drenched hooky exhilaration pairing gleaming open-top sports-car highway freedom with hushed wide-eyed museum gallery awe and knowing glances.',
     blenderCameraTranslation:
-      'Clean 24mm-35mm exterior vehicle profile rig paired with calm stationary 50mm gallery contemplation hold.',
+      'Clean exterior vehicle profile rig paired with calm stationary gallery contemplation hold.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'dolly_pan_track',
     keywords: ['corvette', 'museum', 'gallery', 'pch', 'highway', 'hooky', 'freedom', 'sports car', 'art'],
@@ -449,7 +449,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     flowVisualTranslation:
       'Brisk 1980s striver hustle weaving past mirrored dressing rooms, Manhattan brick walk-ups, corporate corridors, and resourceful upward reinvention.',
     blenderCameraTranslation:
-      'Measured 35mm corridor tracking shot framing protagonist entry through threshold doors into bright loft light.',
+      'Measured corridor tracking shot framing protagonist entry through threshold doors into bright loft light.',
     blenderFocalMm: '35mm',
     blenderRigMode: 'handheld_phone_track',
     keywords: ['greenwich', 'new york', 'nyc', 'walk-up', 'studio', 'elevator', 'view park', 'simpson', 'suit', 'reinvention'],
@@ -523,7 +523,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Classic Ma breathing pause before or after a painful emotional turn—no frantic fidgeting.',
     blenderClause:
-      'Keyframes spaced cleanly across F001 -> F180 -> F360 with minimal subtle torso breathing shift.',
+      'Keyframes spaced cleanly across the shot timeline slice with minimal subtle torso breathing shift.',
     authorityMode: 'blend_both',
   },
   {
@@ -536,7 +536,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Keeps every spoken clip crisp and inside natural 12s speech pacing so faces never swim.',
     blenderClause:
-      'Alternating A/B head-rig eyeline holds across F001 -> F180 -> F360 without simultaneous crowd chatter.',
+      'Alternating A/B head-rig eyeline holds across the shot frame window without simultaneous crowd chatter.',
     authorityMode: 'blend_both',
   },
   {
@@ -549,7 +549,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Used for turbulence, showroom sprees, and rapid turning-point fragments while staying 1.0x real-time.',
     blenderClause:
-      'Crisp 24fps pose-to-pose action timing resolving inside F001..F180 with firm settle hold to F360.',
+      'Crisp 24fps pose-to-pose action timing resolving cleanly inside the active shot slice with firm settle hold.',
     authorityMode: 'blend_both',
   },
 
@@ -564,7 +564,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Locks the audience onto where everyone sits or stands before moving closer for emotion or dialogue.',
     blenderClause:
-      '24mm room master framing all 4 walls, door threshold, window light source, and standing/seated rigs.',
+      'Wide room master framing all 4 walls, door threshold, window light source, and standing/seated rigs.',
     authorityMode: 'blend_both',
     blenderFocalMm: '24mm',
   },
@@ -578,7 +578,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Whenever dialogue or V.O. names an object—watch, Snoopy, portrait, check, charcoal—the camera shows that exact proof.',
     blenderClause:
-      '85mm macro-insert tripod camera centered directly on 3D prop primitive bounding box and hand bone target.',
+      'Macro-insert tripod camera centered directly on 3D prop primitive bounding box and hand bone target.',
     authorityMode: 'blend_both',
     blenderFocalMm: '85mm',
   },
@@ -592,7 +592,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Cuts away from the speaker onto the listener who carries the heavier emotional truth.',
     blenderClause:
-      '50mm tight head-and-shoulders armature framing subtle neck tilt and blink posture without jaw motion.',
+      'Tight head-and-shoulders armature framing subtle neck tilt and blink posture without jaw motion.',
     authorityMode: 'blend_both',
     blenderFocalMm: '50mm',
   },
@@ -745,9 +745,9 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     promptClause:
       'single hero prop stays continuously gripped cleanly in hand through the closing frame with natural physical weight',
     artistDescription:
-      'Prevents objects from duplicating into two copies or snapping back onto the table at frame 350.',
+      'Prevents objects from duplicating into two copies or snapping back onto the table at the closing frame.',
     blenderClause:
-      'Prop cube parent-constrained cleanly to hand IK socket bone from F001 through F360.',
+      'Prop cube parent-constrained cleanly to hand IK socket bone from shot start frame through end frame.',
     authorityMode: 'blend_both',
   },
 
@@ -762,7 +762,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Critical rule: Flow must generate silence and closed lips on (V.O.) shots so Premiere handles the narrator stem cleanly.',
     blenderClause:
-      'Jaw bone locked neutral closed at 0.0 deg rotation across F001..F360; audio lane marked A2_VO_MARKER.',
+      'Jaw bone locked neutral closed at 0.0 deg rotation across the shot frame window; audio lane marked A2_VO_MARKER.',
     authorityMode: 'blend_both',
   },
   {
@@ -775,7 +775,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Strips quotation marks and keeps spoken words inside 12s-15s comfort limits so mouth sync stays clean.',
     blenderClause:
-      'Character jaw bone opens cleanly across spoken dialogue window inside F024..F324; lane marked A1_LIPSYNC.',
+      'Character jaw bone opens cleanly across spoken dialogue window inside active shot frames; lane marked A1_LIPSYNC.',
     authorityMode: 'blend_both',
   },
   {
@@ -803,7 +803,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     artistDescription:
       'Default Blender greybox stage: minimal walls, floor scale grid, bounding furniture boxes, and simple humanoid armatures.',
     blenderClause:
-      'Low-poly greybox 4-wall room shell (scale 1m grid), primitive furniture boxes, and clean humanoid mannequin armature.',
+      'Clean humanoid mannequin armature keyed on the shared 1.0m metric world stage.',
     authorityMode: 'blend_both',
   },
   {
@@ -826,11 +826,11 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     subCategory: '24fps Armature Rig',
     label: 'Tripod-Locked 24fps Keyframe Grid',
     promptClause:
-      'disciplined three-stage motion arc settling cleanly at frame 360',
+      'disciplined three-stage motion arc settling cleanly at the closing frame',
     artistDescription:
-      'Locks camera position to floor tripod markers while animating exact F001 -> F180 -> F360 character transforms.',
+      'Locks camera position to floor tripod markers while animating exact start, mid, and end character transforms.',
     blenderClause:
-      'Stationary tripod camera rig at fixed focal mm; character armature transforms keyed at F001, F180, and F360.',
+      'Stationary tripod camera rig at canonical prime lens; character armature transforms keyed at shot start, mid, and end frames.',
     authorityMode: 'blend_both',
     blenderCameraRig: 'tripod_locked',
   },

@@ -574,7 +574,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
               title="Backstage Home"
               className={`inline-flex h-7 w-7 items-center justify-center rounded-[3px] border transition-colors shrink-0 ${
                 isBackstageOpen
-                  ? 'border-[#2d81ff] bg-[#2d81ff] text-white'
+                  ? 'border-white/30 bg-[#171a1f] text-white'
                   : 'border-[var(--st-border)] bg-[#0d0e11] text-slate-200 hover:bg-white/10 hover:text-white'
               }`}
             >
@@ -795,7 +795,7 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
                         setOpenMenu(null);
                         onDismissRecoveryAlert?.();
                       }}
-                      className="inline-flex h-7 items-center rounded-[3px] bg-[#2d81ff] px-2.5 text-xs font-medium text-white hover:bg-[#3b8bff]"
+                      className="inline-flex h-7 items-center rounded-[3px] border border-white/20 bg-[#171a1f] px-2.5 text-xs font-medium text-white hover:border-white/35"
                     >
                       Dismiss
                     </button>

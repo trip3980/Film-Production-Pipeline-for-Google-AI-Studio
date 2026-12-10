@@ -2,6 +2,7 @@ node_modules/
 build/
 dist/
 dist-desktop/
+dist-electron/
 release/
 release-desktop/
 .desktop-stage/
@@ -22,6 +23,12 @@ Thumbs.db
 venv/
 *.tmp.mp4
 *.tmp.*
+*.zip
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm
 renders/
 production_drive/
 *.tsbuildinfo

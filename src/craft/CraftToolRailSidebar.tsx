@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useState } from 'react';
+import { Check, Copy, Layers } from 'lucide-react';
 import type { CraftHistoryJournalState } from './craftHistoryStore';
 import type { CraftCommandId } from './craftKeymap';
 import type { CraftHostUrlFlags } from './craftWebBridge';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
 import type { FlowMasterSheetRecord, ProjectPack } from '../types/projectPack';
-import type { LightingClock } from '../types/promptBubbles';
+import type { BlenderWorldSetSpec, LightingClock } from '../types/promptBubbles';
 import { ReferencePlatesSidebarPanel } from '../components/ReferencePlatesSidebarPanel';
 import {
   type NavigatorSceneRow,
   SceneNavigatorSidebar,
 } from '../components/SceneNavigatorSidebar';
+import { copyTextSafe } from '../utils/exportSafe';
 
-export type CraftToolRailTab = 'SCENES' | 'INGREDIENTS' | 'PROJECT_HISTORY' | 'EXPORT';
+export type CraftToolRailTab =
+  | 'SCENES'
+  | 'INGREDIENTS'
+  | 'WORLD_SETS'
+  | 'PROJECT_HISTORY'
+  | 'EXPORT';
 
 export interface CraftToolRailSidebarProps {
   hostFlags: CraftHostUrlFlags;
@@ -23,6 +30,7 @@ export interface CraftToolRailSidebarProps {
   navigatorRows: NavigatorSceneRow[];
   selectedSceneNumber: number;
   activeScenePackage: CompiledSceneFlowPackage;
+  worldSets: BlenderWorldSetSpec[];
   totalFilmCuts: number;
   averageCutsPerScene: number;
   totalCompletedAcrossFilm: number;
@@ -52,6 +60,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   navigatorRows,
   selectedSceneNumber,
   activeScenePackage,
+  worldSets,
   blobCacheVersion,
   masterThumbUrlsByKey,
   onChangeTab,
@@ -63,8 +72,22 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   onRejectPdfUpload,
 }) => {
   const [mobilePanelOpen, setMobilePanelOpen] = useState<boolean>(false);
-  const normalizedTab: 'SCENES' | 'INGREDIENTS' =
-    activeTab === 'INGREDIENTS' ? 'INGREDIENTS' : 'SCENES';
+  const [copiedWorldId, setCopiedWorldId] = useState<string | null>(null);
+  const normalizedTab: 'SCENES' | 'INGREDIENTS' | 'WORLD_SETS' =
+    activeTab === 'INGREDIENTS'
+      ? 'INGREDIENTS'
+      : activeTab === 'WORLD_SETS'
+        ? 'WORLD_SETS'
+        : 'SCENES';
+
+  const handleCopyWorldPrompt = async (worldSet: BlenderWorldSetSpec) => {
+    const ok = await copyTextSafe(worldSet.worldSetPrompt);
+    if (!ok) return;
+    setCopiedWorldId(worldSet.worldSetId);
+    window.setTimeout(() => {
+      setCopiedWorldId((cur) => (cur === worldSet.worldSetId ? null : cur));
+    }, 1500);
+  };
 
   const renderPanelContent = () => {
     if (normalizedTab === 'INGREDIENTS') {
@@ -83,6 +106,112 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
       );
     }
 
+    if (normalizedTab === 'WORLD_SETS') {
+      return (
+        <div
+          data-testid="world-sets-sidebar-panel"
+          className="flex flex-1 flex-col min-h-0 overflow-y-auto p-2.5 space-y-2.5"
+        >
+          <div className="px-1 py-1 border-b border-white/[0.08] space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-200 flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <span>Tier 1 Location World Sets</span>
+              </span>
+              <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
+                {worldSets.length} sets
+              </span>
+            </div>
+            <p className="text-[11px] leading-snug text-slate-400">
+              Build each physical room once on a 1.0m grid and reuse across shared scenes.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {worldSets.map((ws) => {
+              const isActiveWorld = ws.sceneNumbers.includes(selectedSceneNumber);
+              const isCopied = copiedWorldId === ws.worldSetId;
+              return (
+                <div
+                  key={ws.worldSetId}
+                  data-testid={`world-set-card-${ws.worldSetId}`}
+                  className={`rounded-[3px] border p-2.5 space-y-2 transition-colors ${
+                    isActiveWorld
+                      ? 'border-white/30 bg-[#171a1f]'
+                      : 'border-white/15 bg-[#0d0e11] hover:border-white/25'
+                  }`}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate font-mono text-[11px] font-semibold text-white">
+                        {ws.worldHandle}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                        {ws.lightingVariants.join('/')}
+                      </span>
+                    </div>
+                    <div className="truncate text-xs font-medium text-slate-200">
+                      {ws.locationName}
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-slate-400">
+                      {ws.blenderCollectionName}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {ws.sceneNumbers.slice(0, 8).map((scNum) => {
+                      const active = scNum === selectedSceneNumber;
+                      return (
+                        <button
+                          key={`${ws.worldSetId}-sc-${scNum}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectScene(scNum);
+                            setMobilePanelOpen(false);
+                          }}
+                          className={`rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors ${
+                            active
+                              ? 'border-white/35 bg-[#222631] text-white'
+                              : 'border-white/15 bg-[#121417] text-slate-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          Sc.{scNum}
+                        </button>
+                      );
+                    })}
+                    {ws.sceneNumbers.length > 8 && (
+                      <span className="font-mono text-[10px] text-slate-500">
+                        +{ws.sceneNumbers.length - 8}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid={`copy-world-set-btn-${ws.worldSetId}`}
+                    onClick={() => void handleCopyWorldPrompt(ws)}
+                    className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                  >
+                    {isCopied ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                        <span className="text-emerald-200">Copied World Set</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                        <span>Copy World Set Prompt</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <SceneNavigatorSidebar
         embedded
@@ -98,14 +227,15 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
 
   return (
     <>
-      {/* Mobile Compact 2-Tab Bar (< lg) */}
+      {/* Mobile Compact 3-Tab Bar (< lg) */}
       <div className="lg:hidden border-b border-[var(--st-border)] bg-[var(--st-panel)]">
         <div className="flex items-center justify-between gap-2 px-3 py-2">
-          <div className="grid grid-cols-2 gap-1 flex-1 min-w-0">
+          <div className="grid grid-cols-3 gap-1 flex-1 min-w-0">
             {(
               [
                 { id: 'SCENES', label: `Scenes (${activeProject.scenes.length})` },
-                { id: 'INGREDIENTS', label: 'Reference Plates' },
+                { id: 'INGREDIENTS', label: 'Ref Plates' },
+                { id: 'WORLD_SETS', label: '3D Worlds' },
               ] as const
             ).map((tab) => {
               const selected = normalizedTab === tab.id && mobilePanelOpen;
@@ -141,11 +271,11 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
         )}
       </div>
 
-      {/* Desktop Collapsible Left Sidebar (280px, strictly 2 clean tabs: Scenes | Reference Plates) */}
+      {/* Desktop Collapsible Left Sidebar (280px, 3 clean tabs: Scenes | Reference Plates | 3D World Sets) */}
       {!isCollapsed && (
         <aside
           data-testid="craft-tool-rail-sidebar"
-          aria-label="Scenes and Reference Plates Sidebar"
+          aria-label="Scenes, Reference Plates, and 3D World Sets Sidebar"
           className={`hidden lg:flex w-[280px] shrink-0 sticky ${
             hostFlags.hideMenuBar
               ? 'top-0 h-screen'
@@ -156,11 +286,11 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
             data-testid="craft-docked-sidebar"
             className="flex flex-1 flex-col min-h-0 overflow-hidden"
           >
-            {/* Strictly 2 Clean Tabs: Scenes | Reference Plates */}
+            {/* 3 Clean Tabs: Scenes | Reference Plates | 3D World Sets */}
             <div
               role="tablist"
               aria-label="Left sidebar tabs"
-              className="grid grid-cols-2 gap-1 p-2 border-b border-[var(--st-border)] bg-[var(--st-panel)] shrink-0"
+              className="grid grid-cols-3 gap-1 p-2 border-b border-[var(--st-border)] bg-[var(--st-panel)] shrink-0"
             >
               <button
                 type="button"
@@ -168,7 +298,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 data-testid="sidebar-tab-scenes"
                 aria-selected={normalizedTab === 'SCENES'}
                 onClick={() => onChangeTab('SCENES')}
-                className={`h-7 rounded-[3px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums ${
                   normalizedTab === 'SCENES'
                     ? 'bg-[#222631] text-white border border-white/15'
                     : 'text-slate-400 hover:text-slate-200'
@@ -182,13 +312,27 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 data-testid="sidebar-tab-reference-plates"
                 aria-selected={normalizedTab === 'INGREDIENTS'}
                 onClick={() => onChangeTab('INGREDIENTS')}
-                className={`h-7 rounded-[3px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
                   normalizedTab === 'INGREDIENTS'
                     ? 'bg-[#222631] text-white border border-white/15'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Reference Plates
+                Ref Plates
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="sidebar-tab-world-sets"
+                aria-selected={normalizedTab === 'WORLD_SETS'}
+                onClick={() => onChangeTab('WORLD_SETS')}
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
+                  normalizedTab === 'WORLD_SETS'
+                    ? 'bg-[#222631] text-white border border-white/15'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                3D Worlds
               </button>
             </div>
 

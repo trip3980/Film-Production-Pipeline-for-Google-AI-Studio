@@ -17,6 +17,7 @@ export interface SceneScriptPreviewPaneProps {
   hasNextScene?: boolean;
   onSelectPrevScene?: () => void;
   onSelectNextScene?: () => void;
+  onSwitchRailTab?: (tab: 'script_preview' | 'inspector') => void;
   onToggleShowNotes: () => void;
   onClose: () => void;
 }
@@ -57,6 +58,7 @@ export const SceneScriptPreviewPane: React.FC<SceneScriptPreviewPaneProps> = ({
   hasNextScene = false,
   onSelectPrevScene,
   onSelectNextScene,
+  onSwitchRailTab,
   onToggleShowNotes,
   onClose,
 }) => {
@@ -99,7 +101,36 @@ export const SceneScriptPreviewPane: React.FC<SceneScriptPreviewPaneProps> = ({
           : 'lg:top-[var(--st-chrome-h)] lg:h-[calc(100vh-var(--st-chrome-h))]'
       }`}
     >
-      {/* Right-Docked Window Header Bar */}
+      {/* Right-Docked Rail Compact Switcher + Header Bar */}
+      {onSwitchRailTab && (
+        <div
+          role="tablist"
+          aria-label="Right panel view"
+          className="grid grid-cols-2 gap-1 px-3 py-1.5 border-b border-[var(--st-border)] bg-[#0b0c0e] shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="right-rail-tab-script-preview"
+            aria-selected="true"
+            onClick={() => onSwitchRailTab('script_preview')}
+            className="h-6 rounded-[3px] border border-white/20 bg-[#171a1f] px-2 text-[11px] font-medium text-white whitespace-nowrap"
+          >
+            Script Preview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="right-rail-tab-inspector"
+            aria-selected="false"
+            onClick={() => onSwitchRailTab('inspector')}
+            className="h-6 rounded-[3px] px-2 text-[11px] font-medium text-slate-400 hover:text-white transition-colors whitespace-nowrap"
+          >
+            Shot Inspector
+          </button>
+        </div>
+      )}
+
       <div className="px-3.5 py-2.5 border-b border-[var(--st-border)] bg-[#121417] flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0 flex items-center gap-2">
           <FileText className="h-3.5 w-3.5 text-slate-300 shrink-0" aria-hidden="true" />

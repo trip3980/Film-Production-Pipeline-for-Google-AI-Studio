@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
+  BlenderCamId,
   BlenderCameraRigMode,
   BlenderPrevizSections,
+  BlenderSceneStageSpec,
   BoundFlowReferenceSlot,
   BubbleAuthorityMode,
   ChunkedDualCompileProgress,
   DialogueDeliveryType,
   DualCompiledScenePrompts,
   DualCompiledShotPrompts,
+  LightingClock,
   PromptBubble,
   RenderSafetyIssue,
   RenderSafetyReport,
@@ -22,6 +25,16 @@ import {
   findFilmDiscipline,
   matchFilmDisciplinesForScene,
 } from './bubbleCatalog';
+import {
+  assignSceneMasterCameraPoolAndTimeline,
+  buildBlenderSceneStageSpec,
+  formatFrameWindowLabel,
+  normalizeWorldLocationIdentity,
+  padFrame4,
+  resolveCanonicalFocalMm,
+  stripConflictingFocalLengths,
+  stripHardcodedFrameBoilerplate,
+} from './blenderPrevizCompiler';
 import { buildMasterSheetViewSelectionClause } from './flowMasterSheetEngine';
 import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
@@ -83,6 +96,16 @@ export interface DualCompileShotInput {
   hasArtistEdits?: boolean;
   flowReferenceSlots?: BoundFlowReferenceSlot[];
   stagingGuide?: ShotPlainStagingGuide;
+  // Tier 2 & 3 3D Previz Assignment Metadata (populated deterministically when scene pool runs)
+  blenderCamId?: BlenderCamId;
+  canonicalFocalMm?: number;
+  isReusedCam?: boolean;
+  reusedCamFromShotId?: string | null;
+  sceneTimelineStartFrame24?: number;
+  sceneTimelineEndFrame24?: number;
+  worldHandle?: `@${string}`;
+  worldCollectionName?: string;
+  worldLightingLabel?: string;
 }
 
 export interface SixShotBatchRange {
@@ -481,18 +504,25 @@ function resolveBubbleContributionForFlow(bubble: PromptBubble): string {
   return `${p}; ${shortDesc}`;
 }
 
-function resolveBubbleContributionForBlender(bubble: PromptBubble): string {
+function resolveBubbleContributionForBlender(
+  bubble: PromptBubble,
+  canonicalFocalMm?: number,
+): string {
   const raw =
     bubble.blenderClause?.trim() ||
     (bubble.authorityMode === 'description_guides_ai'
       ? bubble.artistDescription.trim()
       : bubble.promptClause.trim());
   PAINT_2D_LEAK_REGEX.lastIndex = 0;
-  return raw
+  const cleaned = raw
     .replace(PAINT_2D_LEAK_REGEX, 'clean matte surface')
     .replace(/[{}\[\]`]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  return stripConflictingFocalLengths(
+    stripHardcodedFrameBoilerplate(cleaned),
+    canonicalFocalMm,
+  );
 }
 
 const DANGLING_TRAILING_WORD_RE =
@@ -1257,8 +1287,9 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
 }
 
 /**
- * Compiles structured Scene Builder, Character Rig (24fps dynamic keyframes), and Higgsfield Camera
- * sections alongside the combined 3D Previz Prompt.
+ * Compiles Tier 3 per-shot 3D Previz sections (`worldSetRef` link, deduplicated `CAM_<X>` cut
+ * with a single canonical focal length, and cumulative `24.000 fps` `F<Start>–F<End>` action slice)
+ * alongside the combined shot copy string — zero per-shot Scene Builder duplication.
  */
 export function compileBlenderHiggsfieldShotSections(
   rawInput: DualCompileShotInput,
@@ -1291,13 +1322,22 @@ export function compileBlenderHiggsfieldShotSections(
       hasArtistEdits: rawInput.hasArtistEdits,
     });
 
+  const canonicalFocalMm =
+    rawInput.canonicalFocalMm ??
+    resolveCanonicalFocalMm(rawInput.lensMm, rawInput.shotScaleLabel, 35);
+
   const strip2DPaint = (txt: string): string => {
     PAINT_2D_LEAK_REGEX.lastIndex = 0;
-    return txt
-      .replace(PAINT_2D_LEAK_REGEX, 'clean matte primitive surface')
-      .replace(/[{}\[\]`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    return stripConflictingFocalLengths(
+      stripHardcodedFrameBoilerplate(
+        txt
+          .replace(PAINT_2D_LEAK_REGEX, 'clean matte primitive surface')
+          .replace(/[{}\[\]`]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      ),
+      canonicalFocalMm,
+    );
   };
 
   const flowMode: DualFlowGenerationMode = rawInput.flowMode ?? 'OMNI_FLASH_15S_720P';
@@ -1307,35 +1347,39 @@ export function compileBlenderHiggsfieldShotSections(
       : flowMode === 'VEO_31_8S_EXTEND'
         ? 8
         : 15;
-  const totalFrames = Math.max(24, Math.round(durSec * 24));
-  const midFrame = Math.round(totalFrames / 2);
-  const midSecLabel = (durSec / 2).toFixed(1);
-  const endSecLabel = durSec.toFixed(1);
+  const frames24 = Math.max(24, Math.round(durSec * 24));
+  const startFrame = Math.max(1, rawInput.sceneTimelineStartFrame24 ?? 1);
+  const endFrame = Math.max(
+    startFrame,
+    rawInput.sceneTimelineEndFrame24 ?? startFrame + frames24 - 1,
+  );
+  const midFrame = Math.round((startFrame + endFrame) / 2);
+  const startSec = ((startFrame - 1) / 24).toFixed(1);
+  const midSec = ((midFrame - 1) / 24).toFixed(1);
+  const endSec = (endFrame / 24).toFixed(1);
+  const frameWindowStr = formatFrameWindowLabel(startFrame, endFrame);
 
+  const rawRoomHandle = rawInput.sceneHandles?.[0] ?? '@Scene_World_01';
   const roomName = rawInput.locationName || rawInput.slugline;
-  const roomHandle =
-    rawInput.sceneHandles?.[0] ?? '@Scene_Greybox_01';
-  const propHandles = (rawInput.sceneHandles ?? []).slice(1);
+  const worldIdent = normalizeWorldLocationIdentity(rawRoomHandle, roomName);
+  const worldHandle = rawInput.worldHandle ?? worldIdent.worldHandle;
+  const worldCollectionName = rawInput.worldCollectionName ?? worldIdent.blenderCollectionName;
+
   const eraYear = extractEraYear(rawInput.era);
   const isNocturnal =
     Boolean(rawInput.isNocturnal) || /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(rawInput.slugline);
-  const keyLampSpec = isNocturnal
-    ? 'Key Lamp: 2400K bedside/practical point light + 6500K cool window ambient fill'
-    : `Key Lamp: 3800K-5200K directional ${eraYear} daylight sun beam through window portal`;
+  const lightingSummary =
+    rawInput.worldLightingLabel ??
+    (isNocturnal ? 'Night Rig (2400K Lamp)' : `Daylight Rig (3800K ${eraYear})`);
+  const worldSetRef = `Inherited World: ${worldHandle} (${worldCollectionName}) · ${lightingSummary}`;
 
-  const locBubble = bubbles.find((b) => b.category === 'location_lighting');
-  const previzBubbles = bubbles.filter((b) => b.category === 'previz_3d');
+  const previzBubbles = bubbles.filter(
+    (b) => b.category === 'previz_3d' && b.id !== 'previz_greybox_mannequin_default',
+  );
   const custom3dNotes = bubbles.filter(
     (b) => b.category !== 'previz_3d' && Boolean(b.blenderClause?.trim()) && b.isCustomOther,
   );
   const filmBubble = bubbles.find((b) => b.category === 'film_discipline');
-  const propBubbles = bubbles.filter((b) => b.category === 'props_locks');
-
-  const sceneBlockoutLines = [
-    `[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]`,
-    `- Environment Shell: Low-poly 4-wall greybox volume for ${strip2DPaint(roomName)} (${roomHandle}), floor plane on 1.0m metric grid, door/window opening cutouts, and primitive furniture bounding boxes.`,
-    `- Lighting & Prop Markers: ${keyLampSpec}. ${propHandles.length > 0 ? `Prop bounding boxes: ${propHandles.join(', ')}.` : 'Standard tabletop & hand-reach marker boxes.'}${locBubble ? ` Spatial Light Note: ${resolveBubbleContributionForBlender(locBubble)}` : ''}${propBubbles.length > 0 ? ` Continuity Box: ${resolveBubbleContributionForBlender(propBubbles[0])}` : ''}`,
-  ];
 
   const isCatShot = Boolean(rawInput.characterHandle?.startsWith('@Flores_Cat'));
   const charRigLabel = rawInput.characterHandle
@@ -1381,25 +1425,24 @@ export function compileBlenderHiggsfieldShotSections(
   const s1 = strip2DPaint(rawInput.coreActionBeat2to13s);
   const s2 = strip2DPaint(rawInput.landingHold13to15s);
 
-  const timelineMotionLine = `24fps Keyframes -> t=0.0s (F001): ${s0} | t=${midSecLabel}s (F${String(midFrame).padStart(3, '0')}): ${s1} | t=${endSecLabel}s (F${String(totalFrames).padStart(3, '0')}): ${s2}`;
+  const timelineMotionLine = `24fps Keyframes (${frameWindowStr} · ${frames24}f) -> ${padFrame4(startFrame)} (${startSec}s): ${s0} | ${padFrame4(midFrame)} (${midSec}s): ${s1} | ${padFrame4(endFrame)} (${endSec}s): ${s2}`;
 
   const rigLines = [
-    `[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]`,
+    `[ACTION / RIG SLICE — ${frameWindowStr} (24fps)]`,
     `- Active Rig: ${charRigLabel} · ${wristStateRig} · ${jawRigState}.`,
     `- ${timelineMotionLine}`,
     ...(previzBubbles.length > 0
       ? [
-          `- Previz Constraint: ${previzBubbles.map((b) => resolveBubbleContributionForBlender(b)).join(' | ')}`,
+          `- Previz Constraint: ${previzBubbles.map((b) => resolveBubbleContributionForBlender(b, canonicalFocalMm)).join(' | ')}`,
         ]
       : []),
     ...(custom3dNotes.length > 0
       ? [
-          `- Artist 3D Note: ${custom3dNotes.map((b) => resolveBubbleContributionForBlender(b)).join(' | ')}`,
+          `- Artist 3D Note: ${custom3dNotes.map((b) => resolveBubbleContributionForBlender(b, canonicalFocalMm)).join(' | ')}`,
         ]
       : []),
   ];
 
-  // Camera & Higgsfield tracking
   const rigMode: BlenderCameraRigMode =
     bubbles.find((b) => b.blenderCameraRig)?.blenderCameraRig ?? 'tripod_locked';
   const rigLabel =
@@ -1409,9 +1452,18 @@ export function compileBlenderHiggsfieldShotSections(
         ? 'Smooth Linear Dolly Track Rig (single continuous floor rail trajectory)'
         : 'Locked Stationary Tripod Prime (zero translation, zero pan, level horizon)';
 
+  const camId: BlenderCamId = rawInput.blenderCamId ?? 'CAM_A';
+  const reuseBanner =
+    rawInput.isReusedCam && rawInput.reusedCamFromShotId
+      ? ` · Same as ${camId} (Reused from ${rawInput.reusedCamFromShotId})`
+      : '';
+
   const filmSpec = filmBubble?.filmDisciplineId
     ? findFilmDiscipline(filmBubble.filmDisciplineId)
     : undefined;
+  const cleanScaleLabel =
+    stripConflictingFocalLengths(rawInput.shotScaleLabel, canonicalFocalMm) ||
+    rawInput.shotScaleLabel;
   const eyelineNote = rawInput.eyelineLock
     ? `Subject eyeline axis locked ${rawInput.eyelineLock}.`
     : 'Neutral centered subject eyeline axis.';
@@ -1419,26 +1471,26 @@ export function compileBlenderHiggsfieldShotSections(
     ? ' Camera placed cleanly ahead of chair collider at 48-inch eye height.'
     : '';
   const filmCamNote = filmSpec
-    ? ` Film-Discipline Rig Translation: ${strip2DPaint(filmSpec.blenderCameraTranslation)}`
+    ? ` Rig Direction: ${strip2DPaint(filmSpec.blenderCameraTranslation)}`
     : '';
 
   const cameraLines = [
-    `[HIGGSFIELD CAMERA & PHONE TRACKING]`,
-    `- Camera Rig & Lens: ${rawInput.lensMm} prime (${rawInput.shotScaleLabel} · ${rawInput.compositionLabel}) mounted on ${rigLabel}.${povNote}`,
-    `- Tracking & Spatial Axis: 24.000 fps NDF sync (${rawInput.shotId} · ${totalFrames}f). ${eyelineNote}${filmCamNote}`,
+    `[CAMERA CUT — ${camId} · ${canonicalFocalMm}mm${reuseBanner}]`,
+    `- Camera Rig & Lens: ${canonicalFocalMm}mm prime (${cleanScaleLabel} · ${rawInput.compositionLabel}) mounted on ${rigLabel}.${povNote}`,
+    `- Tracking & Spatial Axis: 24.000 fps NDF sync (${rawInput.shotId} · ${frameWindowStr} · ${frames24}f). ${eyelineNote}${filmCamNote}`,
   ];
 
   const blenderSections: BlenderPrevizSections = {
-    sceneBuilder: sceneBlockoutLines.join('\n'),
-    characterRig: rigLines.join('\n'),
+    worldSetRef,
     cameraTrack: cameraLines.join('\n'),
+    characterRig: rigLines.join('\n'),
   };
 
   return {
     compiledBlenderPrompt: [
-      blenderSections.sceneBuilder,
-      blenderSections.characterRig,
+      blenderSections.worldSetRef,
       blenderSections.cameraTrack,
+      blenderSections.characterRig,
     ].join('\n'),
     blenderSections,
   };
@@ -1517,15 +1569,89 @@ export function compileBlenderHiggsfieldScenePrompts(
   sceneInput: DualCompileSceneInput,
 ): {
   combinedBlenderScenePrompt: string;
+  blenderSceneStage: BlenderSceneStageSpec;
   shots: Array<{
     shotId: string;
     compiledBlenderPrompt: string;
     blenderSections: BlenderPrevizSections;
   }>;
 } {
-  const compiledShots = sceneInput.shots.map((s) => {
+  const rawFirstHandle = (sceneInput.shots[0]?.sceneHandles?.[0] ?? '@Scene_World_01') as `@${string}`;
+  const rawFirstLoc = sceneInput.shots[0]?.locationName ?? sceneInput.slugline;
+  const worldIdent = normalizeWorldLocationIdentity(rawFirstHandle, rawFirstLoc);
+  const isNocturnal = /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(sceneInput.slugline);
+  const lightingClock: LightingClock = isNocturnal ? 'NIGHT' : 'DAY';
+
+  const poolResult = assignSceneMasterCameraPoolAndTimeline(
+    sceneInput.shots.map((s) => ({
+      shotId: s.shotId,
+      shotNumber: s.shotNumber,
+      title: s.title,
+      lensMm: s.lensMm,
+      shotScaleLabel: s.shotScaleLabel,
+      compositionLabel: s.compositionLabel,
+      rigMode:
+        s.bubbles?.find((b) => b.blenderCameraRig)?.blenderCameraRig ?? 'tripod_locked',
+      eyelineLock: s.eyelineLock,
+      editorialDurationSec: s.durationSec ?? 4.5,
+      isChairFreePov: s.isChairFreePov,
+      characterHandle: s.characterHandle,
+      trackRole: s.trackRole,
+    })),
+  );
+
+  const castMap = new Map<string, { handle: `@${string}`; label: string; isCat: boolean }>();
+  const propMap = new Map<string, { handle: `@${string}`; label: string }>();
+  for (const s of sceneInput.shots) {
+    if (s.characterHandle && !castMap.has(s.characterHandle)) {
+      castMap.set(s.characterHandle, {
+        handle: s.characterHandle,
+        label: s.characterLabel ?? s.characterHandle.replace(/^@/, '').replace(/_/g, ' '),
+        isCat: s.characterHandle.startsWith('@Flores_Cat'),
+      });
+    }
+    for (const ph of (s.sceneHandles ?? []).slice(1)) {
+      if (!propMap.has(ph)) {
+        propMap.set(ph, {
+          handle: ph,
+          label: ph.replace(/^@/, '').replace(/_/g, ' '),
+        });
+      }
+    }
+  }
+
+  const blenderSceneStage = buildBlenderSceneStageSpec({
+    sceneNumber: sceneInput.sceneNumber,
+    sceneCode: sceneInput.sceneCode,
+    slugline: sceneInput.slugline,
+    era: sceneInput.era,
+    lightingClock,
+    primaryRoomHandle: worldIdent.worldHandle,
+    primaryRoomLabel: worldIdent.cleanLocationName,
+    sharedSceneNumbers: [sceneInput.sceneNumber],
+    castRigs: Array.from(castMap.values()),
+    propProxies: Array.from(propMap.values()),
+    cameraPool: poolResult.cameraPool,
+  });
+
+  const compiledShots = sceneInput.shots.map((s, idx) => {
+    const a = poolResult.assignments[idx];
+    const enriched: DualCompileShotInput = a
+      ? {
+          ...s,
+          blenderCamId: a.camId,
+          canonicalFocalMm: a.canonicalFocalMm,
+          isReusedCam: a.isReusedCam,
+          reusedCamFromShotId: a.reusedCamFromShotId,
+          sceneTimelineStartFrame24: a.sceneTimelineStartFrame24,
+          sceneTimelineEndFrame24: a.sceneTimelineEndFrame24,
+          worldHandle: blenderSceneStage.worldHandle,
+          worldCollectionName: blenderSceneStage.worldCollectionName,
+          worldLightingLabel: blenderSceneStage.lightingRigLabel,
+        }
+      : s;
     const { compiledBlenderPrompt, blenderSections } =
-      compileBlenderHiggsfieldShotSections(s);
+      compileBlenderHiggsfieldShotSections(enriched);
     return {
       shotId: s.shotId,
       compiledBlenderPrompt,
@@ -1535,7 +1661,11 @@ export function compileBlenderHiggsfieldScenePrompts(
 
   const header = [
     `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
-    `FPS: 24.000 NDF · Shots: ${compiledShots.length} · Low-Poly Greybox + Mannequin Rigs`,
+    `FPS: 24.000 NDF · Shots: ${compiledShots.length} · Total Scene Frames: ${poolResult.totalSceneFrames24}f`,
+    '',
+    blenderSceneStage.worldSetPrompt,
+    '',
+    blenderSceneStage.stageLightingAndCastPrompt,
     '',
   ];
   const body = compiledShots.flatMap((cs) => [
@@ -1546,6 +1676,7 @@ export function compileBlenderHiggsfieldScenePrompts(
 
   return {
     combinedBlenderScenePrompt: [...header, ...body].join('\n'),
+    blenderSceneStage,
     shots: compiledShots,
   };
 }
@@ -1583,16 +1714,8 @@ export function compileDualScenePrompts(
     ...shots.flatMap((cs) => [`=== ${cs.shotId} ===`, cs.compiledFlowPrompt, '']),
   ].join('\n');
 
-  const combinedBlenderScenePrompt = [
-    `BLENDER + HIGGSFIELD 3D PREVIZ SCENE PACK — ${sceneInput.sceneCode} (${sceneInput.slugline})`,
-    `FPS: 24.000 NDF · Shots: ${shots.length} · Low-Poly Greybox + Mannequin Rigs`,
-    '',
-    ...shots.flatMap((cs) => [
-      `=== ${cs.shotId} [3D PREVIZ] ===`,
-      cs.compiledBlenderPrompt,
-      '',
-    ]),
-  ].join('\n');
+  const blenderStageOut = compileBlenderHiggsfieldScenePrompts(sceneInput);
+  const combinedBlenderScenePrompt = blenderStageOut.combinedBlenderScenePrompt;
 
   return {
     sceneNumber: sceneInput.sceneNumber,
@@ -1669,9 +1792,12 @@ export async function compileAllScenesChunked<TOut = DualCompiledScenePrompts>(
 }
 
 /**
- * Generates a clean, zero-dependency Blender Python (`bpy`) greybox blockout script
- * (`SC<NNN>_Blender_Blockout.py`) with named Collections, room walls, props, mannequin rigs,
- * 24.000 fps timeline markers, and per-shot focal-length cameras.
+ * Generates a clean, zero-dependency Blender 4.2+ / 5.1+ Python (`bpy`) 3-Tier greybox script
+ * (`SC<NNN>_Blender_Blockout.py`):
+ * 1. Checks & reuses `01_WORLD_SET_<LocationId>` from `bpy.data.collections` (zero duplicate walls)
+ * 2. Builds `02_LIGHTING_<SceneId>`, `03_CAST_RIGS_<SceneId>`, `04_PROPS_<SceneId>`, `05_CAMERAS_<SceneId>`
+ * 3. Spawns only deduplicated `CAM_A..CAM_E` cameras (`cam_data.lens`, `sensor_width = 36.0`)
+ * 4. Sets `24.000 fps` timeline cuts and binds `marker.camera = cam_obj` on every timeline marker.
  */
 export function buildSceneBlenderBlockoutPyScript(pkg: {
   sceneCode: string;
@@ -1683,11 +1809,18 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
     propIngredients?: Array<{ handle: string; label: string }>;
     freddieWatchAllowed?: boolean;
   };
+  blenderSceneStage?: BlenderSceneStageSpec;
   shots: Array<{
     shotId: string;
     shotNumber: number;
     title: string;
     lensMm: string;
+    shotScaleLabel?: string;
+    compositionLabel?: string;
+    canonicalFocalMm?: number;
+    blenderCamId?: BlenderCamId;
+    sceneTimelineStartFrame24?: number;
+    sceneTimelineEndFrame24?: number;
     editorialDurationSec: number;
     trackRole: string;
     characterIngredient?: {
@@ -1700,12 +1833,17 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
   }>;
 }): string {
   const sceneCodeIdent = sanitizeBlenderIdent(pkg.sceneCode, 'SC001');
-  const roomLabel = sanitizePyDocComment(
-    pkg.roadmap?.primarySceneIngredient?.label ?? pkg.slugline,
-  );
-  const roomHandle = sanitizePyDocComment(
-    pkg.roadmap?.primarySceneIngredient?.handle ?? '@Scene_Greybox',
-  );
+  const rawRoomHandle = pkg.roadmap?.primarySceneIngredient?.handle ?? '@Scene_World_01';
+  const rawRoomLabel = pkg.roadmap?.primarySceneIngredient?.label ?? pkg.slugline;
+  const worldIdent = normalizeWorldLocationIdentity(rawRoomHandle, rawRoomLabel);
+  const worldColName = pkg.blenderSceneStage?.worldCollectionName ?? worldIdent.blenderCollectionName;
+  const lightingColName = `02_LIGHTING_${sceneCodeIdent}`;
+  const castColName = `03_CAST_RIGS_${sceneCodeIdent}`;
+  const propsColName = `04_PROPS_${sceneCodeIdent}`;
+  const camsColName = `05_CAMERAS_${sceneCodeIdent}`;
+
+  const roomLabel = sanitizePyDocComment(pkg.blenderSceneStage?.worldHandle ?? worldIdent.worldHandle);
+  const isNocturnal = /\b(?:NIGHT|MIDNIGHT|12:28)\b/i.test(pkg.slugline);
 
   const uniqueProps = new Map<string, string>();
   for (const s of pkg.shots) {
@@ -1726,19 +1864,67 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
     }
   }
 
+  // Fallback deduplicated camera pool when called directly without precomputed blenderSceneStage
+  const fallbackPool = assignSceneMasterCameraPoolAndTimeline(
+    pkg.shots.map((s) => ({
+      shotId: s.shotId,
+      shotNumber: s.shotNumber,
+      title: s.title,
+      lensMm: s.lensMm,
+      shotScaleLabel: s.shotScaleLabel ?? 'Medium',
+      compositionLabel: s.compositionLabel ?? 'Single',
+      rigMode: s.bubbles?.some((b) => b.blenderCameraRig === 'handheld_phone_track')
+        ? 'handheld_phone_track'
+        : 'tripod_locked',
+      editorialDurationSec: s.editorialDurationSec || 4.5,
+      characterHandle: (s.characterIngredient?.handle as `@${string}` | undefined) ?? null,
+    })),
+  );
+
+  const cameraPool = pkg.blenderSceneStage?.cameraPool ?? fallbackPool.cameraPool;
+  const effectiveCameraPool =
+    cameraPool.length > 0
+      ? cameraPool
+      : [
+          {
+            camId: 'CAM_A' as BlenderCamId,
+            roleLabel: 'Master Setup',
+            canonicalFocalMm: 35,
+            rigMode: 'tripod_locked' as const,
+            eyelineAxis: 'Neutral centered axis',
+            shotNumbers: [1],
+            firstShotId: pkg.shots[0]?.shotId ?? `${sceneCodeIdent}_SH01`,
+          },
+        ];
+
+  const camEntries = effectiveCameraPool.map((cam, idx) => {
+    const angleDeg = -28 + idx * 14;
+    const rigKind =
+      cam.rigMode === 'handheld_phone_track'
+        ? 'HANDHELD_PHONE'
+        : cam.rigMode === 'dolly_pan_track'
+          ? 'DOLLY_TRACK'
+          : 'TRIPOD_LOCKED';
+    return `    (${pyLiteral(cam.camId)}, ${pyLiteral(cam.roleLabel)}, ${cam.canonicalFocalMm.toFixed(1)}, ${angleDeg.toFixed(1)}, ${pyLiteral(rigKind)})`;
+  });
+
   const shotsTuples: string[] = [];
-  let cursorFrame = 1;
-  for (const s of pkg.shots) {
-    const durFrames = secondsToFrames24(s.editorialDurationSec || 4.5, 24);
-    const lensNum = Number.parseFloat(s.lensMm.replace(/[^0-9.]/g, '')) || 35;
-    const isHandheld = s.bubbles?.some(
-      (b) => b.blenderCameraRig === 'handheld_phone_track',
-    );
+  let maxEndFrame = 24;
+  for (let i = 0; i < pkg.shots.length; i += 1) {
+    const s = pkg.shots[i]!;
+    const fallbackA = fallbackPool.assignments[i];
+    const startF = s.sceneTimelineStartFrame24 ?? fallbackA?.sceneTimelineStartFrame24 ?? 1;
+    const endF =
+      s.sceneTimelineEndFrame24 ??
+      fallbackA?.sceneTimelineEndFrame24 ??
+      startF + secondsToFrames24(s.editorialDurationSec || 4.5, 24) - 1;
+    const camId = s.blenderCamId ?? fallbackA?.camId ?? 'CAM_A';
+    const isHandheld = s.bubbles?.some((b) => b.blenderCameraRig === 'handheld_phone_track');
     const rigKind = isHandheld ? 'HANDHELD_PHONE' : 'TRIPOD_LOCKED';
+    maxEndFrame = Math.max(maxEndFrame, endF);
     shotsTuples.push(
-      `    (${pyLiteral(s.shotId)}, ${pyLiteral(s.title)}, ${lensNum.toFixed(1)}, ${cursorFrame}, ${durFrames}, ${pyLiteral(rigKind)})`,
+      `    (${pyLiteral(s.shotId)}, ${pyLiteral(camId)}, ${startF}, ${endF}, ${pyLiteral(rigKind)})`,
     );
-    cursorFrame += durFrames;
   }
 
   const charEntries = Array.from(uniqueChars.entries()).map(
@@ -1752,11 +1938,11 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
 
   return `#!/usr/bin/env python3
 """
-Blender + Higgsfield 3D Previz Greybox Blockout — ${sanitizePyDocComment(pkg.sceneCode)}
+Blender 4.2+ / 5.1+ 3-Tier Previz Blockout — ${sanitizePyDocComment(pkg.sceneCode)}
+World Set: ${sanitizePyDocComment(worldColName)} (${roomLabel})
 Slugline: ${sanitizePyDocComment(pkg.slugline)}
 Title: ${sanitizePyDocComment(pkg.title)} (${sanitizePyDocComment(pkg.era)})
-FPS: 24.000 NDF | Total Frames: ${Math.max(24, cursorFrame - 1)}
-Usage inside Blender 3.6+/4.x: Scripting workspace -> Open -> Run Script
+FPS: 24.000 NDF | Total Scene Frames: ${maxEndFrame}
 """
 import bpy
 import math
@@ -1767,6 +1953,7 @@ def ensure_collection(name, parent):
         col = bpy.data.collections[name]
     else:
         col = bpy.data.collections.new(name)
+    if col.name not in parent.children:
         parent.children.link(col)
     return col
 
@@ -1777,58 +1964,74 @@ def link_exclusively(obj, col):
     col.objects.link(obj)
 
 
+def select_safe_render_engine(scene):
+    available = {
+        item.identifier
+        for item in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items
+    }
+    for candidate in ('BLENDER_EEVEE_NEXT', 'BLENDER_EEVEE', 'CYCLES'):
+        if candidate in available:
+            scene.render.engine = candidate
+            return candidate
+    return scene.render.engine
+
+
 def build_greybox_scene():
     scene = bpy.context.scene
     scene.render.fps = 24
     scene.render.fps_base = 1.0
     scene.frame_start = 1
-    scene.frame_end = ${Math.max(24, cursorFrame - 1)}
+    scene.frame_end = ${maxEndFrame}
     scene.timeline_markers.clear()
+    select_safe_render_engine(scene)
 
-    root = ensure_collection(${pyLiteral(`${sceneCodeIdent}_Greybox_Previz`)}, scene.collection)
-    col_room = ensure_collection("01_Room_Shell", root)
-    col_props = ensure_collection("02_Props_And_Furniture", root)
-    col_chars = ensure_collection("03_Character_Mannequins", root)
-    col_cams = ensure_collection("04_Cameras_Higgsfield", root)
-    col_lights = ensure_collection("05_Lighting_Markers", root)
+    # Tier 1: Shared Location World Set (reused if already present in bpy.data.collections)
+    world_col_name = ${pyLiteral(worldColName)}
+    col_world = ensure_collection(world_col_name, scene.collection)
 
-    # 1. Room Shell (${roomHandle}: ${roomLabel})
-    bpy.ops.mesh.primitive_plane_add(size=6.0, location=(0.0, 0.0, 0.0))
-    floor = bpy.context.active_object
-    floor.name = ${pyLiteral(`Floor_Grid_${sceneCodeIdent}`)}
-    link_exclusively(floor, col_room)
+    if len(col_world.objects) == 0:
+        bpy.ops.mesh.primitive_plane_add(size=6.0, location=(0.0, 0.0, 0.0))
+        floor = bpy.context.active_object
+        floor.name = ${pyLiteral(`Floor_1m_Grid_${worldIdent.locationId}`)}
+        link_exclusively(floor, col_world)
 
-    walls = [
-        ("Wall_North_0deg", (0.0, 2.6, 1.4), (6.0, 0.16, 2.8)),
-        ("Wall_East_90deg", (3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
-        ("Wall_South_180deg", (0.0, -2.6, 1.4), (6.0, 0.16, 2.8)),
-        ("Wall_West_270deg", (-3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
-    ]
-    for w_name, loc, dims in walls:
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
-        w_obj = bpy.context.active_object
-        w_obj.name = w_name
-        w_obj.scale = dims
-        link_exclusively(w_obj, col_room)
+        walls = [
+            (${pyLiteral(`${worldIdent.locationId}_Wall_North`)}, (0.0, 2.6, 1.4), (6.0, 0.16, 2.8)),
+            (${pyLiteral(`${worldIdent.locationId}_Wall_East`)}, (3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
+            (${pyLiteral(`${worldIdent.locationId}_Wall_South`)}, (0.0, -2.6, 1.4), (6.0, 0.16, 2.8)),
+            (${pyLiteral(`${worldIdent.locationId}_Wall_West`)}, (-3.0, 0.0, 1.4), (0.16, 5.2, 2.8)),
+        ]
+        for w_name, loc, dims in walls:
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
+            w_obj = bpy.context.active_object
+            w_obj.name = w_name
+            w_obj.scale = dims
+            link_exclusively(w_obj, col_world)
 
-    # Window opening reference box & center table proxy
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.4, 0.38))
-    table = bpy.context.active_object
-    table.name = "Proxy_Table_Surface"
-    table.scale = (1.4, 0.85, 0.76)
-    link_exclusively(table, col_props)
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.4, 0.38))
+        table = bpy.context.active_object
+        table.name = ${pyLiteral(`${worldIdent.locationId}_Proxy_Table`)}
+        table.scale = (1.4, 0.85, 0.76)
+        link_exclusively(table, col_world)
 
-    # 2. Prop Bounding Boxes
-    props = [
-${propEntries.join(',\n')}
-    ]
-    for handle, label, x_off in props:
-        bpy.ops.mesh.primitive_cube_add(size=0.22, location=(x_off, 0.4, 0.87))
-        p_obj = bpy.context.active_object
-        p_obj.name = f"Prop_{handle.lstrip('@')}"
-        link_exclusively(p_obj, col_props)
+    # Tier 2: Per-Scene Stage, Cast, Props & Master Cameras
+    stage_root = ensure_collection(${pyLiteral(`${sceneCodeIdent}_Stage_Previz`)}, scene.collection)
+    col_lights = ensure_collection(${pyLiteral(lightingColName)}, stage_root)
+    col_chars = ensure_collection(${pyLiteral(castColName)}, stage_root)
+    col_props = ensure_collection(${pyLiteral(propsColName)}, stage_root)
+    col_cams = ensure_collection(${pyLiteral(camsColName)}, stage_root)
 
-    # 3. Character / Pet Mannequin Rigs
+    # 2A. Scene Time-of-Day Lighting Rig
+    light_name = ${pyLiteral(`Key_Light_${sceneCodeIdent}`)}
+    light_data = bpy.data.lights.new(name=light_name, type=${isNocturnal ? "'POINT'" : "'AREA'"})
+    light_data.energy = ${isNocturnal ? '140.0' : '260.0'}
+    light_data.color = ${isNocturnal ? '(1.0, 0.78, 0.54)' : '(1.0, 0.94, 0.84)'}
+    light_obj = bpy.data.objects.new(name=light_name, object_data=light_data)
+    light_obj.location = (1.8, 1.8, 2.3)
+    light_obj.rotation_euler = (math.radians(52.0), 0.0, math.radians(135.0))
+    link_exclusively(light_obj, col_lights)
+
+    # 2B. Cast Mannequin Rigs
     subjects = [
 ${charEntries.join(',\n')}
     ]
@@ -1842,37 +2045,52 @@ ${charEntries.join(',\n')}
             location=(x_pos, 0.0, height / 2.0),
         )
         rig_obj = bpy.context.active_object
-        rig_obj.name = f"Rig_{handle.lstrip('@')}"
+        rig_obj.name = f"Rig_{sceneCodeIdent}_{handle.lstrip('@')}"
         link_exclusively(rig_obj, col_chars)
 
-    # 4. Practical Key Lamp Marker
-    bpy.ops.object.light_add(type='AREA', location=(1.8, 1.8, 2.3))
-    key_light = bpy.context.active_object
-    key_light.name = ${pyLiteral(`Key_Window_Light_${sceneCodeIdent}`)}
-    key_light.data.energy = 240.0
-    key_light.rotation_euler = (math.radians(52.0), 0.0, math.radians(135.0))
-    link_exclusively(key_light, col_lights)
+    # 2C. Prop Bounding Boxes
+    props = [
+${propEntries.join(',\n')}
+    ]
+    for handle, label, x_off in props:
+        bpy.ops.mesh.primitive_cube_add(size=0.22, location=(x_off, 0.4, 0.87))
+        p_obj = bpy.context.active_object
+        p_obj.name = f"Prop_{sceneCodeIdent}_{handle.lstrip('@')}"
+        link_exclusively(p_obj, col_props)
 
-    # 5. Per-Shot Cameras + 24fps Timeline Markers
+    # 2D. Deduplicated Master Cameras (CAM_A..CAM_E, single canonical lens each)
+    master_cameras = [
+${camEntries.join(',\n')}
+    ]
+    cam_map = {}
+    first_cam = None
+    for cam_id, role_label, focal_mm, angle_deg, rig_kind in master_cameras:
+        cam_data = bpy.data.cameras.new(name=f"${sceneCodeIdent}_{cam_id}")
+        cam_data.lens = float(focal_mm)
+        cam_data.sensor_width = 36.0
+        cam_obj = bpy.data.objects.new(name=f"${sceneCodeIdent}_{cam_id}", object_data=cam_data)
+        angle = math.radians(angle_deg)
+        dist = 2.8 if focal_mm <= 35 else (2.1 if focal_mm <= 50 else 1.35)
+        cam_obj.location = (math.sin(angle) * dist, -math.cos(angle) * dist, 1.48)
+        cam_obj.rotation_euler = (math.radians(84.0), 0.0, angle)
+        link_exclusively(cam_obj, col_cams)
+        cam_map[cam_id] = cam_obj
+        if first_cam is None:
+            first_cam = cam_obj
+
+    if first_cam is not None:
+        scene.camera = first_cam
+
+    # Tier 3: Cumulative 24.000 fps Timeline Cuts + Bind Camera to Markers
     shots = [
 ${shotsTuples.join(',\n')}
     ]
-    for idx, (shot_id, shot_title, lens_mm, start_f, dur_f, rig_kind) in enumerate(shots):
-        scene.timeline_markers.new(f"{shot_id}.mp4_{rig_kind}", frame=start_f)
-        angle = math.radians(-22.0 + idx * 14.0)
-        dist = 2.6
-        bpy.ops.object.camera_add(
-            location=(math.sin(angle) * dist, -math.cos(angle) * dist, 1.48),
-            rotation=(math.radians(84.0), 0.0, angle),
-        )
-        cam = bpy.context.active_object
-        cam.name = f"CAM_{shot_id}"
-        cam.data.lens = lens_mm
-        link_exclusively(cam, col_cams)
-        if idx == 0:
-            scene.camera = cam
+    for shot_id, cam_id, start_f, end_f, rig_kind in shots:
+        marker = scene.timeline_markers.new(f"{shot_id}_{cam_id}", frame=start_f)
+        if cam_id in cam_map:
+            marker.camera = cam_map[cam_id]
 
-    print(${pyLiteral(`Built ${sceneCodeIdent} greybox scene`)} + f" with {len(shots)} shots at 24.000 fps.")
+    print(${pyLiteral(`Built ${sceneCodeIdent} 3-Tier previz scene`)} + f" (world={world_col_name}, cams={len(cam_map)}, shots={len(shots)}, end={scene.frame_end}f).")
 
 
 if __name__ == "__main__":

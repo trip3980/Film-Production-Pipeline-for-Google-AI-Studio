@@ -58,8 +58,17 @@ import {
   resolveShotFlowReferenceSlots,
 } from '../services/flowMasterSheetEngine';
 import { isHeroVehicleSubject, isInteriorVehicleCabinShot } from '../services/plateAutoMatcher';
+import {
+  assignSceneMasterCameraPoolAndTimeline,
+  buildBlenderSceneStageSpec,
+  formatFrameWindowLabel,
+  normalizeWorldLocationIdentity,
+} from '../services/blenderPrevizCompiler';
 import type {
+  BlenderCamId,
+  BlenderCameraRigMode,
   BlenderPrevizSections,
+  BlenderSceneStageSpec,
   BoundFlowReferenceSlot,
   DialogueDeliveryType,
   DualCompiledScenePrompts,
@@ -150,6 +159,12 @@ export interface CompiledFlowShot {
   plainDirectionPrompt: string;
   compiledBlenderPrompt: string;
   blenderSections: BlenderPrevizSections;
+  canonicalFocalMm: number;
+  blenderCamId: BlenderCamId;
+  isReusedCam: boolean;
+  reusedCamFromShotId: string | null;
+  sceneTimelineStartFrame24: number;
+  sceneTimelineEndFrame24: number;
   renderSafetyReport: RenderSafetyReport;
   hasArtistEdits?: boolean;
 }
@@ -180,6 +195,7 @@ export interface CompiledSceneFlowPackage {
   sceneBubbles: PromptBubble[];
   hasSceneBubbleEdits?: boolean;
   sixShotBatches: SixShotBatchRange[];
+  blenderSceneStage: BlenderSceneStageSpec;
   deduplicatedFlowScenePacket: string;
   standaloneFlowQueueList: string;
   deduplicatedBlenderScenePacket: string;
@@ -708,6 +724,7 @@ export function compileSceneFlowPackage(
     shotSlotTargetAnglesByShotId?: Record<string, Partial<Record<1 | 2 | 3, FlowSlotTargetAngle>>>;
     customFlowPromptByShotId?: Record<string, string>;
     customBlenderPromptByShotId?: Record<string, string>;
+    sharedSceneNumbers?: number[];
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
@@ -773,6 +790,68 @@ export function compileSceneFlowPackage(
     freddieWatchAllowed: roadmap.freddieWatchAllowed,
     isNocturnal: roadmap.isNocturnalFloresHouse,
   });
+
+  const worldIdentity = normalizeWorldLocationIdentity(
+    roadmap.primarySceneIngredient.handle,
+    roadmap.primarySceneIngredient.label,
+  );
+  const worldLightingLabel =
+    sceneLightingClock === 'NIGHT'
+      ? 'NIGHT · 2400K practical lamp + 6500K moon fill'
+      : sceneLightingClock === 'DUSK'
+        ? 'DUSK · 3000K amber sun raking + cool interior fill'
+        : `DAY · 3800K ${eraYear} sun portal`;
+
+  const resolvedSharedSceneNumbers =
+    options.sharedSceneNumbers && options.sharedSceneNumbers.length > 0
+      ? options.sharedSceneNumbers
+      : !isCustomProject
+        ? SCREENPLAY_135_SCENES.filter((s) => s.locationKey === scene.locationKey).map(
+            (s) => s.sceneNumber,
+          )
+        : [sceneNumber];
+
+  const prePoolInputs = hydratedEntries.map((hydratedEntry) => {
+    const cut = hydratedEntry.cut;
+    const padShot = String(cut.shotNumber).padStart(2, '0');
+    const shotId = `${sceneCode}_SH${padShot}`;
+    const legacyShotId = `${sceneCode}_SHOT${padShot}`;
+    const desiredFrames = Math.max(36, Math.min(324, Math.round(cut.editorialDurationSec * 24)));
+    const outFrame24 = Math.min(348, 12 + desiredFrames);
+    const editorialDurationSec = Number(((outFrame24 - 12) / 24).toFixed(4));
+    const shotCharIng = resolveCharacterIngredientForCut(cut, roadmap);
+    const shotBubblesList =
+      cut.bubbles && cut.bubbles.length > 0
+        ? cut.bubbles
+        : (options.shotBubblesByShotId?.[shotId] ??
+          options.shotBubblesByShotId?.[legacyShotId] ??
+          autoBaselineSceneBubbles);
+    const activeRigBubble = shotBubblesList.find(
+      (b) => b.blenderCameraRig && b.blenderCameraRig !== 'tripod_locked',
+    );
+    const rigMode: BlenderCameraRigMode =
+      activeRigBubble?.blenderCameraRig ?? 'tripod_locked';
+
+    return {
+      shotId,
+      shotNumber: cut.shotNumber,
+      title: cut.title,
+      lensMm: cut.lensMm,
+      shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
+      compositionLabel: COMPOSITION_LABELS[cut.composition],
+      rigMode,
+      eyelineLock: cut.eyelineLock ?? null,
+      editorialDurationSec,
+      isChairFreePov: cut.isChairFreePov,
+      characterHandle: shotCharIng?.handle ?? null,
+      trackRole: cut.trackRole,
+    };
+  });
+
+  const sceneCameraPoolResult = assignSceneMasterCameraPoolAndTimeline(prePoolInputs);
+  const cameraAssignmentByShotId = new Map(
+    sceneCameraPoolResult.assignments.map((a) => [a.shotId, a]),
+  );
 
   const usedIngredientsMap = new Map<string, FlowIngredientSpec>();
   let totalEditorialSec = 0;
@@ -1156,6 +1235,8 @@ export function compileSceneFlowPackage(
             .slice(0, characterIngredient ? 2 : 3)
         : sceneIngredients.map((s) => s.handle);
 
+    const camAssignment = cameraAssignmentByShotId.get(shotId);
+
     const dualResult = compileDualShotPrompts({
       shotId,
       sceneNumber,
@@ -1214,6 +1295,15 @@ export function compileSceneFlowPackage(
       hasArtistEdits: hasShotEdits || hasSceneEdits,
       flowReferenceSlots,
       stagingGuide,
+      blenderCamId: camAssignment?.camId,
+      canonicalFocalMm: camAssignment?.canonicalFocalMm,
+      isReusedCam: camAssignment?.isReusedCam,
+      reusedCamFromShotId: camAssignment?.reusedCamFromShotId,
+      sceneTimelineStartFrame24: camAssignment?.sceneTimelineStartFrame24,
+      sceneTimelineEndFrame24: camAssignment?.sceneTimelineEndFrame24,
+      worldHandle: worldIdentity.worldHandle,
+      worldCollectionName: worldIdentity.blenderCollectionName,
+      worldLightingLabel,
     });
 
     const explicitFlowOverride =
@@ -1306,6 +1396,12 @@ export function compileSceneFlowPackage(
       plainDirectionPrompt: finalPlainDirectionPrompt,
       compiledBlenderPrompt: finalCompiledBlenderPrompt,
       blenderSections: dualResult.blenderSections,
+      canonicalFocalMm: camAssignment?.canonicalFocalMm ?? 35,
+      blenderCamId: camAssignment?.camId ?? 'CAM_A',
+      isReusedCam: Boolean(camAssignment?.isReusedCam),
+      reusedCamFromShotId: camAssignment?.reusedCamFromShotId ?? null,
+      sceneTimelineStartFrame24: camAssignment?.sceneTimelineStartFrame24 ?? 1,
+      sceneTimelineEndFrame24: camAssignment?.sceneTimelineEndFrame24 ?? 108,
       renderSafetyReport: dualResult.renderSafetyReport,
       hasArtistEdits:
         hasShotEdits ||
@@ -1351,6 +1447,35 @@ export function compileSceneFlowPackage(
   const activeIngredientsUsed = Array.from(usedIngredientsMap.values());
   const sixShotBatches = computeSixShotBatchRanges(shots.length);
 
+  const castRigsForStage = activeIngredientsUsed
+    .filter((ing) => ing.kind === 'character')
+    .map((ing) => ({
+      handle: ing.handle,
+      label: ing.label,
+      isCat: Boolean(ing.handle.startsWith('@Flores_Cat') || ing.characterKey?.includes('cat')),
+    }));
+  const propProxiesForStage = activeIngredientsUsed
+    .filter((ing) => ing.kind === 'prop')
+    .map((ing) => ({
+      handle: ing.handle,
+      label: ing.label,
+    }));
+
+  const blenderSceneStage = buildBlenderSceneStageSpec({
+    sceneNumber,
+    sceneCode,
+    slugline: scene.slugline,
+    era: scene.era,
+    lightingClock: sceneLightingClock,
+    primaryRoomHandle: roadmap.primarySceneIngredient.handle,
+    primaryRoomLabel: roadmap.primarySceneIngredient.label,
+    sharedSceneNumbers: resolvedSharedSceneNumbers,
+    castRigs: castRigsForStage,
+    propProxies: propProxiesForStage,
+    cameraPool: sceneCameraPoolResult.cameraPool,
+    negativeSurfaceLock: roadmap.primarySceneIngredient.negativeSurfaceLock,
+  });
+
   const flowAgentCollectionDirectiveLine = buildFlowAgentCollectionDirectiveLine({
     sceneCode,
     slugline: scene.slugline,
@@ -1384,6 +1509,7 @@ export function compileSceneFlowPackage(
     sceneBubbles,
     hasSceneBubbleEdits: Boolean(options.sceneBubbleDirtyByScene?.[sceneNumber]),
     sixShotBatches,
+    blenderSceneStage,
     includeFlowAgentCollectionDirective,
     flowAgentCollectionDirectiveLine,
     sceneSafetySummary: {
@@ -1615,6 +1741,9 @@ export function compileProjectSceneFlowPackage(
 
   const physicalState = buildProjectPhysicalSceneState(project, scene.sceneNumber);
   const customLocation = project.locationsByKey[scene.locationKey];
+  const customSharedSceneNumbers = project.scenes
+    .filter((s) => s.locationKey === scene.locationKey)
+    .map((s) => s.sceneNumber);
 
   return compileSceneFlowPackage(scene.sceneNumber, {
     flowMode: options.flowMode,
@@ -1623,6 +1752,7 @@ export function compileProjectSceneFlowPackage(
     includePlateHandlesOnCopy: project.includePlateHandlesOnCopy,
     customScene: scene,
     customRoadmap: roadmap,
+    sharedSceneNumbers: customSharedSceneNumbers,
     includeRoadmapIngredients: hasBubbleCustomization,
     customFountainBeats: project.customFountainBeatsByScene[scene.sceneNumber],
     customDirectorCuts: project.sceneShotOverrides[scene.sceneNumber],
@@ -1996,52 +2126,32 @@ function buildDeduplicatedSceneBlenderPacketInternal(
   const batchHeaderTag = batchRange
     ? ` — CONTINUITY ${batchRange.label.toUpperCase()} OF ${pkg.totalCuts} SHOTS`
     : ` — ALL ${pkg.totalCuts} SHOTS`;
-  const firstSceneSection =
-    targetShots[0]?.blenderSections.sceneBuilder ??
-    '[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]\n- 6.0m x 5.2m x 2.8m metric greybox room shell on 1.0m grid.';
-
-  const uniqueRigs = new Map<string, string>();
-  const uniqueProps = new Map<string, string>();
-  for (const sh of targetShots) {
-    if (sh.characterIngredient && !uniqueRigs.has(sh.characterIngredient.handle)) {
-      const isCat = sh.characterIngredient.handle.startsWith('@Flores_Cat');
-      uniqueRigs.set(
-        sh.characterIngredient.handle,
-        `${sh.characterIngredient.handle} (${isCat ? '0.36m feline quadruped armature' : '1.72m biped mannequin armature'})`,
-      );
-    }
-    for (const ing of sh.sceneIngredients) {
-      if (ing.kind === 'prop' && !uniqueProps.has(ing.handle)) {
-        uniqueProps.set(ing.handle, `${ing.handle} (${ing.label})`);
-      }
-    }
-  }
+  const firstStart = targetShots[0]?.sceneTimelineStartFrame24 ?? 1;
+  const lastEnd = targetShots[targetShots.length - 1]?.sceneTimelineEndFrame24 ?? 360;
 
   const headerLines = [
-    `=== [3D PREVIZ] SCENE ${pkg.sceneNumber} MASTER 3D ROOM SHELL, PROPS & LIGHTS (${pkg.sceneCode}${batchHeaderTag}) ===`,
-    `SLUGLINE & SYNC: ${pkg.slugline} · 24.000 fps NDF · Metric 1.0m Grid (STATED ONCE FOR ALL SHOTS BELOW)`,
-    firstSceneSection,
-    `- Shared Mannequin Armatures: ${uniqueRigs.size > 0 ? Array.from(uniqueRigs.values()).join(' · ') : 'Architectural empty-room pass (zero character armatures)'}`,
-    `- Shared Prop Bounding Boxes: ${uniqueProps.size > 0 ? Array.from(uniqueProps.values()).join(' · ') : 'Standard furniture proxy volumes'}`,
+    `=== [3D PREVIZ — 3-TIER BLENDER + HIGGSFIELD] SCENE ${pkg.sceneNumber} (${pkg.sceneCode}${batchHeaderTag}) ===`,
+    `SLUGLINE & SYNC: ${pkg.slugline} · 24.000 fps NDF · Cumulative Timeline ${formatFrameWindowLabel(firstStart, lastEnd)} · Metric 1.0m Grid`,
     '',
-    `--- LEAN PER-SHOT 24FPS RIG & HIGGSFIELD CAMERA DELTAS (${targetShots.length} ${targetShots.length === 1 ? 'SHOT' : 'SHOTS'}) ---`,
+    pkg.blenderSceneStage.worldSetPrompt,
+    '',
+    pkg.blenderSceneStage.stageLightingAndCastPrompt,
+    '',
+    `--- TIER 3 PER-SHOT CAMERA CUTS & CUMULATIVE 24FPS ACTION SLICES (${targetShots.length} ${targetShots.length === 1 ? 'SHOT' : 'SHOTS'}) ---`,
   ];
 
   const shotLines: string[] = [];
   for (const sh of targetShots) {
     const pad2 = String(sh.shotNumber).padStart(2, '0');
-    const rigCompact = sh.blenderSections.characterRig
-      .split('\n')
-      .filter((line) => !line.startsWith('[CHARACTER'))
-      .join('\n');
-    const camCompact = sh.blenderSections.cameraTrack
-      .split('\n')
-      .filter((line) => !line.startsWith('[HIGGSFIELD'))
-      .join('\n');
+    const reuseNote = sh.isReusedCam ? ` · Same as ${sh.blenderCamId} (Reused)` : '';
+    const windowStr = formatFrameWindowLabel(
+      sh.sceneTimelineStartFrame24,
+      sh.sceneTimelineEndFrame24,
+    );
     shotLines.push(
-      `SHOT ${pad2} (${sh.shotId} · ${sh.dailyFilename} · ${sh.editorialFrames24}f @ 24.000 fps · ${sh.lensMm} · ${sh.trackRole})`,
-      rigCompact,
-      camCompact,
+      `SHOT ${pad2} (${sh.shotId} · ${sh.blenderCamId} @ ${sh.canonicalFocalMm}mm${reuseNote} · ${windowStr} @ 24.000 fps · ${sh.trackRole})`,
+      sh.blenderSections.cameraTrack,
+      sh.blenderSections.characterRig,
       '',
     );
   }

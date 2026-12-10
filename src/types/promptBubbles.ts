@@ -136,10 +136,48 @@ export interface PromptBubble {
   isNegativeOrContinuityLock?: boolean;
 }
 
+export type BlenderCamId = 'CAM_A' | 'CAM_B' | 'CAM_C' | 'CAM_D' | 'CAM_E';
+
+export interface BlenderWorldSetSpec {
+  worldSetId: string;
+  worldHandle: `@${string}`;
+  locationName: string;
+  blenderCollectionName: string;
+  sceneNumbers: number[];
+  lightingVariants: LightingClock[];
+  greyboxSpec: string;
+  worldSetPrompt: string;
+}
+
+export interface BlenderCameraPoolEntry {
+  camId: BlenderCamId;
+  roleLabel: string;
+  canonicalFocalMm: number;
+  rigMode: BlenderCameraRigMode;
+  eyelineAxis: string;
+  shotNumbers: number[];
+  firstShotId: string;
+}
+
+export interface BlenderSceneStageSpec {
+  sceneNumber: number;
+  sceneCode: string;
+  worldSetId: string;
+  worldHandle: `@${string}`;
+  worldCollectionName: string;
+  sharedSceneNumbers: number[];
+  lightingRigLabel: string;
+  castRigs: Array<{ handle: `@${string}`; label: string; isCat: boolean }>;
+  propProxies: Array<{ handle: `@${string}`; label: string }>;
+  cameraPool: BlenderCameraPoolEntry[];
+  worldSetPrompt: string;
+  stageLightingAndCastPrompt: string;
+}
+
 export interface BlenderPrevizSections {
-  sceneBuilder: string;
-  characterRig: string;
+  worldSetRef: string;
   cameraTrack: string;
+  characterRig: string;
 }
 
 export type FilmDisciplineGroup =

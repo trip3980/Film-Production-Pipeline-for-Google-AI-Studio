@@ -265,12 +265,12 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
     });
 
     const b = dual.compiledBlenderPrompt;
-    expect(b).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
-    expect(b).toContain('[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]');
-    expect(b).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
-    expect(b).toContain('t=0.0s (F001):');
-    expect(b).toContain('t=7.5s (F180):');
-    expect(b).toContain('t=15.0s (F360):');
+    expect(b).toContain('Inherited World:');
+    expect(b).toContain('01_WORLD_SET_Grober_Chevrolet_01');
+    expect(b).toContain('[CAMERA CUT — CAM_A · 35mm]');
+    expect(b).toContain('[ACTION / RIG SLICE —');
+    expect(b).toContain('F0001 (0.0s):');
+    expect(b).toContain('F0360 (15.0s):');
     expect(b).toContain('35mm prime');
     expect(b).toContain('wristwatch torus prop attached');
     // Zero 2D paint vocabulary inside Blender 3D Previz prompt
@@ -311,7 +311,10 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
     expect(compileDualScenePrompts(sceneInput).sceneSafetySummary.totalShots).toBe(1);
     // Standalone shot blender compiler works independently
     expect(compileBlenderHiggsfieldShotPrompt(sceneInput.shots[0])).toContain(
-      '[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]',
+      'Inherited World:',
+    );
+    expect(compileBlenderHiggsfieldShotPrompt(sceneInput.shots[0])).toContain(
+      '[CAMERA CUT —',
     );
   });
 
@@ -323,16 +326,16 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
       const pkg = compileProjectSceneFlowPackage(goldPack, sceneNum);
       expect(pkg.sceneBubbles.length).toBeGreaterThanOrEqual(4);
       expect(pkg.combinedFlowScenePrompt).toContain(`SC${String(sceneNum).padStart(3, '0')}`);
-      expect(pkg.combinedBlenderScenePrompt).toContain('[3D PREVIZ]');
+      expect(pkg.combinedBlenderScenePrompt).toContain('3D PREVIZ');
       expect(pkg.sceneSafetySummary.hasBlockers).toBe(false);
 
       for (const shot of pkg.shots) {
         totalCheckedShots += 1;
         expect(shot.bubbles.length).toBeGreaterThanOrEqual(4);
         expect(shot.compiledFlowPrompt.length).toBeGreaterThan(80);
-        expect(shot.compiledBlenderPrompt).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
-        expect(shot.compiledBlenderPrompt).toContain('[CHARACTER / PET RIGS — TIMELINE MOTION (24fps)]');
-        expect(shot.compiledBlenderPrompt).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
+        expect(shot.compiledBlenderPrompt).toContain('Inherited World:');
+        expect(shot.compiledBlenderPrompt).toContain('[CAMERA CUT —');
+        expect(shot.compiledBlenderPrompt).toContain('[ACTION / RIG SLICE —');
 
         // Strict Render-Safety invariants on every shot across all 135 scenes
         expect(shot.renderSafetyReport.activeHandleCount).toBeLessThanOrEqual(3);
@@ -387,11 +390,11 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
       speechMode: 'none',
       closedMouthOnVoiceover: true,
     });
-    expect(fourSec.blenderSections.characterRig).toContain('t=0.0s (F001)');
-    expect(fourSec.blenderSections.characterRig).toContain('t=2.0s (F048)');
-    expect(fourSec.blenderSections.characterRig).toContain('t=4.0s (F096)');
-    expect(fourSec.blenderSections.sceneBuilder).toContain('[SCENE BUILDER — PRIMITIVE 3D BLOCKOUT]');
-    expect(fourSec.blenderSections.cameraTrack).toContain('[HIGGSFIELD CAMERA & PHONE TRACKING]');
+    expect(fourSec.blenderSections.characterRig).toContain('F0001');
+    expect(fourSec.blenderSections.characterRig).toContain('F0096');
+    expect(fourSec.blenderSections.worldSetRef).toContain('Inherited World:');
+    expect(fourSec.blenderSections.worldSetRef).toContain('01_WORLD_SET_Flores_Living_Room_01');
+    expect(fourSec.blenderSections.cameraTrack).toContain('[CAMERA CUT — CAM_A · 50mm]');
 
     const eightSec = compileBlenderHiggsfieldShotSections({
       shotId: 'SC010_SHOT03',
@@ -412,9 +415,8 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
       speechMode: 'none',
       closedMouthOnVoiceover: false,
     });
-    expect(eightSec.blenderSections.characterRig).toContain('t=0.0s (F001)');
-    expect(eightSec.blenderSections.characterRig).toContain('t=4.0s (F096)');
-    expect(eightSec.blenderSections.characterRig).toContain('t=8.0s (F192)');
+    expect(eightSec.blenderSections.characterRig).toContain('F0001');
+    expect(eightSec.blenderSections.characterRig).toContain('F0192');
 
     // Ensemble #4+ plain-text background fallback (strictly <= 3 @Handles active)
     const ensembleFlow = compileFlowShotPrompt({
@@ -441,14 +443,21 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
       'softly visible in background depth',
     );
 
-    // Blender Python Blockout Script (.py)
+    // Blender Python Blockout Script (.py) and 3-Tier Scene Stage Spec
     const goldPack = buildDefaultGoldStandardProjectPack();
     const sc1Pkg = compileProjectSceneFlowPackage(goldPack, 1);
+    expect(sc1Pkg.blenderSceneStage.worldSetPrompt).toContain('TIER 1 LOCATION WORLD SET');
+    expect(sc1Pkg.blenderSceneStage.stageLightingAndCastPrompt).toContain(
+      'SCENE STAGE & LIGHTING RIG',
+    );
+    expect(sc1Pkg.deduplicatedBlenderScenePacket).toContain('3-TIER BLENDER + HIGGSFIELD');
+    expect(sc1Pkg.deduplicatedBlenderScenePacket).toContain('TIER 3 PER-SHOT CAMERA CUTS');
+
     const pyScript = buildSceneBlenderBlockoutPyScript(sc1Pkg);
     expect(pyScript).toContain('import bpy');
     expect(pyScript).toContain('scene.render.fps = 24');
-    expect(pyScript).toContain('01_Room_Shell');
-    expect(pyScript).toContain('04_Cameras_Higgsfield');
+    expect(pyScript).toContain('01_WORLD_SET_');
+    expect(pyScript).toContain('05_CAMERAS_');
     expect(pyScript).toContain('timeline_markers.new');
   });
 

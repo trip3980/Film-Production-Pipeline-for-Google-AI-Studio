@@ -191,7 +191,7 @@ describe('Carbon Final Pre-GitHub Push Pass — Native Google Flow Workspace, 1:
 
     const blenderPy = buildSceneBlenderBlockoutPyScript(sc001WithDirective);
     expect(blenderPy).toContain('"SC001_SH01"');
-    expect(blenderPy).toContain('f"{shot_id}.mp4_{rig_kind}"');
+    expect(blenderPy).toContain('f"{shot_id}_{cam_id}"');
   });
 
   test('3. Lenient WorkspaceLoadReport migrates legacy SC001_SHOT01 records to SC001_SH01 and repairs malformed optional sections', () => {

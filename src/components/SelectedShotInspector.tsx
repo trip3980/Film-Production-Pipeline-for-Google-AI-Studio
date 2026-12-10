@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   Layers,
   Link2,
   Lock,
@@ -41,6 +42,7 @@ import {
   buildFlowMasterId,
 } from '../services/flowMasterSheetEngine';
 import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
+import { getPromptModeWorkspaceMeta } from '../services/promptModeViewHelpers';
 import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
 import type {
   DeferredHandheldPropCue,
@@ -77,6 +79,7 @@ export interface SelectedShotInspectorProps {
   aiModelsEnabled: boolean;
   customBubblePresets: PromptBubble[];
   masterThumbUrlsByKey?: ReadonlyMap<string, string>;
+  onSwitchRailTab?: (tab: 'script_preview' | 'inspector') => void;
   onClose: () => void;
   onSelectPrevShot: () => void;
   onSelectNextShot: () => void;
@@ -129,6 +132,7 @@ export interface SelectedShotInspectorProps {
     text: string,
   ) => void;
   onResetAllShotEdits: (shotId: string) => void;
+  onDownloadSceneBlenderPy?: () => void;
 }
 
 export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
@@ -151,6 +155,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   aiModelsEnabled,
   customBubblePresets,
   masterThumbUrlsByKey,
+  onSwitchRailTab,
   onClose,
   onSelectPrevShot,
   onSelectNextShot,
@@ -178,6 +183,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   onResetShotDialogueLines,
   onSaveCustomCompiledPrompt,
   onResetAllShotEdits,
+  onDownloadSceneBlenderPy,
 }) => {
   const [openSections, setOpenSections] = useState<{
     slots: boolean;
@@ -406,63 +412,10 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     onResetAllShotEdits(shot.shotId);
   };
 
-  return (
-    <aside
-      data-testid="selected-shot-inspector"
-      aria-label={`Inspector for ${shot.shotId}`}
-      className="w-full lg:w-[368px] shrink-0 lg:sticky lg:top-[var(--st-chrome-h)] lg:h-[calc(100vh-var(--st-chrome-h))] border-t lg:border-t-0 lg:border-l border-[var(--st-border)] bg-[#1a1d24] flex flex-col overflow-hidden"
-    >
-      {/* Inspector Header */}
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--st-border)] bg-[#14161b] shrink-0">
-        <div className="min-w-0 flex items-center gap-2">
-          <span className="font-mono text-xs font-semibold text-white tabular-nums">
-            {shot.shotId}
-          </span>
-          <span className="text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <span className="text-xs text-slate-400 tabular-nums">
-            Shot {shot.shotNumber} of {totalSceneShots}
-          </span>
-        </div>
+  const promptModeMeta = getPromptModeWorkspaceMeta(promptMode);
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            disabled={shotIndex <= 0}
-            onClick={onSelectPrevShot}
-            aria-label="Inspect previous shot"
-            title="Previous shot"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            disabled={shotIndex >= totalSceneShots - 1}
-            onClick={onSelectNextShot}
-            aria-label="Inspect next shot"
-            title="Next shot"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none"
-          >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Hide Right Inspector"
-            title="Hide Right Inspector"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] text-slate-400 hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* Scrollable 3-Section Progressive-Disclosure Body */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[var(--st-border)]">
-        {/* Section 1: Flow Reference Slots (Max 3 · 16:9 Master PNGs) */}
-        <section className="p-4 space-y-3">
+  const slotsSectionNode = (
+    <section key="inspector-section-slots" className="p-4 space-y-3">
           <button
             type="button"
             aria-expanded={openSections.slots}
@@ -704,10 +657,11 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
               )}
             </div>
           )}
-        </section>
+    </section>
+  );
 
-        {/* Section 2: Shot Direction & Custom Notes */}
-        <section className="p-4 space-y-3">
+  const directionSectionNode = (
+    <section key="inspector-section-direction" className="p-4 space-y-3">
           <button
             type="button"
             aria-expanded={openSections.direction}
@@ -1009,10 +963,15 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
               </div>
             </div>
           )}
-        </section>
+    </section>
+  );
 
-        {/* Section 3: Compiled Prompt (Editable) — Single clean textarea + Edited by You lock + ONE #2d81ff Copy Prompt button */}
-        <section className="p-4 space-y-3">
+  const promptSectionNode = (
+    <section
+      key="inspector-section-prompt"
+      data-testid="inspector-compiled-prompt-section"
+      className="p-4 space-y-3"
+    >
           <button
             type="button"
             aria-expanded={openSections.prompt}
@@ -1104,37 +1063,45 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
               </label>
 
               {promptMode === 'blender_3d' && (
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                  <span>Copy section:</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy('b_scene', shot.blenderSections.sceneBuilder)}
-                      className="text-slate-300 hover:text-white hover:underline"
-                    >
-                      {copiedKey === 'b_scene' ? 'Copied Scene' : 'Scene'}
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy('b_rig', shot.blenderSections.characterRig)}
-                      className="text-slate-300 hover:text-white hover:underline"
-                    >
-                      {copiedKey === 'b_rig' ? 'Copied Rig' : 'Rig'}
-                    </button>
-                    <span aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy('b_cam', shot.blenderSections.cameraTrack)}
-                      className="text-slate-300 hover:text-white hover:underline"
-                    >
-                      {copiedKey === 'b_cam' ? 'Copied Camera' : 'Camera'}
-                    </button>
+                <div className="space-y-1.5 text-[11px] text-slate-400">
+                  <div className="truncate font-mono text-[10.5px] text-slate-400">
+                    {shot.blenderSections.worldSetRef}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span>Copy section:</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('b_cam', shot.blenderSections.cameraTrack)}
+                        className="text-slate-300 hover:text-white hover:underline"
+                      >
+                        {copiedKey === 'b_cam' ? 'Copied Camera Cut' : 'Camera Cut'}
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('b_rig', shot.blenderSections.characterRig)}
+                        className="text-slate-300 hover:text-white hover:underline"
+                      >
+                        {copiedKey === 'b_rig' ? 'Copied Action / Rig' : 'Action / Rig'}
+                      </button>
+                    </div>
+                    {onDownloadSceneBlenderPy && (
+                      <button
+                        type="button"
+                        data-testid="inspector-download-blender-py-btn"
+                        onClick={onDownloadSceneBlenderPy}
+                        className="inline-flex items-center gap-1 rounded-[3px] border border-white/15 bg-[#0d0e11] px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white"
+                      >
+                        <Download className="h-3 w-3" aria-hidden="true" />
+                        <span>Scene .py</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* Strictly ONE primary #2d81ff button inside the Right Inspector */}
+              {/* Neutral Inspector Copy Action (#2d81ff stays exclusive to Shot Card primary copy buttons) */}
               <button
                 type="button"
                 data-testid="inspector-copy-prompt-btn"
@@ -1149,23 +1116,129 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   }
                   void handleCopy('main_prompt', formattedCopyText);
                 }}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[3px] bg-[#2d81ff] px-3 text-xs font-medium text-white hover:bg-[#3b8bff] transition-colors"
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[3px] border border-white/20 bg-[#171a1f] px-3 text-xs font-medium text-white hover:border-white/35 transition-colors"
               >
                 {copiedKey === 'main_prompt' ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
                     <span>Copied Prompt</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Copy Prompt</span>
+                    <Copy className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+                    <span>{promptModeMeta.inspectorCopyLabel}</span>
                   </>
                 )}
               </button>
             </div>
           )}
-        </section>
+    </section>
+  );
+
+  return (
+    <aside
+      data-testid="selected-shot-inspector"
+      aria-label={`Inspector for ${shot.shotId}`}
+      className="w-full lg:w-[368px] shrink-0 lg:sticky lg:top-[var(--st-chrome-h)] lg:h-[calc(100vh-var(--st-chrome-h))] border-t lg:border-t-0 lg:border-l border-[var(--st-border)] bg-[#1a1d24] flex flex-col overflow-hidden"
+    >
+      {/* Right-Docked Rail Compact Switcher + Inspector Header */}
+      {onSwitchRailTab && (
+        <div
+          role="tablist"
+          aria-label="Right panel view"
+          className="grid grid-cols-2 gap-1 px-3 py-1.5 border-b border-[var(--st-border)] bg-[#0b0c0e] shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="right-rail-tab-script-preview"
+            aria-selected="false"
+            onClick={() => onSwitchRailTab('script_preview')}
+            className="h-6 rounded-[3px] px-2 text-[11px] font-medium text-slate-400 hover:text-white transition-colors whitespace-nowrap"
+          >
+            Script Preview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="right-rail-tab-inspector"
+            aria-selected="true"
+            onClick={() => onSwitchRailTab('inspector')}
+            className="h-6 rounded-[3px] border border-white/20 bg-[#171a1f] px-2 text-[11px] font-medium text-white whitespace-nowrap"
+          >
+            Shot Inspector
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--st-border)] bg-[#14161b] shrink-0">
+        <div className="min-w-0 flex items-center gap-2">
+          <span className="font-mono text-xs font-semibold text-white tabular-nums">
+            {shot.shotId}
+          </span>
+          <span className="text-slate-600" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-xs text-slate-400 tabular-nums">
+            Shot {shot.shotNumber} of {totalSceneShots}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={shotIndex <= 0}
+            onClick={onSelectPrevShot}
+            aria-label="Inspect previous shot"
+            title="Previous shot"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            disabled={shotIndex >= totalSceneShots - 1}
+            onClick={onSelectNextShot}
+            aria-label="Inspect next shot"
+            title="Next shot"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] text-slate-300 hover:text-white disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Hide Right Inspector"
+            title="Hide Right Inspector"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[3px] text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Active Mode Clarity Banner */}
+      <div
+        data-testid="inspector-mode-banner"
+        className="px-4 py-2 border-b border-[var(--st-border)] bg-[#121417] flex items-center justify-between gap-2 text-[11px] shrink-0"
+      >
+        <span
+          className={`font-mono font-medium tracking-wide whitespace-nowrap ${
+            promptMode === 'blender_3d' ? 'text-sky-200' : 'text-slate-200'
+          }`}
+        >
+          {promptModeMeta.shortBadge}
+        </span>
+        <span className="truncate text-slate-400" title={promptModeMeta.inspectorNote}>
+          {promptMode === 'blender_3d' ? '3D prompt shown first' : '@Plate slots shown first'}
+        </span>
+      </div>
+
+      {/* Scrollable 3-Section Progressive-Disclosure Body (Ordered by Active Mode) */}
+      <div className="flex-1 overflow-y-auto divide-y divide-[var(--st-border)]">
+        {promptMode === 'blender_3d'
+          ? [promptSectionNode, directionSectionNode, slotsSectionNode]
+          : [slotsSectionNode, directionSectionNode, promptSectionNode]}
       </div>
 
       <SlotPlateLinkPopover

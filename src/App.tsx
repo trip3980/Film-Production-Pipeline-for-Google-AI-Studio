@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   RotateCcw,
 } from 'lucide-react';
 import type { CraftBackstageSection } from './craft/CraftBackstage';
@@ -115,13 +116,21 @@ import {
   type SixShotBatchRange,
   buildSceneBlenderBlockoutPyScript,
 } from './services/dualPromptCompiler';
-import { FLOW_PDF_REJECTION_TOAST } from './services/flowMasterSheetEngine';
+import { buildProjectWorldSetsFromSceneInputs } from './services/blenderPrevizCompiler';
+import {
+  FLOW_PDF_REJECTION_TOAST,
+  parseSceneLightingClock,
+} from './services/flowMasterSheetEngine';
 import { build4sPropCutawayInsertSpec } from './services/plateAutoMatcher';
 import {
   ingestLinkedPlatesFromFileList,
   ingestSingleFileForSlotLink,
 } from './services/plateLinkingService';
 import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
+import {
+  getPrimarySceneBatchButtonLabel,
+  getPromptModeWorkspaceMeta,
+} from './services/promptModeViewHelpers';
 import type {
   FlowMasterSheetRecord,
   ManualSlotPlateLink,
@@ -304,6 +313,7 @@ export function App(): React.ReactElement {
   const [showScriptNotes, setShowScriptNotes] = useState<boolean>(false);
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [isSceneBubblesOpen, setIsSceneBubblesOpen] = useState<boolean>(false);
+  const [isWorldStageOpen, setIsWorldStageOpen] = useState<boolean>(true);
   const [isSceneBatchMenuOpen, setIsSceneBatchMenuOpen] = useState<boolean>(false);
   const [copiedSceneActionLabel, setCopiedSceneActionLabel] = useState<string | null>(null);
   const [studioStatusBanner, setStudioStatusBanner] = useState<string | null>(null);
@@ -839,6 +849,30 @@ export function App(): React.ReactElement {
     }
     return map;
   }, [activeProject]);
+
+  const worldSets = useMemo(
+    () =>
+      buildProjectWorldSetsFromSceneInputs(
+        activeProject.scenes.map((scene) => {
+          const rm = allRoadmaps[scene.sceneNumber];
+          const primaryRoom = rm?.primarySceneIngredient;
+          const clock = parseSceneLightingClock(
+            scene.slugline,
+            scene.era,
+            Boolean(rm?.isNocturnalFloresHouse),
+          );
+          return {
+            sceneNumber: scene.sceneNumber,
+            slugline: scene.slugline,
+            lightingClock: clock,
+            primaryRoomHandle: primaryRoom?.handle ?? '@Scene_World_01',
+            primaryRoomLabel: primaryRoom?.label ?? scene.slugline,
+            negativeSurfaceLock: primaryRoom?.negativeSurfaceLock,
+          };
+        }),
+      ),
+    [activeProject.scenes, allRoadmaps],
+  );
 
   const globalSummary = useMemo(
     () => compileProjectFlowSummary(activeProject),
@@ -2662,9 +2696,12 @@ export function App(): React.ReactElement {
     Math.round(activeScenePackage.estimatedEditorialDurationSec),
   );
   const firstBatch = activeScenePackage.sixShotBatches[0] ?? null;
-  const primarySceneButtonLabel = firstBatch
-    ? `Copy Scene Batch 1 (${firstBatch.startShotNumber}–${firstBatch.endShotNumber})`
-    : `Copy Scene Batch (${activeScenePackage.totalCuts})`;
+  const promptModeMeta = getPromptModeWorkspaceMeta(promptMode);
+  const primarySceneButtonLabel = getPrimarySceneBatchButtonLabel(
+    promptMode,
+    firstBatch,
+    activeScenePackage.totalCuts,
+  );
   const activeSceneScriptMeta = sceneScriptSlicesByNumber[activeScenePackage.sceneNumber];
   const isCurrentSceneScriptPreviewOpen =
     rightRailMode === 'script_preview' &&
@@ -2826,6 +2863,7 @@ export function App(): React.ReactElement {
             navigatorRows={navigatorRows}
             selectedSceneNumber={clampedSelectedSceneNumber}
             activeScenePackage={activeScenePackage}
+            worldSets={worldSets}
             totalFilmCuts={globalSummary.totalFilmCuts}
             averageCutsPerScene={globalSummary.averageCutsPerScene}
             totalCompletedAcrossFilm={totalCompletedAcrossFilm}
@@ -3042,6 +3080,22 @@ export function App(): React.ReactElement {
                     ? `${castSummaryNames} · ${activeLocationSummary}`
                     : activeLocationSummary}
                 </p>
+
+                <div
+                  data-testid="scene-header-mode-strip"
+                  className="pt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-slate-300"
+                >
+                  <span
+                    className={`inline-flex items-center rounded-[3px] border px-2 py-0.5 font-mono text-[10.5px] font-medium tracking-wide whitespace-nowrap ${
+                      promptMode === 'blender_3d'
+                        ? 'border-sky-400/40 bg-[#171a1f] text-sky-200'
+                        : 'border-white/15 bg-[#171a1f] text-slate-200'
+                    }`}
+                  >
+                    {promptModeMeta.shortBadge}
+                  </span>
+                  <span className="text-slate-400">{promptModeMeta.sceneHeaderNote}</span>
+                </div>
               </div>
 
               {/* Prev/Next Scene Navigation + ONE Primary #2d81ff [Copy Scene Batch ▾] Split Control */}
@@ -3097,16 +3151,16 @@ export function App(): React.ReactElement {
                     title={`Copy ${
                       promptMode === 'blender_3d' ? '3D Blender Previz' : '2D Google Flow'
                     } deduplicated scene batch`}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-l-[3px] bg-[#2d81ff] px-3.5 text-xs font-medium text-white hover:bg-[#3b8bff] transition-colors whitespace-nowrap"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-l-[3px] border border-white/20 bg-[#171a1f] px-3.5 text-xs font-medium text-white hover:border-white/35 transition-colors whitespace-nowrap"
                   >
                     {copiedSceneActionLabel ? (
                       <>
-                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-200" />
+                        <Check aria-hidden="true" className="w-3.5 h-3.5 text-emerald-300" />
                         <span>{copiedSceneActionLabel}</span>
                       </>
                     ) : (
                       <>
-                        <Copy aria-hidden="true" className="w-3.5 h-3.5" />
+                        <Copy aria-hidden="true" className="w-3.5 h-3.5 text-slate-300" />
                         <span>{primarySceneButtonLabel}</span>
                       </>
                     )}
@@ -3118,9 +3172,9 @@ export function App(): React.ReactElement {
                     aria-haspopup="menu"
                     aria-expanded={isSceneBatchMenuOpen}
                     onClick={() => setIsSceneBatchMenuOpen((v) => !v)}
-                    className="inline-flex h-8 w-7 items-center justify-center rounded-r-[3px] border-l border-white/20 bg-[#2d81ff] text-white hover:bg-[#3b8bff] transition-colors"
+                    className="inline-flex h-8 w-7 items-center justify-center rounded-r-[3px] border border-l-0 border-white/20 bg-[#171a1f] text-white hover:border-white/35 transition-colors"
                   >
-                    <ChevronDown aria-hidden="true" className="w-3.5 h-3.5" />
+                    <ChevronDown aria-hidden="true" className="w-3.5 h-3.5 text-slate-300" />
                   </button>
 
                   {isSceneBatchMenuOpen && (
@@ -3269,8 +3323,136 @@ export function App(): React.ReactElement {
               </div>
             </div>
 
+            {/* Tier 1 + Tier 2 Collapsible World & Scene Stage Panel (3D Previz · Blender mode) */}
+            {promptMode === 'blender_3d' && (
+              <div
+                data-testid="scene-world-stage-panel"
+                className="mx-4 mb-2 rounded-[3px] border border-white/15 bg-[#0b0c0e]/75"
+              >
+                <button
+                  type="button"
+                  data-testid="scene-world-stage-toggle"
+                  aria-expanded={isWorldStageOpen}
+                  onClick={() => setIsWorldStageOpen((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[#171a1f]/70 transition-colors"
+                >
+                  <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                    <span className="font-semibold text-white">World &amp; Scene Stage</span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="font-mono text-[11px] text-slate-300">
+                      {activeScenePackage.blenderSceneStage.worldHandle}
+                    </span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="font-mono text-[11px] text-slate-400">
+                      {activeScenePackage.blenderSceneStage.cameraPool.length} Master Cams
+                    </span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span className="text-[11px] text-slate-400">
+                      {activeScenePackage.blenderSceneStage.lightingRigLabel}
+                    </span>
+                  </div>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                      isWorldStageOpen ? 'rotate-0' : '-rotate-90'
+                    }`}
+                  />
+                </button>
+
+                {isWorldStageOpen && (
+                  <div className="border-t border-white/10 p-3 space-y-2.5 text-xs">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      <div className="rounded-[3px] border border-white/10 bg-[#121417] p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10.5px] uppercase tracking-wide text-slate-400">
+                            Tier 1 · Location World Set
+                          </span>
+                          <span className="font-mono text-[10.5px] text-slate-300">
+                            {activeScenePackage.blenderSceneStage.worldCollectionName}
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] text-slate-200">
+                          Reused across{' '}
+                          <span className="font-mono text-white">
+                            {activeScenePackage.blenderSceneStage.sharedSceneNumbers.length}
+                          </span>{' '}
+                          scene(s) on 1.0m metric floor grid (zero per-shot room rebuild).
+                        </div>
+                        <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="scene-copy-world-set-btn"
+                            onClick={() => {
+                              void copyTextSafe(
+                                activeScenePackage.blenderSceneStage.worldSetPrompt,
+                              ).then((ok) => {
+                                if (ok) flashSceneCopyLabel('Copied World Set');
+                              });
+                            }}
+                            className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                          >
+                            <Copy aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                            <span>Copy World Set Prompt</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-[3px] border border-white/10 bg-[#121417] p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10.5px] uppercase tracking-wide text-slate-400">
+                            Tier 2 · Stage, Cast &amp; Master Cameras
+                          </span>
+                          <span className="font-mono text-[10.5px] text-slate-300">
+                            {activeScenePackage.blenderSceneStage.castRigs.length} Rigs
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {activeScenePackage.blenderSceneStage.cameraPool.map((cam) => (
+                            <span
+                              key={cam.camId}
+                              data-testid={`stage-cam-chip-${cam.camId}`}
+                              className="rounded-[3px] border border-white/15 bg-[#0b0c0e] px-1.5 py-0.5 font-mono text-[10.5px] text-slate-200 tabular-nums"
+                            >
+                              {cam.camId} · {cam.canonicalFocalMm}mm (Sh. {cam.shotNumbers.join(',')})
+                            </span>
+                          ))}
+                        </div>
+                        <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="scene-copy-stage-btn"
+                            onClick={() => {
+                              void copyTextSafe(
+                                activeScenePackage.blenderSceneStage.stageLightingAndCastPrompt,
+                              ).then((ok) => {
+                                if (ok) flashSceneCopyLabel('Copied Stage & Pool');
+                              });
+                            }}
+                            className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                          >
+                            <Copy aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                            <span>Copy Stage Lighting &amp; Cast</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="scene-download-blender-py-btn"
+                            onClick={handleDownloadBlenderBlockoutPy}
+                            title={`Download ${activeScenePackage.sceneCode}_Blender_Blockout.py for Blender 4.2+ / 5.1+`}
+                            className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors whitespace-nowrap"
+                          >
+                            <Download aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                            <span>Download Scene .py</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Dedicated Uncluttered Lower-Right Anchor: Script Preview for Scene <N> */}
-            <div className="px-4 pb-3 pt-1 flex items-center justify-end">
+            <div className="px-4 pb-3 pt-1 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 data-testid="scene-script-preview-btn"
@@ -3334,7 +3516,7 @@ export function App(): React.ReactElement {
                       setShotSearchQuery('');
                       setShowRemainingOnly(false);
                     }}
-                    className="mt-1 h-7 px-3 text-xs font-medium text-white bg-[#2d81ff] hover:bg-[#3b8bff] rounded-[3px] transition-colors"
+                    className="mt-1 h-7 px-3 text-xs font-medium text-white border border-white/20 bg-[#171a1f] hover:border-white/35 rounded-[3px] transition-colors"
                   >
                     Show All Shots
                   </button>
@@ -3356,7 +3538,9 @@ export function App(): React.ReactElement {
                       masterThumbUrlsByKey={masterThumbUrlsByKey}
                       onSelectShot={(shotId) => {
                         setSelectedShotId(shotId);
-                        setRightRailMode('inspector');
+                        setRightRailMode((prev) =>
+                          prev === 'script_preview' ? 'script_preview' : 'inspector',
+                        );
                       }}
                       onToggleComplete={handleToggleShotComplete}
                       onResetAllShotEdits={handleResetAllShotEdits}
@@ -3414,6 +3598,12 @@ export function App(): React.ReactElement {
                 setShotSearchQuery('');
                 setScriptPreviewSceneNumber(nextNum);
               }}
+              onSwitchRailTab={(tab) => {
+                setRightRailMode(tab);
+                if (tab === 'script_preview') {
+                  setScriptPreviewSceneNumber(clampedSelectedSceneNumber);
+                }
+              }}
               onToggleShowNotes={() => setShowScriptNotes((v) => !v)}
               onClose={() =>
                 void dispatchScriptCraftCommand(
@@ -3445,6 +3635,12 @@ export function App(): React.ReactElement {
               aiModelsEnabled={craftSettings.ai_flags.aiModelsEnabled}
               customBubblePresets={activeProject.customBubblePresets ?? []}
               masterThumbUrlsByKey={masterThumbUrlsByKey}
+              onSwitchRailTab={(tab) => {
+                setRightRailMode(tab);
+                if (tab === 'script_preview') {
+                  setScriptPreviewSceneNumber(clampedSelectedSceneNumber);
+                }
+              }}
               onClose={() => setRightRailMode(null)}
               onSelectPrevShot={() => {
                 if (!selectedShotEntry || selectedShotEntry.index <= 0) return;
@@ -3487,6 +3683,7 @@ export function App(): React.ReactElement {
               onResetShotDialogueLines={handleResetShotDialogueLines}
               onSaveCustomCompiledPrompt={handleSaveCustomCompiledPrompt}
               onResetAllShotEdits={handleResetAllShotEdits}
+              onDownloadSceneBlenderPy={handleDownloadBlenderBlockoutPy}
             />
           )}
         </StudioErrorBoundary>

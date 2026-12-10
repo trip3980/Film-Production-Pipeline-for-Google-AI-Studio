@@ -20,6 +20,7 @@ export interface ParsedPlateFilenameInfo {
   stem: string;
   assetType: LinkedPlateAssetType;
   isPortraitProp?: boolean;
+  isArchivalPortraitReference?: boolean;
   subjectName: string;
   plateNumber?: string;
   sceneNumbers: number[];
@@ -55,7 +56,40 @@ const PET_SUBJECT_REGEX =
   /\b(?:flores[_\s-]*cat|stray[_\s-]*cat|tabby[_\s-]*cat|cat|kitten|dog|puppy|parrot|canary)\b/i;
 
 const PORTRAIT_PROP_FILENAME_REGEX =
-  /(?:_Framed_[^/]*_Portrait_|_Sepia_Portrait_|_Portrait_(?:Prop_)?Master\b|_Prop_Master\b)/i;
+  /(?:_Framed_[^/]*_Portrait_|_Sepia_Portrait_|_Sepia_Photograph_|_Easel_Canvas_|_Portrait_(?:Prop_)?Master\b|_Prop_Master\b|Aviator_Snoopy)/i;
+
+const ARCHIVAL_PORTRAIT_REF_REGEX =
+  /(?:1920s[_-]young|archival[_-]portrait|(?:wilfredo|matilda)[_-]flores[_-]01b?\b.*(?:1920s|young|sepia|portrait|sister))/i;
+
+const CANONICAL_CHARACTER_ALIASES: ReadonlyArray<{
+  canonicalKey: string;
+  aliases: readonly string[];
+}> = [
+  { canonicalKey: 'freddie', aliases: ['freddie', 'alfredo', 'alfredo freddie flores', 'freddie flores'] },
+  { canonicalKey: 'lenny', aliases: ['lenny', 'leonard', 'leonard lenny rosenfeld', 'lenny rosenfeld'] },
+  { canonicalKey: 'natalie', aliases: ['natalie', 'natalie simpson'] },
+  { canonicalKey: 'roddie', aliases: ['roddie', 'roderigo', 'roderigo roddie alondra', 'roddie alondra'] },
+  { canonicalKey: 'harry', aliases: ['harry', 'harry rosenfeld'] },
+  { canonicalKey: 'wilfredo', aliases: ['wilfredo', 'wilfredo flores'] },
+  { canonicalKey: 'dong', aliases: ['dong'] },
+  { canonicalKey: 'generalissimo_alondra', aliases: ['generalissimo alondra', 'generalissimo alfonso alondra', 'alfonso alondra'] },
+  { canonicalKey: 'callen', aliases: ['callen', 'john j callen', 'john callen', 'jack callen'] },
+  { canonicalKey: 'lester', aliases: ['lester', 'lester worthington'] },
+  { canonicalKey: 'lorene', aliases: ['lorene', 'lorene flores'] },
+  { canonicalKey: 'esperanza', aliases: ['esperanza', 'esperanza flores'] },
+  { canonicalKey: 'jose', aliases: ['jose', 'jose flores'] },
+  { canonicalKey: 'irene', aliases: ['irene', 'irene flores'] },
+  { canonicalKey: 'tilda', aliases: ['tilda', 'aunt tilda', 'matilda', 'matilda aunt tilda flores', 'matilda flores'] },
+];
+
+function findCanonicalCharacterGroup(normalizedInput: string): string | null {
+  for (const group of CANONICAL_CHARACTER_ALIASES) {
+    if (group.aliases.some((alias) => normalizedInput.includes(alias))) {
+      return group.canonicalKey;
+    }
+  }
+  return null;
+}
 
 const LOCATION_SUBJECT_REGEX =
   /\b(?:bedroom|bathroom|kitchen|living[_\s-]*room|dining[_\s-]*room|hallway|foyer|porch|driveway|garage|showroom|office|classroom|hospital|church|chapel|street|sidewalk|curb|diner|booth|apartment|lobby|airport|terminal|courtyard|park|studio|basement|attic|barbershop|storefront|motel|hotel|backyard|patio|pier|breakwater|harbor|harbour|dock|alley|alleyway|forest|woods|clearing|cabin|deck|roof|rooftop|bridge|beach|cove|shore|warehouse|cafe|coffeehouse|pub|bar|restaurant|theater|cinema|library|museum|station|garden|yard|meadow|field|desert|canyon|mountain|island|river|lake|pool|stairwell|corridor|balcony|veranda|terrace|plaza|market|square|tunnel|hangar|gym|stage|auditorium)\b/i;
@@ -169,8 +203,10 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
   }
 
   const spacedCheck = stem.replace(/[_-]+/g, ' ');
+  const isArchivalPortraitReference = ARCHIVAL_PORTRAIT_REF_REGEX.test(stem);
   const isPortraitProp =
-    PORTRAIT_PROP_FILENAME_REGEX.test(stem) && !HERO_VEHICLE_REGEX.test(spacedCheck);
+    (PORTRAIT_PROP_FILENAME_REGEX.test(stem) || isArchivalPortraitReference) &&
+    !HERO_VEHICLE_REGEX.test(spacedCheck);
   const isPropsGroup =
     isPortraitProp ||
     (/(?:^|[_-])props?(?:[_-]master)?(?:$|[_-])/i.test(stem) && !HERO_VEHICLE_REGEX.test(spacedCheck));
@@ -178,12 +214,12 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
   // Clean trailing Master / Outfit / Day / Night / Props / Portrait Prop tokens
   const cleanedTokens = working
     .replace(
-      /(?:^|[_-])(?:sepia[_-]portrait[_-]master|framed[_-]portrait[_-]prop[_-]master|portrait[_-]prop[_-]master|portrait[_-]master|prop[_-]master|outfit[_-]master|props[_-]master|day[_-]master|dusk[_-]master|night[_-]master|master|outfit|3x2|2x2|16x9)(?=$|[_-])/gi,
+      /(?:^|[_-])(?:sepia[_-]portrait[_-]master|sepia[_-]photograph[_-]master|framed[_-]portrait[_-]prop[_-]master|portrait[_-]prop[_-]master|portrait[_-]master|prop[_-]master|outfit[_-]master|props[_-]master|day[_-]master|dusk[_-]master|night[_-]master|master|outfit|3x2|2x2|16x9)(?=$|[_-])/gi,
       '_',
     )
     .replace(
       isPortraitProp
-        ? /(?:^|[_-])(?:day|dusk|night|props?|framed|sepia|portrait)(?=$|[_-])/gi
+        ? /(?:^|[_-])(?:day|dusk|night|props?|framed|sepia|portrait|photograph)(?=$|[_-])/gi
         : /(?:^|[_-])(?:day|dusk|night|props?)(?=$|[_-])/gi,
       '_',
     )
@@ -250,7 +286,7 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
   if (assetType === 'character') {
     if (parts.length >= 2) {
       // Handle 2-word character names like Young Freddie, Uncle Tio, Aunt Tia, Mr Grober, Dr Patel
-      const twoWordPrefix = /^(?:young|old|uncle|aunt|mr|mrs|ms|dr|father|mother|officer|coach|sister|brother)$/i.test(
+      const twoWordPrefix = /^(?:young|old|uncle|aunt|mr|mrs|ms|dr|father|mother|officer|coach|sister|brother|generalissimo)$/i.test(
         parts[0],
       );
       const nameCount = twoWordPrefix && parts.length >= 2 ? 2 : 1;
@@ -270,9 +306,11 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
       ? `${prefix} · ${subjectName} (${shortLookLabel})`
       : `${prefix} · ${subjectName}`;
   } else if (assetType === 'props') {
-    humanBadgeLabel = isPortraitProp
-      ? `Portrait Prop · ${subjectName || 'Framed Portrait'}`
-      : `Props Master · ${subjectName || 'Handheld Scene Props'}`;
+    humanBadgeLabel = isArchivalPortraitReference
+      ? `Archival Portrait Ref · ${subjectName || 'Portrait'}`
+      : isPortraitProp
+        ? `Portrait Prop · ${subjectName || 'Framed Portrait'}`
+        : `Props Master · ${subjectName || 'Handheld Scene Props'}`;
   } else {
     const clockTitle =
       lightingClock === 'NIGHT'
@@ -288,6 +326,7 @@ export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPl
     stem,
     assetType,
     ...(isPortraitProp ? { isPortraitProp: true } : {}),
+    ...(isArchivalPortraitReference ? { isArchivalPortraitReference: true } : {}),
     subjectName,
     plateNumber,
     sceneNumbers,
@@ -344,15 +383,21 @@ export function matchParsedPlatesToProject(
       .filter((t) => t.length >= 3);
     const rawPlateDigits = parsed.plateNumber?.replace(/^#0?/, '').toLowerCase() ?? '';
 
+    const plateAliasGroup = findCanonicalCharacterGroup(`${normSubject} ${normStem}`);
+
     let bestHandle: `@${string}` | undefined;
     let bestScore = 0;
     let fallbackScenes: number[] = [];
 
-    if (parsed.assetType === 'character' || parsed.assetType === 'pet') {
+    if ((parsed.assetType === 'character' || parsed.assetType === 'pet') && !parsed.isArchivalPortraitReference) {
       for (const cand of charEntries) {
         let score = 0;
         if (normStem === cand.normHandle) score += 120;
         if (normSubject && cand.normName.includes(normSubject)) score += 45;
+        const candAliasGroup = findCanonicalCharacterGroup(`${cand.normName} ${cand.normHandle}`);
+        if (plateAliasGroup && candAliasGroup && plateAliasGroup === candAliasGroup) {
+          score += 40;
+        }
         for (const tok of subjectTokens) {
           if (cand.normHandle.includes(tok) || cand.normName.includes(tok)) score += 20;
         }

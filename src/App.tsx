@@ -51,6 +51,7 @@ import {
   validateAndRepairCraftSettings,
 } from './craft/craftSettings';
 import {
+  type CraftDocInspectSnapshot,
   type CraftHostUrlFlags,
   type CraftUiInspectSnapshot,
   mountFlowCraftWebApiOnWindow,
@@ -499,6 +500,8 @@ export function App(): React.ReactElement {
   latestWorkspaceRef.current = currentWorkspaceSnapshot;
   const latestJournalRef = useRef<CraftHistoryJournalState>(historyJournal);
   latestJournalRef.current = historyJournal;
+  const latestCraftSettingsRef = useRef<CraftSettingsDocument>(craftSettings);
+  latestCraftSettingsRef.current = craftSettings;
 
   const flushWorkspaceAutoSaveNow = (
     snapshotOverride: StudioWorkspaceSnapshot,
@@ -596,17 +599,18 @@ export function App(): React.ReactElement {
     nextFlowMode?: FlowGenerationMode;
     kind?: CraftHistoryEntryKind;
   }) => {
-    const resolvedProjectId = params.nextActiveProjectId ?? activeProject.projectId;
+    const latestSnap = latestWorkspaceRef.current;
+    const resolvedProjectId = params.nextActiveProjectId ?? latestSnap.activeProjectId;
     const resolvedProj =
       params.nextProjects.find((p) => p.projectId === resolvedProjectId) ?? params.nextProjects[0];
     const resolvedScene = Math.max(
       1,
       Math.min(
         resolvedProj?.scenes.length ?? 1,
-        params.nextSceneNumber ?? clampedSelectedSceneNumber,
+        params.nextSceneNumber ?? latestSnap.selectedSceneNumber,
       ),
     );
-    const resolvedFlowMode = params.nextFlowMode ?? flowMode;
+    const resolvedFlowMode = params.nextFlowMode ?? latestSnap.flowMode;
 
     setProjects(params.nextProjects);
     if (params.nextActiveProjectId !== undefined) {
@@ -643,11 +647,13 @@ export function App(): React.ReactElement {
   const updateActiveProject = (
     actionLabel: string,
     updater: (current: ProjectPack) => ProjectPack,
-    extra?: { nextSceneNumber?: number },
+    extra?: { nextSceneNumber?: number; targetProjectId?: string },
   ) => {
+    const latest = latestWorkspaceRef.current;
+    const targetProjectId = extra?.targetProjectId ?? latest.activeProjectId;
     const nowIso = new Date().toISOString();
-    const nextProjects = projects.map((p) =>
-      p.projectId === activeProject.projectId ? { ...updater(p), updatedAtIso: nowIso } : p,
+    const nextProjects = latest.projects.map((p) =>
+      p.projectId === targetProjectId ? { ...updater(p), updatedAtIso: nowIso } : p,
     );
     commitWorkspaceMutation({
       nextProjects,
@@ -1088,10 +1094,12 @@ export function App(): React.ReactElement {
     );
   };
 
-  const handleLinkPlatesFolder = async (fileList: FileList | null) => {
+  const handleLinkPlatesFolder = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
+    const filesSnapshot = Array.from(fileList);
+    const targetProject = activeProject;
     try {
-      const result = await ingestLinkedPlatesFromFileList(fileList, activeProject);
+      const result = await ingestLinkedPlatesFromFileList(filesSnapshot, targetProject);
       if (result.linkedRecords.length === 0) {
         setStudioStatusBanner(result.statusMessage);
         return;
@@ -1109,6 +1117,7 @@ export function App(): React.ReactElement {
             linkedPlatesById: nextLinked,
           };
         },
+        { targetProjectId: targetProject.projectId },
       );
       setStudioStatusBanner(result.statusMessage);
     } catch (err) {
@@ -1216,16 +1225,19 @@ export function App(): React.ReactElement {
       return;
     }
 
+    const targetProject = activeProject;
+    const targetSceneNumber = clampedSelectedSceneNumber;
+    const targetSceneCode = activeScenePackage.sceneCode;
     try {
       const { plateRecord, manualLink } = await ingestSingleFileForSlotLink(
         validImage,
-        activeProject,
-        clampedSelectedSceneNumber,
+        targetProject,
+        targetSceneNumber,
       );
       setBlobCacheVersion((v) => v + 1);
       updateActiveProject(
         `Dropped ${manualLink.humanDisplayBadge} onto ${
-          scope === 'scene' ? `${activeScenePackage.sceneCode} Slot ${slotNumber}` : `${shotId} Slot ${slotNumber}`
+          scope === 'scene' ? `${targetSceneCode} Slot ${slotNumber}` : `${shotId} Slot ${slotNumber}`
         }`,
         (proj) => {
           const nextLinked = {
@@ -1234,8 +1246,8 @@ export function App(): React.ReactElement {
           };
           if (scope === 'scene') {
             const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
-            nextSceneLinks[clampedSelectedSceneNumber] = {
-              ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}),
+            nextSceneLinks[targetSceneNumber] = {
+              ...(nextSceneLinks[targetSceneNumber] ?? {}),
               [slotNumber]: manualLink,
             };
             return {
@@ -1255,6 +1267,7 @@ export function App(): React.ReactElement {
             shotManualSlotLinksByShotId: nextShotLinks,
           };
         },
+        { targetProjectId: targetProject.projectId },
       );
       setStudioStatusBanner(`Linked ${manualLink.humanDisplayBadge} to Slot ${slotNumber}.`);
     } catch (err) {
@@ -1919,29 +1932,37 @@ export function App(): React.ReactElement {
 
   const handleExportFullBackup = async () => {
     const backupIso = new Date().toISOString();
-    const jsonText = await exportFullStudioBackupJson({
-      currentWorkspace: currentWorkspaceSnapshot,
-      preferences: {
-        pdfRenderScale: craftSettings.pdf_memory.pdfRenderScale,
-        sequentialLowMemoryPdfMode: craftSettings.pdf_memory.sequentialLowMemoryPdfMode,
-        lastFullBackupIso: backupIso,
-      },
-    });
-    const dateStamp = backupIso.slice(0, 10);
-    triggerBrowserDownload(
-      `Google_Flow_Studio_Full_Backup_${dateStamp}.json`,
-      jsonText,
-      'application/json;charset=utf-8',
-      hostFlags,
-    );
-    await handleUpdateCraftSettings({
-      ...craftSettings,
-      general_ui: {
-        ...craftSettings.general_ui,
-        lastFullBackupIso: backupIso,
-      },
-    });
-    setStudioStatusBanner('Exported portable Full Studio Backup (.json).');
+    const initialSettings = latestCraftSettingsRef.current;
+    try {
+      const jsonText = await exportFullStudioBackupJson({
+        currentWorkspace: latestWorkspaceRef.current,
+        preferences: {
+          pdfRenderScale: initialSettings.pdf_memory.pdfRenderScale,
+          sequentialLowMemoryPdfMode: initialSettings.pdf_memory.sequentialLowMemoryPdfMode,
+          lastFullBackupIso: backupIso,
+        },
+      });
+      const dateStamp = backupIso.slice(0, 10);
+      triggerBrowserDownload(
+        `Google_Flow_Studio_Full_Backup_${dateStamp}.json`,
+        jsonText,
+        'application/json;charset=utf-8',
+        hostFlags,
+      );
+      const latestSettings = latestCraftSettingsRef.current;
+      await handleUpdateCraftSettings({
+        ...latestSettings,
+        general_ui: {
+          ...latestSettings.general_ui,
+          lastFullBackupIso: backupIso,
+        },
+      });
+      setStudioStatusBanner('Exported portable Full Studio Backup (.json).');
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : 'Unable to export Full Studio Backup (.json).',
+      );
+    }
   };
 
   const handleImportBackupOrPackJson = async (rawJson: string, filename: string) => {
@@ -2210,124 +2231,181 @@ export function App(): React.ReactElement {
     }
   };
 
+  const activeCraftModalId: CraftUiInspectSnapshot['activeModal'] = isBackstageOpen
+    ? 'backstage'
+    : isHistoryDrawerOpen
+      ? 'history_drawer'
+      : isActionsPaletteOpen
+        ? 'actions_palette'
+        : isSettingsModalOpen
+          ? 'settings'
+          : isHelpModalOpen
+            ? 'help'
+            : projectModalState.isOpen
+              ? projectModalState.tab === 'COMMIT_DIFF'
+                ? 'commit_script'
+                : 'new_project'
+              : isSaveSlotsModalOpen
+                ? 'save_slots'
+                : isAddShotModalOpen
+                  ? 'add_shot'
+                  : refPromptModalState.isOpen
+                    ? 'ref_sheet_prompt'
+                    : isFountainModalOpen
+                      ? 'fountain_scene'
+                      : isStressTestModalOpen
+                        ? 'stress_test_audit'
+                        : isFlowWorkspaceModalOpen
+                          ? 'flow_workspace_setup'
+                          : 'none';
+
+  const latestKeyboardHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  latestKeyboardHandlerRef.current = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && anyModalOpen) {
+      e.preventDefault();
+      closeAllStudioModals();
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    const isEditableTarget = Boolean(
+      tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable,
+    );
+
+    const matchedCmd = matchKeyboardEventToCraftCommand(e, {
+      isNativeDesktopHost,
+      isEditableTarget,
+    });
+    if (!matchedCmd) return;
+
+    const isGlobalModalChord =
+      matchedCmd === 'app.actionsPalette' ||
+      matchedCmd === 'app.settings' ||
+      matchedCmd === 'app.help' ||
+      matchedCmd === 'file.saveSlots' ||
+      (isHistoryDrawerOpen && (matchedCmd === 'edit.undo' || matchedCmd === 'edit.redo'));
+
+    if (anyModalOpen && !isGlobalModalChord) return;
+
+    e.preventDefault();
+    executeCraftCommand(matchedCmd);
+  };
+
   // Global `craft-keymap` keyboard listener (`Mod+K`, `Mod+,`, `Mod+S`, `Mod+Z`, `Mod+Shift+Z`, `F1`, `[`, `]`, `/`, `Alt+*`, `Escape`)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && anyModalOpen) {
-        e.preventDefault();
-        closeAllStudioModals();
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      const isEditableTarget = Boolean(
-        tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable,
-      );
-
-      const matchedCmd = matchKeyboardEventToCraftCommand(e, {
-        isNativeDesktopHost,
-        isEditableTarget,
-      });
-      if (!matchedCmd) return;
-
-      const isGlobalModalChord =
-        matchedCmd === 'app.actionsPalette' ||
-        matchedCmd === 'app.settings' ||
-        matchedCmd === 'app.help' ||
-        matchedCmd === 'file.saveSlots' ||
-        (isHistoryDrawerOpen &&
-          (matchedCmd === 'edit.undo' || matchedCmd === 'edit.redo'));
-
-      if (anyModalOpen && !isGlobalModalChord) return;
-
-      e.preventDefault();
-      executeCraftCommand(matchedCmd);
-    };
+    const onKeyDown = (e: KeyboardEvent) => latestKeyboardHandlerRef.current(e);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const latestWebApiDispatchRef = useRef({
+    onExecuteCommand: executeCraftCommand,
+    getDocInspect: (): CraftDocInspectSnapshot => ({
+      appId: 'google-flow-feature-film-studio',
+      version: '2.2.0',
+      projectId: activeProject.projectId,
+      projectTitle: activeProject.projectTitle,
+      isBuiltInGoldStandard: Boolean(activeProject.isBuiltInGoldStandard),
+      totalScenes: activeProject.scenes.length,
+      selectedSceneNumber: clampedSelectedSceneNumber,
+      selectedSceneCode: activeScenePackage.sceneCode,
+      selectedSceneSlugline: activeScenePackage.slugline,
+      selectedSceneCuts: activeScenePackage.totalCuts,
+      totalFilmCuts: globalSummary.totalFilmCuts,
+      flowMode,
+      customBubblePresetsCount: activeProject.customBubblePresets?.length ?? 0,
+      activeSceneSafety: {
+        isDisciplined: activeSceneSafetyAudit.violations.length === 0,
+        violationCount: activeSceneSafetyAudit.violations.length,
+        blockerCount: activeSceneSafetyAudit.violations.filter((v) => v.severity === 'blocker')
+          .length,
+      },
+    }),
+    getUiInspect: (): CraftUiInspectSnapshot => ({
+      chromeMode: hostFlags.chromeMode,
+      hostMode: hostFlags.hostMode,
+      portableMode: craftLoadReport.portableMode || hostFlags.portableFlag,
+      backstageOpen: isBackstageOpen,
+      actionsPaletteOpen: isActionsPaletteOpen,
+      activeModal: activeCraftModalId,
+      settingsLoadStatus: craftLoadReport.status,
+    }),
+    getHistoryInspect: () => ({
+      cursorIndex: historyJournal.cursorIndex,
+      totalEntries: historyJournal.entries.length,
+      canUndo: canUndoHistory(historyJournal),
+      canRedo: canRedoHistory(historyJournal),
+      entries: historyJournal.entries.map((entry, index) => ({
+        index,
+        entryId: entry.entryId,
+        kind: entry.kind,
+        actionLabel: entry.actionLabel,
+        projectTitle: entry.projectTitle,
+        sceneCode: entry.sceneCode,
+        createdAtIso: entry.createdAtIso,
+      })),
+    }),
   });
+  latestWebApiDispatchRef.current = {
+    onExecuteCommand: executeCraftCommand,
+    getDocInspect: () => ({
+      appId: 'google-flow-feature-film-studio',
+      version: '2.2.0',
+      projectId: activeProject.projectId,
+      projectTitle: activeProject.projectTitle,
+      isBuiltInGoldStandard: Boolean(activeProject.isBuiltInGoldStandard),
+      totalScenes: activeProject.scenes.length,
+      selectedSceneNumber: clampedSelectedSceneNumber,
+      selectedSceneCode: activeScenePackage.sceneCode,
+      selectedSceneSlugline: activeScenePackage.slugline,
+      selectedSceneCuts: activeScenePackage.totalCuts,
+      totalFilmCuts: globalSummary.totalFilmCuts,
+      flowMode,
+      customBubblePresetsCount: activeProject.customBubblePresets?.length ?? 0,
+      activeSceneSafety: {
+        isDisciplined: activeSceneSafetyAudit.violations.length === 0,
+        violationCount: activeSceneSafetyAudit.violations.length,
+        blockerCount: activeSceneSafetyAudit.violations.filter((v) => v.severity === 'blocker')
+          .length,
+      },
+    }),
+    getUiInspect: () => ({
+      chromeMode: hostFlags.chromeMode,
+      hostMode: hostFlags.hostMode,
+      portableMode: craftLoadReport.portableMode || hostFlags.portableFlag,
+      backstageOpen: isBackstageOpen,
+      actionsPaletteOpen: isActionsPaletteOpen,
+      activeModal: activeCraftModalId,
+      settingsLoadStatus: craftLoadReport.status,
+    }),
+    getHistoryInspect: () => ({
+      cursorIndex: historyJournal.cursorIndex,
+      totalEntries: historyJournal.entries.length,
+      canUndo: canUndoHistory(historyJournal),
+      canRedo: canRedoHistory(historyJournal),
+      entries: historyJournal.entries.map((entry, index) => ({
+        index,
+        entryId: entry.entryId,
+        kind: entry.kind,
+        actionLabel: entry.actionLabel,
+        projectTitle: entry.projectTitle,
+        sceneCode: entry.sceneCode,
+        createdAtIso: entry.createdAtIso,
+      })),
+    }),
+  };
 
-  // Mount `window.flowcraft` (`craft-web-api` / `craft-web-host` JSON & `?host=parent` bridge)
+  // Mount `window.flowcraft` once per hostFlags (`craft-web-api` / `craft-web-host` JSON & `?host=parent` bridge)
   useEffect(() => {
-    const activeModal: CraftUiInspectSnapshot['activeModal'] = isBackstageOpen
-      ? 'backstage'
-      : isHistoryDrawerOpen
-        ? 'history_drawer'
-        : isActionsPaletteOpen
-          ? 'actions_palette'
-          : isSettingsModalOpen
-            ? 'settings'
-            : isHelpModalOpen
-              ? 'help'
-              : projectModalState.isOpen
-                ? projectModalState.tab === 'COMMIT_DIFF'
-                  ? 'commit_script'
-                  : 'new_project'
-                : isSaveSlotsModalOpen
-                  ? 'save_slots'
-                  : isAddShotModalOpen
-                    ? 'add_shot'
-                    : refPromptModalState.isOpen
-                      ? 'ref_sheet_prompt'
-                      : isFountainModalOpen
-                        ? 'fountain_scene'
-                        : isStressTestModalOpen
-                          ? 'stress_test_audit'
-                          : isFlowWorkspaceModalOpen
-                            ? 'flow_workspace_setup'
-                            : 'none';
-
     return mountFlowCraftWebApiOnWindow({
       hostFlags,
       onExecuteCommand: (cmdId, args) => {
-        executeCraftCommand(cmdId, args);
+        latestWebApiDispatchRef.current.onExecuteCommand(cmdId, args);
       },
-      getDocInspect: () => ({
-        appId: 'google-flow-feature-film-studio',
-        version: '2.2.0',
-        projectId: activeProject.projectId,
-        projectTitle: activeProject.projectTitle,
-        isBuiltInGoldStandard: Boolean(activeProject.isBuiltInGoldStandard),
-        totalScenes: activeProject.scenes.length,
-        selectedSceneNumber: clampedSelectedSceneNumber,
-        selectedSceneCode: activeScenePackage.sceneCode,
-        selectedSceneSlugline: activeScenePackage.slugline,
-        selectedSceneCuts: activeScenePackage.totalCuts,
-        totalFilmCuts: globalSummary.totalFilmCuts,
-        flowMode,
-        customBubblePresetsCount: activeProject.customBubblePresets?.length ?? 0,
-        activeSceneSafety: {
-          isDisciplined: activeSceneSafetyAudit.violations.length === 0,
-          violationCount: activeSceneSafetyAudit.violations.length,
-          blockerCount: activeSceneSafetyAudit.violations.filter((v) => v.severity === 'blocker')
-            .length,
-        },
-      }),
-      getUiInspect: () => ({
-        chromeMode: hostFlags.chromeMode,
-        hostMode: hostFlags.hostMode,
-        portableMode: craftLoadReport.portableMode || hostFlags.portableFlag,
-        backstageOpen: isBackstageOpen,
-        actionsPaletteOpen: isActionsPaletteOpen,
-        activeModal,
-        settingsLoadStatus: craftLoadReport.status,
-      }),
-      getHistoryInspect: () => ({
-        cursorIndex: historyJournal.cursorIndex,
-        totalEntries: historyJournal.entries.length,
-        canUndo: canUndoHistory(historyJournal),
-        canRedo: canRedoHistory(historyJournal),
-        entries: historyJournal.entries.map((entry, index) => ({
-          index,
-          entryId: entry.entryId,
-          kind: entry.kind,
-          actionLabel: entry.actionLabel,
-          projectTitle: entry.projectTitle,
-          sceneCode: entry.sceneCode,
-          createdAtIso: entry.createdAtIso,
-        })),
-      }),
+      getDocInspect: () => latestWebApiDispatchRef.current.getDocInspect(),
+      getUiInspect: () => latestWebApiDispatchRef.current.getUiInspect(),
+      getHistoryInspect: () => latestWebApiDispatchRef.current.getHistoryInspect(),
       onPrepareQuit: async () => {
         stampSyncCleanExitBeacon(sessionIdRef.current);
         await Promise.all([
@@ -2342,7 +2420,7 @@ export function App(): React.ReactElement {
         ]);
       },
     });
-  });
+  }, [hostFlags]);
 
   const activeFountainNotice = fountainNoticeByScene[clampedSelectedSceneNumber] ?? null;
   const hasActiveDirectorOverride = Boolean(
@@ -2364,7 +2442,7 @@ export function App(): React.ReactElement {
     });
   };
 
-  const handleIngestFilesFromSidebar = async (fileList: FileList | null) => {
+  const handleIngestFilesFromSidebar = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
     const allFiles = Array.from(fileList);
     const pdfDropped = allFiles.some(
@@ -2377,22 +2455,26 @@ export function App(): React.ReactElement {
       setStudioStatusBanner(FLOW_PDF_REJECTION_TOAST);
       return;
     }
+    const targetProject = activeProject;
+    const targetSceneNumber = clampedSelectedSceneNumber;
+    const targetSceneCode = activeScenePackage.sceneCode;
+    const currentSettings = latestCraftSettingsRef.current;
     try {
       const summary = await ingestSingleOrBatchIngredients({
         files: imageFiles,
-        project: activeProject,
-        activeSceneNumber: clampedSelectedSceneNumber,
-        renderScale: craftSettings.pdf_memory.pdfRenderScale,
-        allowAiModels: craftSettings.ai_flags.aiModelsEnabled,
+        project: targetProject,
+        activeSceneNumber: targetSceneNumber,
+        renderScale: currentSettings.pdf_memory.pdfRenderScale,
+        allowAiModels: currentSettings.ai_flags.aiModelsEnabled,
       });
       setBlobCacheVersion((v) => v + 1);
       if (summary.ingestedCount > 0) {
-        const nextProjects = projects.map((p) =>
+        const nextProjects = latestWorkspaceRef.current.projects.map((p) =>
           p.projectId === summary.updatedProject.projectId ? summary.updatedProject : p,
         );
         commitWorkspaceMutation({
           nextProjects,
-          actionLabel: `Ingested Reference Plates (${activeScenePackage.sceneCode})`,
+          actionLabel: `Ingested Reference Plates (${targetSceneCode})`,
         });
       }
       setStudioStatusBanner(
@@ -2450,9 +2532,11 @@ export function App(): React.ReactElement {
         multiple
         className="sr-only"
         onChange={(e) => {
-          const files = e.target.files;
-          void handleIngestFilesFromSidebar(files);
+          const picked = Array.from(e.target.files ?? []);
           e.target.value = '';
+          if (picked.length > 0) {
+            void handleIngestFilesFromSidebar(picked);
+          }
         }}
       />
 
@@ -2514,6 +2598,7 @@ export function App(): React.ReactElement {
             totalCompletedAcrossFilm={totalCompletedAcrossFilm}
             historyJournal={historyJournal}
             blobCacheVersion={blobCacheVersion}
+            masterThumbUrlsByKey={masterThumbUrlsByKey}
             onChangeTab={(tab) => setActiveRailTab(tab)}
             onToggleCollapse={() => setIsSidebarCollapsed((c) => !c)}
             onSelectScene={(num) => {

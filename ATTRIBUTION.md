@@ -6,11 +6,11 @@
 
 ## `storytold/craft-libs` & `storytold/artcraft` (ArtCraft / Craft Apps Ecosystem)
 
-- **Upstream Repository**: <https://github.com/storytold/craft-libs> (pinned to `512b54355cd1418f4e8c56a3fbd7483c3c274bf3`)
+- **Upstream Repository**: <https://github.com/storytold/craft-libs> (pinned to `3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f`)
 - **Copyright**: `Copyright (c) 2026 ArtCraft Team and the craft-libs contributors`
 - **License**: Dual-licensed under `MIT OR Apache-2.0` (`edition = "2024"`, `rust-version = "1.95"`)
 - **Integration Summary**:
-  - **Native Desktop Host (`desktop/`)**: Compiled on GitHub Actions cloud runners (`.github/workflows/release-desktop.yml`) for Windows (`.exe` / `.msi`), macOS (`arm64` + `x64` `.app` / `.dmg`), and Linux (`.AppImage` / `.deb`) against the 13 verified Rust workspace crates: `craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-mesh`, `craft-platform`, `craft-quit` (`features = ["menu"]`), `craft-settings`, `craft-timeline` (`default-features = false, features = ["xml", "otio"]`), `craft-update`, `craft-web-api`, and `craft-web-host`.
+  - **Native Desktop Host (`desktop/`)**: Compiled on GitHub Actions cloud runners (`.github/workflows/release-desktop.yml`) for Windows (`.exe` / `.msi`), macOS (`arm64` + `x64` `.app` / `.dmg`), and Linux (`.AppImage` / `.deb`) against the 13 verified Rust workspace crates: `craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-mesh`, `craft-platform`, `craft-quit`, `craft-settings`, `craft-timeline` (`default-features = false, features = ["xml", "otio"]`), `craft-update`, `craft-web-api`, and `craft-web-host`.
   - **Browser / Google AI Studio Shell (`src/craft/` + `src/lib/editorialInterchange.ts`)**: Implements the matching `craft-web-api` / `craft-web-host` JSON bridge (`window.flowcraft` / `window.flowStudio` exposing `{ request, execute, commands, docInspect, uiInspect }`, `?host=parent`, and `?chrome=none|notitlebar|nofiletab`), `craft-ai-core` single optional AI gateway (`src/craft/craftAiCore.ts`), `52`-command dotted action registry with web-safe chord filtering, single `38px` ArtCraft top menu bar (`File · Edit · Scene · Ingredients · Export · View · Help`), collapsible `craft-ui-panels` tool rail, Craft Backstage, `craft-settings` atomic `.bak` recovery, and rational-time `24/1` fps editorial interchange (`SC<NNN>_SH<NN>.mp4`) across Adobe (`xmeml`/EDL/ALE), Apple (`FCPXML` v1.10), and ArtCraft/FilmCraft (`.otio`).
 
 ---

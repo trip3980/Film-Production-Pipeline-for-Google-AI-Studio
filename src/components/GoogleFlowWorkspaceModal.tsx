@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -49,6 +49,15 @@ export const GoogleFlowWorkspaceModal: React.FC<GoogleFlowWorkspaceModalProps> =
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [onlyActiveSceneFiles, setOnlyActiveSceneFiles] = useState<boolean>(false);
   const [characterSearch, setCharacterSearch] = useState<string>('');
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
@@ -73,9 +82,13 @@ export const GoogleFlowWorkspaceModal: React.FC<GoogleFlowWorkspaceModalProps> =
 
   const handleCopy = async (id: string, text: string) => {
     const ok = await copyTextSafe(text);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
     if (ok) {
       setCopiedId(id);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedId((cur) => (cur === id ? null : cur));
       }, 1600);
     }

@@ -10,7 +10,7 @@ import { buildFlowMasterId } from '../services/flowMasterSheetEngine';
 import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
 import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
 import type { StudioPromptMode } from '../types/promptBubbles';
-import { copyTextSafe } from '../utils/exportSafe';
+import { copyTextSafe, parseJsonSafe } from '../utils/exportSafe';
 import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
 
 export interface FlowShotCardProps {
@@ -185,8 +185,8 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     const serializedManualLink = e.dataTransfer.getData('application/x-flow-manual-link');
     if (serializedManualLink) {
       try {
-        const parsed = JSON.parse(serializedManualLink) as ManualSlotPlateLink;
-        if (parsed && parsed.handle && parsed.humanDisplayBadge) {
+        const parsed = parseJsonSafe<ManualSlotPlateLink>(serializedManualLink);
+        if (parsed && typeof parsed.handle === 'string' && typeof parsed.humanDisplayBadge === 'string') {
           onLinkSlotPlate(shot.shotId, slotNumber, parsed, 'shot');
           return;
         }

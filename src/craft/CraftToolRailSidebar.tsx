@@ -28,6 +28,7 @@ export interface CraftToolRailSidebarProps {
   totalCompletedAcrossFilm: number;
   historyJournal: CraftHistoryJournalState;
   blobCacheVersion: number;
+  masterThumbUrlsByKey?: ReadonlyMap<string, string>;
   onChangeTab: (tab: CraftToolRailTab) => void;
   onToggleCollapse: () => void;
   onSelectScene: (sceneNumber: number) => void;
@@ -35,8 +36,8 @@ export interface CraftToolRailSidebarProps {
   onJumpToHistoryIndex: (index: number) => void;
   onUndo: () => void;
   onRedo: () => void;
-  onIngestFiles: (files: FileList | null) => void;
-  onLinkPlatesFolder: (files: FileList | null) => void;
+  onIngestFiles: (files: FileList | readonly File[] | null) => void;
+  onLinkPlatesFolder: (files: FileList | readonly File[] | null) => void;
   onExecuteCommand: (commandId: CraftCommandId) => void;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
@@ -52,6 +53,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   selectedSceneNumber,
   activeScenePackage,
   blobCacheVersion,
+  masterThumbUrlsByKey,
   onChangeTab,
   onSelectScene,
   onIngestFiles,
@@ -71,6 +73,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           project={activeProject}
           activeScenePackage={activeScenePackage}
           blobCacheVersion={blobCacheVersion}
+          masterThumbUrlsByKey={masterThumbUrlsByKey}
           onIngestFiles={onIngestFiles}
           onLinkPlatesFolder={onLinkPlatesFolder}
           onOpenMasterStitcher={onOpenMasterStitcher}

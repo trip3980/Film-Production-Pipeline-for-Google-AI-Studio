@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -55,7 +55,7 @@ import type {
 import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
 import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
-import { copyTextSafe } from '../utils/exportSafe';
+import { copyTextSafe, parseJsonSafe } from '../utils/exportSafe';
 
 export interface SelectedShotInspectorProps {
   isOpen: boolean;
@@ -203,6 +203,15 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     slotNumber: 1 | 2 | 3;
     rect: DOMRect;
   } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeAutoOrCustomPrompt = useMemo(() => {
     if (!shot) return '';
@@ -262,9 +271,13 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
   const handleCopy = async (key: string, text: string) => {
     const ok = await copyTextSafe(text);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
     if (ok) {
       setCopiedKey(key);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedKey((cur) => (cur === key ? null : cur));
       }, 1500);
     }
@@ -288,8 +301,8 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     const serializedManualLink = e.dataTransfer.getData('application/x-flow-manual-link');
     if (serializedManualLink) {
       try {
-        const parsed = JSON.parse(serializedManualLink) as ManualSlotPlateLink;
-        if (parsed && parsed.handle && parsed.humanDisplayBadge) {
+        const parsed = parseJsonSafe<ManualSlotPlateLink>(serializedManualLink);
+        if (parsed && typeof parsed.handle === 'string' && typeof parsed.humanDisplayBadge === 'string') {
           onLinkSlotPlate(shot.shotId, slotNumber, parsed, 'shot');
           return;
         }

@@ -198,7 +198,7 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
 
   const tallStripPlate = plates.find((p) => p.isTallStrip) ?? null;
 
-  const handleFilesSelected = async (fileList: FileList | null) => {
+  const handleFilesSelected = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
     const incoming = Array.from(fileList);
     const hasPdf = incoming.some(
@@ -364,13 +364,20 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
 
   const handleDownloadMaster = () => {
     if (!stitchedResultMeta) return;
-    void stitchedResultMeta.blob.arrayBuffer().then((buf) => {
-      downloadBlobSafe({
-        filename: stitchedResultMeta.record.masterFilename,
-        content: new Uint8Array(buf),
-        mimeType: stitchedResultMeta.record.mimeType,
+    void stitchedResultMeta.blob
+      .arrayBuffer()
+      .then((buf) => {
+        downloadBlobSafe({
+          filename: stitchedResultMeta.record.masterFilename,
+          content: new Uint8Array(buf),
+          mimeType: stitchedResultMeta.record.mimeType,
+        });
+      })
+      .catch((err) => {
+        setErrorBanner(
+          err instanceof Error ? err.message : 'Unable to read stitched PNG from memory.',
+        );
       });
-    });
   };
 
   return (
@@ -540,8 +547,11 @@ export const FlowMasterStitcherModal: React.FC<FlowMasterStitcherModalProps> = (
               multiple
               className="sr-only"
               onChange={(e) => {
-                void handleFilesSelected(e.target.files);
+                const picked = Array.from(e.target.files ?? []);
                 e.target.value = '';
+                if (picked.length > 0) {
+                  void handleFilesSelected(picked);
+                }
               }}
             />
             <p className="text-xs text-slate-300">

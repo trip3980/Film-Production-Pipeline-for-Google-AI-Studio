@@ -11,10 +11,7 @@ import {
   Layers,
 } from 'lucide-react';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
-import {
-  type StoredIngredientBlobRecord,
-  getDefaultIngredientBlobDriver,
-} from '../lib/studioSettingsStore';
+import { getDefaultIngredientBlobDriver } from '../lib/studioSettingsStore';
 import {
   FLOW_PDF_REJECTION_TOAST,
   FLOW_TALL_STRIP_BANNER_MESSAGE,
@@ -43,8 +40,9 @@ export interface ReferencePlatesSidebarPanelProps {
   project: ProjectPack;
   activeScenePackage: CompiledSceneFlowPackage;
   blobCacheVersion: number;
-  onIngestFiles: (files: FileList | null) => void;
-  onLinkPlatesFolder: (files: FileList | null) => void;
+  masterThumbUrlsByKey?: ReadonlyMap<string, string>;
+  onIngestFiles: (files: FileList | readonly File[] | null) => void;
+  onLinkPlatesFolder: (files: FileList | readonly File[] | null) => void;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
@@ -92,6 +90,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   project,
   activeScenePackage,
   blobCacheVersion,
+  masterThumbUrlsByKey,
   onIngestFiles,
   onLinkPlatesFolder,
   onOpenMasterStitcher,
@@ -100,10 +99,9 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
 }) => {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
-  const [blobByKey, setBlobByKey] = useState<Map<string, StoredIngredientBlobRecord>>(
-    () => new Map(),
-  );
-  const [thumbUrls, setThumbUrls] = useState<Map<string, string>>(() => new Map());
+  const copyTimerRef = useRef<number | null>(null);
+  const [cachedAssetKeys, setCachedAssetKeys] = useState<Set<string>>(() => new Set());
+  const [localThumbUrls, setLocalThumbUrls] = useState<Map<string, string>>(() => new Map());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [tallStripCandidate, setTallStripCandidate] = useState<{
@@ -122,20 +120,29 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   });
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const urlsToRevoke: string[] = [];
 
-    const loadBlobs = async () => {
+    const loadBlobIndex = async () => {
       try {
         const driver = getDefaultIngredientBlobDriver();
         const records = await driver.listProjectBlobs(project.projectId);
         if (cancelled) return;
-        const nextMap = new Map<string, StoredIngredientBlobRecord>();
+        const nextKeys = new Set<string>();
         const nextUrls = new Map<string, string>();
         for (const rec of records) {
-          nextMap.set(rec.assetId, rec);
-          nextMap.set(rec.handle, rec);
-          if (typeof URL !== 'undefined' && rec.blob) {
+          nextKeys.add(rec.assetId);
+          nextKeys.add(rec.handle);
+          // Reuse parent ObjectURL map whenever provided so large 4K blobs aren't duplicated
+          if (!masterThumbUrlsByKey && typeof URL !== 'undefined' && rec.blob) {
             const url = URL.createObjectURL(rec.blob);
             urlsToRevoke.push(url);
             nextUrls.set(rec.assetId, url);
@@ -144,24 +151,26 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             }
           }
         }
-        setBlobByKey(nextMap);
-        setThumbUrls(nextUrls);
+        setCachedAssetKeys(nextKeys);
+        setLocalThumbUrls(nextUrls);
       } catch {
         if (!cancelled) {
-          setBlobByKey(new Map());
-          setThumbUrls(new Map());
+          setCachedAssetKeys(new Set());
+          setLocalThumbUrls(new Map());
         }
       }
     };
 
-    void loadBlobs();
+    void loadBlobIndex();
     return () => {
       cancelled = true;
       for (const u of urlsToRevoke) {
         URL.revokeObjectURL(u);
       }
     };
-  }, [project.projectId, blobCacheVersion]);
+  }, [project.projectId, blobCacheVersion, masterThumbUrlsByKey]);
+
+  const effectiveThumbUrls = masterThumbUrlsByKey ?? localThumbUrls;
 
   const linkedFolderStats = useMemo(() => {
     const records: LinkedReferencePlateRecord[] = Object.values(project.linkedPlatesById ?? {});
@@ -251,7 +260,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       characterAngles.push({
         handle: c.handle,
         label: badge.humanDisplayBadge,
-        isCached: blobByKey.has(c.handle),
+        isCached: cachedAssetKeys.has(c.handle) || effectiveThumbUrls.has(c.handle),
       });
     }
 
@@ -336,7 +345,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       targetAngles.push({
         handle: entry.handle,
         label: prettifySlugLabelIfNeeded(entry.label),
-        isCached: blobByKey.has(entry.handle),
+        isCached: cachedAssetKeys.has(entry.handle) || effectiveThumbUrls.has(entry.handle),
       });
     }
 
@@ -355,20 +364,25 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     project.flowMasterSheetsById,
     activeSceneHandleSet,
     activeSceneClock,
-    blobByKey,
+    cachedAssetKeys,
+    effectiveThumbUrls,
   ]);
 
   const handleCopyText = async (key: string, value: string) => {
     const ok = await copyTextSafe(value);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
     if (ok) {
       setCopiedKey(key);
-      window.setTimeout(() => {
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopiedKey((cur) => (cur === key ? null : cur));
       }, 1300);
     }
   };
 
-  const handleFilesReceived = async (fileList: FileList | null) => {
+  const handleFilesReceived = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     const hasPdf = files.some(
@@ -403,9 +417,9 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     }
 
     if (validImages.length >= 2) {
-      onLinkPlatesFolder(fileList);
-    } else {
-      onIngestFiles(fileList);
+      onLinkPlatesFolder(validImages);
+    } else if (validImages.length > 0) {
+      onIngestFiles(validImages);
     }
   };
 
@@ -459,34 +473,52 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         blob: repacked.blob,
       });
       setTallStripCandidate(null);
+      setPdfNotice(null);
       onMasterSheetSaved(
         record,
         `Repacked tall vertical strip into 3840×2160 16:9 Pure-Artwork Master ${repacked.masterFilename}.`,
       );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to repack tall vertical strip into 16:9 PNG.';
+      setPdfNotice(message);
+      onRejectPdfUpload(message);
     } finally {
       setIsRepacking(false);
     }
   };
 
-  const handleDownloadStitchedMaster = (entry: MasterEntryDisplay) => {
+  const handleDownloadStitchedMaster = async (entry: MasterEntryDisplay) => {
     const assetKey = `${project.projectId}::MASTER::${entry.masterId}`;
-    const stored = blobByKey.get(assetKey);
-    if (!stored) {
+    if (!cachedAssetKeys.has(assetKey)) {
       onOpenMasterStitcher(entry.handle, entry.lightingClock);
       return;
     }
-    void stored.blob.arrayBuffer().then((buf) => {
+    try {
+      const records = await getDefaultIngredientBlobDriver().listProjectBlobs(project.projectId);
+      const stored = records.find((r) => r.assetId === assetKey);
+      if (!stored) {
+        onOpenMasterStitcher(entry.handle, entry.lightingClock);
+        return;
+      }
+      const buf = await stored.blob.arrayBuffer();
       downloadBlobSafe({
         filename: entry.masterFilename,
         content: new Uint8Array(buf),
         mimeType: stored.mimeType || 'image/png',
       });
-    });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : `Unable to download ${entry.masterFilename}.`;
+      setPdfNotice(message);
+      onRejectPdfUpload(message);
+    }
   };
 
   const renderMasterRow = (entry: MasterEntryDisplay) => {
     const masterBlobKey = `${project.projectId}::MASTER::${entry.masterId}`;
-    const thumbUrl = thumbUrls.get(masterBlobKey) ?? thumbUrls.get(entry.handle) ?? null;
+    const thumbUrl =
+      effectiveThumbUrls.get(masterBlobKey) ?? effectiveThumbUrls.get(entry.handle) ?? null;
     const isCopied = copiedKey === entry.masterId;
     const dragManualLink: ManualSlotPlateLink = {
       handle: entry.handle,
@@ -551,7 +583,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
               {entry.stitchedRecord && (
                 <button
                   type="button"
-                  onClick={() => handleDownloadStitchedMaster(entry)}
+                  onClick={() => void handleDownloadStitchedMaster(entry)}
                   aria-label={`Download ${entry.humanDisplayBadge}`}
                   title={`Download ${entry.masterFilename}`}
                   className="text-emerald-300 hover:text-white shrink-0"
@@ -672,8 +704,11 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
         className="sr-only"
         onChange={(e) => {
-          onLinkPlatesFolder(e.target.files);
+          const picked = Array.from(e.target.files ?? []);
           e.target.value = '';
+          if (picked.length > 0) {
+            onLinkPlatesFolder(picked);
+          }
         }}
       />
       <input
@@ -683,8 +718,11 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         multiple
         className="sr-only"
         onChange={(e) => {
-          void handleFilesReceived(e.target.files);
+          const picked = Array.from(e.target.files ?? []);
           e.target.value = '';
+          if (picked.length > 0) {
+            void handleFilesReceived(picked);
+          }
         }}
       />
 
@@ -777,7 +815,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
           </div>
           <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
             {linkedFolderStats.records.map((plate) => {
-              const thumbUrl = thumbUrls.get(plate.assetId) ?? null;
+              const thumbUrl = effectiveThumbUrls.get(plate.assetId) ?? null;
               const matchesActiveScene = plate.sceneNumbers.includes(
                 activeScenePackage.sceneNumber,
               );

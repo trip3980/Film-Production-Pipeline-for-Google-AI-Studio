@@ -20,6 +20,7 @@ import {
   buildFlowMasterId,
   buildMasterSheetFilename,
   computeMasterGridCellRects,
+  computeTallVerticalStripBandRects,
   detectTallVerticalStrip,
   formatShortSceneLocation,
   parseSceneLightingClock,
@@ -259,5 +260,21 @@ describe('flowMasterSheetEngine — 16:9 Pure-Artwork Master PNG Engine & 135-Sc
     expect(sceneBrief.staticPdfCodeHalf).toBe(STATIC_SCENE_SHEET_PDF_CODE);
     expect(sceneBrief.dynamicPromptHalf).toContain('#FAF5E8');
     expect(sceneBrief.dynamicPromptHalf).toContain('Day and Night');
+  });
+
+  it('slices tall vertical strips sequentially down the Y axis across 4-band and 6-band repacks without repeating sy=0', () => {
+    const fourBands = computeTallVerticalStripBandRects(1000, 2000);
+    expect(fourBands).toHaveLength(4);
+    expect(fourBands.map((b) => b.sy)).toEqual([0, 500, 1000, 1500]);
+    expect(fourBands.reduce((sum, b) => sum + b.sh, 0)).toBe(2000);
+
+    const sixBands = computeTallVerticalStripBandRects(1000, 3005);
+    expect(sixBands).toHaveLength(6);
+    expect(sixBands[0].sy).toBe(0);
+    for (let i = 1; i < sixBands.length; i += 1) {
+      expect(sixBands[i].sy).toBe(sixBands[i - 1].sy + sixBands[i - 1].sh);
+    }
+    const last = sixBands[sixBands.length - 1];
+    expect(last.sy + last.sh).toBe(3005);
   });
 });

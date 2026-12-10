@@ -1583,6 +1583,35 @@ export async function stitchFlowMasterGrid16x9(params: {
 }
 
 /**
+ * Pure slice geometry for repacking a tall vertical composite strip (`height / width > 1.35`)
+ * into `4` or `6` horizontal crop bands without overlapping or repeating top bands.
+ */
+export function computeTallVerticalStripBandRects(
+  totalW: number,
+  totalH: number,
+  bandCount?: 4 | 6,
+): Array<{ sx: number; sy: number; sw: number; sh: number }> {
+  const safeW = Math.max(1, Math.round(totalW));
+  const safeH = Math.max(1, Math.round(totalH));
+  const ratio = safeH / safeW;
+  const bands: 4 | 6 = bandCount ?? (ratio > 2.4 ? 6 : 4);
+  const bandH = Math.max(1, Math.floor(safeH / bands));
+
+  const rects: Array<{ sx: number; sy: number; sw: number; sh: number }> = [];
+  for (let i = 0; i < bands; i += 1) {
+    const sy = Math.min(safeH - 1, i * bandH);
+    const sh = i === bands - 1 ? Math.max(1, safeH - sy) : Math.min(bandH, safeH - sy);
+    rects.push({
+      sx: 0,
+      sy,
+      sw: safeW,
+      sh,
+    });
+  }
+  return rects;
+}
+
+/**
  * Repacks a tall vertical strip (`height / width > 1.35`) horizontally into a crisp `3840 x 2160` (`16:9`)
  * `#FAF5E8` `2x2` or `3x2` Master `.png` so Google Flow never shrinks vertical details.
  */
@@ -1596,22 +1625,15 @@ export async function repackTallVerticalStripTo16x9Grid(params: {
   const img = await loadHtmlImageFromBlob(params.tallStripBlob);
   const totalW = Math.max(1, img.naturalWidth || img.width);
   const totalH = Math.max(1, img.naturalHeight || img.height);
-  const ratio = totalH / totalW;
-  const bands: 4 | 6 = params.bandCount ?? (ratio > 2.4 ? 6 : 4);
-  const bandH = Math.max(1, Math.floor(totalH / bands));
+  const bandRects = computeTallVerticalStripBandRects(totalW, totalH, params.bandCount);
 
-  const slices: DrawableSourceSlice[] = [];
-  for (let i = 0; i < bands; i += 1) {
-    const sy = i * bandH;
-    const sh = i === bands - 1 ? Math.max(1, totalH - sy) : bandH;
-    slices.push({
-      source: img,
-      sx: 0,
-      sy: 0,
-      sw: totalW,
-      sh,
-    });
-  }
+  const slices: DrawableSourceSlice[] = bandRects.map((rect) => ({
+    source: img,
+    sx: rect.sx,
+    sy: rect.sy,
+    sw: rect.sw,
+    sh: rect.sh,
+  }));
 
   return encodeMasterCanvasWithSizeGuard({
     slices,

@@ -219,6 +219,16 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialMode, initialTargetKey, project.projectId]);
 
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -456,9 +466,15 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
     text: string,
   ) => {
     const ok = await copyTextSafe(text);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
     if (ok) {
       setCopiedPart(part);
-      window.setTimeout(() => setCopiedPart(null), 2200);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedPart((cur) => (cur === part ? null : cur));
+      }, 2200);
     }
   };
 

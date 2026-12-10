@@ -17,20 +17,20 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # Upstream ArtCraft `storytold/craft-libs` Cargo workspace crates (Rust 1.95+, edition 2024, MIT OR Apache-2.0)
-# Pinned to one verified shared workspace commit (`512b54355cd1418f4e8c56a3fbd7483c3c274bf3`) so builds never drift across crates.
-craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-ai-core = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-flags = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3", features = ["menu"] }
-craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3", default-features = false, features = ["xml", "otio"] }
-craft-update = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
-craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "512b54355cd1418f4e8c56a3fbd7483c3c274bf3" }
+# Pinned to one verified shared workspace commit (`3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f`) so builds never drift across crates.
+craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-ai-core = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-flags = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-settings = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-timeline = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f", default-features = false, features = ["xml", "otio"] }
+craft-update = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-web-api = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-web-host = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

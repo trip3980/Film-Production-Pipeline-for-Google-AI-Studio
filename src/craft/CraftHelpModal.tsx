@@ -451,15 +451,16 @@ export const CraftHelpModal: React.FC<CraftHelpModalProps> = ({
                   <p className="text-slate-400">
                     Source: https://github.com/storytold/craft-libs · Dual-licensed under MIT OR
                     Apache-2.0. Provides the architectural contract and native Rust desktop host
-                    crates (<span className="font-mono">craft-timeline</span>,{' '}
-                    <span className="font-mono">craft-aaf</span>,{' '}
-                    <span className="font-mono">craft-settings</span>,{' '}
+                    crates (<span className="font-mono">craft-aaf</span>,{' '}
+                    <span className="font-mono">craft-ai-core</span>,{' '}
                     <span className="font-mono">craft-atomic</span>,{' '}
-                    <span className="font-mono">craft-menu</span>,{' '}
-                    <span className="font-mono">craft-keymap</span>,{' '}
                     <span className="font-mono">craft-dialogs</span>,{' '}
-                    <span className="font-mono">craft-quit</span>,{' '}
                     <span className="font-mono">craft-flags</span>,{' '}
+                    <span className="font-mono">craft-mesh</span>,{' '}
+                    <span className="font-mono">craft-platform</span>,{' '}
+                    <span className="font-mono">craft-quit</span>,{' '}
+                    <span className="font-mono">craft-settings</span>,{' '}
+                    <span className="font-mono">craft-timeline</span>,{' '}
                     <span className="font-mono">craft-update</span>,{' '}
                     <span className="font-mono">craft-web-api</span>,{' '}
                     <span className="font-mono">craft-web-host</span>).

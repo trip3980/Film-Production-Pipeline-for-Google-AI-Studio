@@ -822,7 +822,7 @@ export const CraftBackstage: React.FC<CraftBackstageProps> = ({
                 </p>
                 <p>
                   Pushing any version tag (<span className="font-mono text-slate-200">git tag v2.2.0 &amp;&amp; git push origin v2.2.0</span>) triggers{' '}
-                  <span className="font-mono text-slate-300">.github/workflows/build-desktop-releases.yml</span>{' '}
+                  <span className="font-mono text-slate-300">.github/workflows/release-desktop.yml</span>{' '}
                   to compile native Rust/Tauri binaries linked against{' '}
                   <span className="font-mono text-slate-300">storytold/craft-libs</span> for macOS (
                   <span className="font-mono">.dmg</span> &amp; <span className="font-mono">.app.zip</span>), Windows (

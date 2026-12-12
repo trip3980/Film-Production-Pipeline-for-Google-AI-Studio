@@ -120,6 +120,29 @@ export function downloadBlobSafe(options: DownloadBlobSafeOptions): string {
 }
 
 /**
+ * Convenience binary download helper supporting `(filename, bytes, mimeType)` or `(bytes, filename, mimeType)`.
+ */
+export function downloadBinaryBytes(
+  filenameOrBytes: string | Uint8Array,
+  bytesOrFilename: Uint8Array | string,
+  mimeType = 'application/octet-stream',
+): string {
+  const filename =
+    typeof filenameOrBytes === 'string'
+      ? filenameOrBytes
+      : typeof bytesOrFilename === 'string'
+        ? bytesOrFilename
+        : 'studio-export.bin';
+  const content =
+    filenameOrBytes instanceof Uint8Array
+      ? filenameOrBytes
+      : bytesOrFilename instanceof Uint8Array
+        ? bytesOrFilename
+        : new Uint8Array(0);
+  return downloadBlobSafe({ filename, content, mimeType });
+}
+
+/**
  * XML 1.0 character escaping that strips illegal control characters before entity-encoding.
  */
 export function escapeXml(raw: string): string {

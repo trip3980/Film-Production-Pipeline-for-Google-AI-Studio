@@ -2,24 +2,24 @@
   "schema": "craft-update-manifest-v1",
   "appId": "google-flow-feature-film-studio",
   "productName": "Google Flow Feature-Film Studio",
-  "version": "2.2.0",
-  "tag": "v2.2.0",
-  "publishedAt": "2026-12-08T00:00:00Z",
+  "version": "2.3.0",
+  "tag": "v2.3.0",
+  "publishedAt": "2026-12-11T00:00:00Z",
   "channel": "stable",
-  "notes": "Cross-Suite 24fps Editorial Interchange (Adobe Premiere XMEML/EDL/ALE + Apple Final Cut Pro FCPXML v1.10 + ArtCraft/FilmCraft OTIO via craft-timeline & craft-aaf), Photoshop-style Auto-Save & Undo/Redo History, Unexpected-Quit Crash Recovery (craft-quit + craft-atomic), Visual Scene Breakdown & @Ingredients Hub, Git-Diff LCS Screenplay Commits, and Portable Desktop Packaging for macOS, Windows, and Linux.",
+  "notes": "Carbon v2.3.0 ArtCraft-First Turnkey Showrunner Hub: ArtCraft & FilmCraft Native 24fps OTIO + Pure Video + Dry Vocal-Booth Dialogue Stems (Position #1 default alongside Premiere XMEML/EDL/ALE & Apple FCPXML v1.10), Interactive Three.js 3D Storyboard & Blueprint Stage, 1-Scene Frame-0 .zip Round-Trip & 48 Canonical 2-Shot Threshold Bridges, Ghibli & Urban/Road Environment Triage, and Native Rust craft-docpath + craft-mcp-server Desktop Host.",
   "platforms": {
     "macos": {
       "osLabel": "macOS (Apple Silicon & Intel)",
       "minimumOs": "macOS 12 Monterey or newer",
-      "primaryAsset": "Google-Flow-Film-Studio-2.2.0-macOS.dmg",
-      "secondaryAsset": "Google-Flow-Film-Studio-2.2.0-macOS-App.zip",
+      "primaryAsset": "Google-Flow-Film-Studio-2.3.0-macOS.dmg",
+      "secondaryAsset": "Google-Flow-Film-Studio-2.3.0-macOS-App.zip",
       "launcherFilename": "Launch-Mac.command",
       "vaultLocation": "~/Library/Application Support/GoogleFlowFilmStudio (or ./flow-studio-data with portable.flag)"
     },
     "windows": {
       "osLabel": "Windows 10 / 11 (64-bit Portable)",
       "minimumOs": "Windows 10 64-bit (WebView2 Runtime included on Win 10/11)",
-      "primaryAsset": "Google-Flow-Film-Studio-2.2.0-Windows-Portable.exe",
+      "primaryAsset": "Google-Flow-Film-Studio-2.3.0-Windows-Portable.exe",
       "secondaryAsset": "portable.flag",
       "launcherFilename": "Launch-Windows.bat",
       "vaultLocation": "./flow-studio-data/ (Zero-Install Portable next to .exe)"
@@ -27,7 +27,7 @@
     "linux": {
       "osLabel": "Linux x86_64 (AppImage)",
       "minimumOs": "Ubuntu 22.04+, Debian 12+, Fedora 39+ (WebKitGTK 4.1)",
-      "primaryAsset": "Google-Flow-Film-Studio-2.2.0-Linux-x64.AppImage",
+      "primaryAsset": "Google-Flow-Film-Studio-2.3.0-Linux-x64.AppImage",
       "secondaryAsset": null,
       "launcherFilename": "Launch-Linux.sh",
       "vaultLocation": "~/.local/share/GoogleFlowFilmStudio (or ./flow-studio-data with portable.flag)"

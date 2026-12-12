@@ -37,6 +37,12 @@ export const EDITORIAL_NLE_SUITES: ReadonlyArray<{
   extension: '.xml' | '.fcpxml' | '.otio';
 }> = [
   {
+    id: 'craft_otio',
+    label: 'ArtCraft & FilmCraft Native — OTIO + ArtCraft Timeline + Lined Script',
+    shortLabel: 'ArtCraft / OTIO',
+    extension: '.otio',
+  },
+  {
     id: 'adobe_premiere',
     label: 'Adobe Premiere Pro / CC (XMEML v4 + EDL + ALE)',
     shortLabel: 'Adobe Premiere',
@@ -48,21 +54,13 @@ export const EDITORIAL_NLE_SUITES: ReadonlyArray<{
     shortLabel: 'Apple Final Cut Pro',
     extension: '.fcpxml',
   },
-  {
-    id: 'craft_otio',
-    label: 'ArtCraft / FilmCraft / Universal (OpenTimelineIO)',
-    shortLabel: 'ArtCraft / OTIO',
-    extension: '.otio',
-  },
 ];
 
-export type EditorialAudioLane = 1 | 2 | 3;
+export type EditorialAudioLane = 1 | 2 | null;
 
 export type AppleAudioRole =
   | 'dialogue'
-  | 'dialogue.vo'
-  | 'effects.roomtone'
-  | 'music';
+  | 'dialogue.vo';
 
 export interface EditorialCompositionEvent {
   index: number;
@@ -79,7 +77,7 @@ export interface EditorialCompositionEvent {
   audioClipItemId: string;
   videoTrack: 'V1' | 'V2';
   audioTrackIndex: EditorialAudioLane;
-  appleAudioRole: AppleAudioRole;
+  appleAudioRole: AppleAudioRole | null;
   voiceoverCueLabel: string | null;
 }
 
@@ -128,14 +126,14 @@ export function buildEditorialCompositionModel(params: {
         ? 1
         : shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER
           ? 2
-          : 3;
+          : null;
 
-    const appleAudioRole: AppleAudioRole =
+    const appleAudioRole: AppleAudioRole | null =
       audioTrackIndex === 1
         ? 'dialogue'
         : audioTrackIndex === 2
           ? 'dialogue.vo'
-          : 'effects.roomtone';
+          : null;
 
     const isVoClip =
       shot.deliveryType === 'voiceover_vo' ||
@@ -363,13 +361,11 @@ export function exportCompositionToAdobePremiereXml(model: EditorialCompositionM
   const v2Events = model.events.filter((e) => e.videoTrack === 'V2');
   const a1Events = model.events.filter((e) => e.audioTrackIndex === 1);
   const a2Events = model.events.filter((e) => e.audioTrackIndex === 2);
-  const a3Events = model.events.filter((e) => e.audioTrackIndex === 3);
 
   const v1Xml = v1Events.map((ev) => renderXmemlVideoClipItem(ev, definedFileIds)).join('\n');
   const v2Xml = v2Events.map((ev) => renderXmemlVideoClipItem(ev, definedFileIds)).join('\n');
   const a1Xml = a1Events.map((ev) => renderXmemlAudioClipItem(ev, definedFileIds)).join('\n');
   const a2Xml = a2Events.map((ev) => renderXmemlAudioClipItem(ev, definedFileIds)).join('\n');
-  const a3Xml = a3Events.map((ev) => renderXmemlAudioClipItem(ev, definedFileIds)).join('\n');
 
   // Sequence-level VO & editorial section markers
   const sequenceMarkersXml = model.events
@@ -439,15 +435,6 @@ ${a1Xml}
           <locked>FALSE</locked>
 ${a2Xml}
         </track>
-        <track>
-          <enabled>TRUE</enabled>
-          <locked>FALSE</locked>
-${a3Xml}
-        </track>
-        <track>
-          <enabled>TRUE</enabled>
-          <locked>FALSE</locked>
-        </track>
       </audio>
     </media>${sequenceMarkersXml ? `\n${sequenceMarkersXml}` : ''}
   </sequence>
@@ -469,16 +456,17 @@ export function exportCompositionToCmx3600Edl(model: EditorialCompositionModel):
   for (const ev of model.events) {
     const eventNum = String(ev.index + 1).padStart(3, '0');
     const reelName = ev.shot.shotId.replace(/[^A-Z0-9]/gi, '').slice(0, 8).padEnd(8, ' ');
-    const channels = ev.videoTrack === 'V2' ? 'V     ' : 'AA/V  ';
+    const channels = ev.videoTrack === 'V2' || ev.audioTrackIndex === null ? 'V     ' : 'AA/V  ';
     const srcIn = frames24ToSmpteTimecode(ev.inFrame);
     const srcOut = frames24ToSmpteTimecode(ev.outFrame);
     const recIn = frames24ToSmpteTimecode(model.timelineStartFrame24 + ev.startFrame);
     const recOut = frames24ToSmpteTimecode(model.timelineStartFrame24 + ev.endFrame);
+    const roleTag = ev.appleAudioRole ?? 'silent_video_only';
 
     lines.push(`${eventNum}  ${reelName} ${channels}C        ${srcIn} ${srcOut} ${recIn} ${recOut}`);
     lines.push(`* FROM CLIP NAME: ${ev.shot.dailyFilename}`);
     lines.push(
-      `* COMMENT: [${ev.shot.shotPurpose}] ${ev.shot.allHandles.join(' ')} | ${ev.videoTrack} | ROLE=${ev.appleAudioRole} | HANDLES=-${ev.shot.handleHeadFrames24}f/+${ev.shot.handleTailFrames24}f`,
+      `* COMMENT: [${ev.shot.shotPurpose}] ${ev.shot.allHandles.join(' ')} | ${ev.videoTrack} | ROLE=${roleTag} | HANDLES=-${ev.shot.handleHeadFrames24}f/+${ev.shot.handleTailFrames24}f`,
     );
     if (ev.voiceoverCueLabel) {
       lines.push(`* VO CUE (A2): ${ev.voiceoverCueLabel}`);
@@ -515,7 +503,7 @@ export function exportCompositionToAvidAle(model: EditorialCompositionModel): st
   ];
 
   const rows = model.events.map((ev) => {
-    const tracks = `${ev.videoTrack} A${ev.audioTrackIndex}`;
+    const tracks = ev.audioTrackIndex ? `${ev.videoTrack} A${ev.audioTrackIndex}` : ev.videoTrack;
     const startTc = frames24ToSmpteTimecode(ev.inFrame);
     const endTc = frames24ToSmpteTimecode(ev.outFrame);
     const durTc = frames24ToSmpteTimecode(ev.durationFrames);
@@ -537,7 +525,7 @@ export function exportCompositionToAvidAle(model: EditorialCompositionModel): st
       ev.shot.allHandles.join(' '),
       ev.shot.shotPurpose,
       ev.shot.triggerId,
-      ev.appleAudioRole,
+      ev.appleAudioRole ?? 'silent_video_only',
       ev.voiceoverCueLabel ?? '',
     ]
       .map(sanitizeAleCell)
@@ -579,7 +567,8 @@ export function exportCompositionToAppleFcpxml(model: EditorialCompositionModel)
   const assetsXml = Array.from(uniqueAssets.values())
     .map(({ assetId, ev }) => {
       const durStr = formatFcpxmlRationalTime24(ev.dailyTotalFrames);
-      return `        <asset id="${escapeXmlSafe(assetId)}" name="${escapeXmlSafe(ev.shot.dailyFilename)}" start="0s" duration="${durStr}" hasVideo="1" format="r2" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+      const hasAudioAttr = ev.audioTrackIndex !== null ? ' hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000"' : ' hasAudio="0"';
+      return `        <asset id="${escapeXmlSafe(assetId)}" name="${escapeXmlSafe(ev.shot.dailyFilename)}" start="0s" duration="${durStr}" hasVideo="1" format="r2"${hasAudioAttr}>
             <media-rep kind="original-media" src="${escapeXmlSafe(ev.relativeMediaUrl)}"/>
         </asset>`;
     })
@@ -596,16 +585,17 @@ export function exportCompositionToAppleFcpxml(model: EditorialCompositionModel)
       const markerXml = ev.voiceoverCueLabel
         ? `\n                        <marker start="${startStr}" duration="${durStr}" value="${escapeXmlSafe(ev.voiceoverCueLabel)}"/>`
         : '';
+      const audioRoleAttr = ev.appleAudioRole ? ` audioRole="${escapeXmlSafe(ev.appleAudioRole)}"` : '';
 
       if (ev.videoTrack === 'V2') {
         return `                    <gap name="${escapeXmlSafe(`${ev.shot.shotId} V2 Cutaway Bed`)}" offset="${offsetStr}" start="0s" duration="${durStr}">
-                        <asset-clip ref="${escapeXmlSafe(assetEntry.assetId)}" lane="1" offset="0s" name="${escapeXmlSafe(clipTitle)}" start="${startStr}" duration="${durStr}" tcFormat="NDF" audioRole="${escapeXmlSafe(ev.appleAudioRole)}">
+                        <asset-clip ref="${escapeXmlSafe(assetEntry.assetId)}" lane="1" offset="0s" name="${escapeXmlSafe(clipTitle)}" start="${startStr}" duration="${durStr}" tcFormat="NDF"${audioRoleAttr}>
                             <note>${escapeXmlSafe(noteText)}</note>${markerXml}
                         </asset-clip>
                     </gap>`;
       }
 
-      return `                    <asset-clip ref="${escapeXmlSafe(assetEntry.assetId)}" offset="${offsetStr}" name="${escapeXmlSafe(clipTitle)}" start="${startStr}" duration="${durStr}" tcFormat="NDF" audioRole="${escapeXmlSafe(ev.appleAudioRole)}">
+      return `                    <asset-clip ref="${escapeXmlSafe(assetEntry.assetId)}" offset="${offsetStr}" name="${escapeXmlSafe(clipTitle)}" start="${startStr}" duration="${durStr}" tcFormat="NDF"${audioRoleAttr}>
                         <note>${escapeXmlSafe(noteText)}</note>${markerXml}
                     </asset-clip>`;
     })
@@ -626,7 +616,7 @@ ${assetsXml}
         <event name="${escapeXmlSafe(`${model.projectTitle} — ${model.sceneLabel}`)}">
             <project name="${escapeXmlSafe(model.sequenceId)}">
                 <sequence format="r1" duration="${totalDurStr}" tcStart="${tcStartStr}" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
-                    <note>${escapeXmlSafe(`Apple Roles: dialogue (A1), dialogue.vo (A2), effects.roomtone (A3), music (A4 stem ready) | 720p Google Flow Dailies -> 4K ProRes 422 LT Online`)}</note>
+                    <note>${escapeXmlSafe(`Apple Roles: dialogue (A1 Dialogue_Dry_Sync), dialogue.vo (A2 Dry VO Guide) — Pure Picture + Dry Dialogue Only | 720p Google Flow Dailies -> 4K ProRes 422 LT Online`)}</note>
                     <spine>
 ${spineNodesXml}
                     </spine>
@@ -684,12 +674,13 @@ function buildOtioTrackChildren(
         ]
       : [];
 
+    const roleUpper = (ev.appleAudioRole ?? 'dialogue').toUpperCase();
     children.push({
       OTIO_SCHEMA: 'Clip.2',
       name:
         kind === 'Video'
           ? `${ev.shot.shotId} — ${ev.shot.title}`
-          : `${ev.shot.shotId}_${ev.appleAudioRole.toUpperCase()}`,
+          : `${ev.shot.shotId}_${roleUpper}`,
       source_range: makeOtioTimeRange(ev.inFrame, ev.durationFrames),
       media_reference: {
         OTIO_SCHEMA: 'ExternalReference.1',
@@ -707,7 +698,7 @@ function buildOtioTrackChildren(
         craft: {
           videoTrack: ev.videoTrack,
           audioTrackIndex: ev.audioTrackIndex,
-          audioRole: ev.appleAudioRole,
+          audioRole: ev.appleAudioRole ?? 'silent_video_only',
           handlesHeadFrames: ev.shot.handleHeadFrames24,
           handlesTailFrames: ev.shot.handleTailFrames24,
         },
@@ -745,7 +736,8 @@ export function exportCompositionToCraftOtio(model: EditorialCompositionModel): 
       craft: {
         suite: 'ArtCraft / FilmCraft / EffectCraft',
         library: 'storytold/craft-libs (craft-timeline + craft-aaf)',
-        schemaVersion: '2.2.0',
+        schemaVersion: '2.3.0',
+        audioDiscipline: 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY',
         timebaseFps: 24,
         masterCanvas: `${model.canvasWidth}x${model.canvasHeight}`,
         onlineConformTarget: '4K Apple ProRes 422 LT (48 kHz PCM)',
@@ -759,7 +751,7 @@ export function exportCompositionToCraftOtio(model: EditorialCompositionModel): 
       children: [
         {
           OTIO_SCHEMA: 'Track.1',
-          name: 'V1 Primary Narrative',
+          name: 'VideoTrack 1 (Primary Narrative)',
           kind: 'Video',
           children: buildOtioTrackChildren(model, (e) => e.videoTrack === 'V1', 'Video'),
         },
@@ -771,28 +763,13 @@ export function exportCompositionToCraftOtio(model: EditorialCompositionModel): 
         },
         {
           OTIO_SCHEMA: 'Track.1',
-          name: 'A1 Dialogue (Lip-Sync)',
+          name: 'AudioTrack 1 (Dialogue_Dry_Sync)',
           kind: 'Audio',
-          children: buildOtioTrackChildren(model, (e) => e.audioTrackIndex === 1, 'Audio'),
-        },
-        {
-          OTIO_SCHEMA: 'Track.1',
-          name: 'A2 Voiceover (VO Cue)',
-          kind: 'Audio',
-          children: buildOtioTrackChildren(model, (e) => e.audioTrackIndex === 2, 'Audio'),
-        },
-        {
-          OTIO_SCHEMA: 'Track.1',
-          name: 'A3 Room Tone & Foley',
-          kind: 'Audio',
-          children: buildOtioTrackChildren(model, (e) => e.audioTrackIndex === 3, 'Audio'),
-        },
-        {
-          OTIO_SCHEMA: 'Track.1',
-          name: 'A4 Music Stem',
-          kind: 'Audio',
-          metadata: { craft: { audioRole: 'music' } },
-          children: [makeOtioGap(model.totalTimelineFrames, 'Music Stem Bed')],
+          children: buildOtioTrackChildren(
+            model,
+            (e) => e.audioTrackIndex === 1 || e.audioTrackIndex === 2,
+            'Audio',
+          ),
         },
       ],
     },
@@ -802,7 +779,7 @@ export function exportCompositionToCraftOtio(model: EditorialCompositionModel): 
 }
 
 // ============================================================================
-// 6. All-Suite ZIP Bundle File Generator
+// 6. All-Suite ZIP Bundle File Generator (ArtCraft / OTIO First)
 // ============================================================================
 
 export function buildAllEditorialFormatsFileEntries(
@@ -812,16 +789,16 @@ export function buildAllEditorialFormatsFileEntries(
   const enc = new TextEncoder();
   return [
     {
+      filename: `${filePrefix}_Craft_Interchange_24fps.otio`,
+      data: enc.encode(exportCompositionToCraftOtio(model)),
+    },
+    {
       filename: `${filePrefix}_Adobe_Premiere_24fps.xml`,
       data: enc.encode(exportCompositionToAdobePremiereXml(model)),
     },
     {
       filename: `${filePrefix}_Apple_FinalCutPro_24fps.fcpxml`,
       data: enc.encode(exportCompositionToAppleFcpxml(model)),
-    },
-    {
-      filename: `${filePrefix}_Craft_Interchange_24fps.otio`,
-      data: enc.encode(exportCompositionToCraftOtio(model)),
     },
     {
       filename: `${filePrefix}_Timeline_24fps.edl`,

@@ -91,8 +91,8 @@ export const BUBBLE_CATEGORIES_META: ReadonlyArray<BubbleCategoryMeta> = [
     id: 'audio_dialogue',
     label: '09 · Audio, Voiceover & Lip State',
     shortLabel: 'Audio & Lips',
-    description: 'Closed-lip off-screen (V.O.) repose, quote-free lip-sync spoken dialogue, or quiet foley.',
-    subCategories: ['Off-Screen V.O.', 'On-Screen Spoken', 'Room Tone & Foley'],
+    description: 'Closed-lip off-screen (V.O.) repose, quote-free dry isolated dialogue, or pure silent video.',
+    subCategories: ['Off-Screen V.O.', 'On-Screen Spoken', 'Pure Silent Video'],
     allowCustomOther: true,
   },
   {
@@ -758,37 +758,37 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     subCategory: 'Off-Screen V.O.',
     label: 'Off-Screen (V.O.) - Closed-Lip Repose',
     promptClause:
-      'Visible character keeps lips completely closed in silent physical repose while inner narration plays on editorial A2; diegetic room tone only',
+      'Visible character keeps lips completely closed in silent physical repose while inner narration plays on editorial A1 dry dialogue track; pure silent video output',
     artistDescription:
-      'Critical rule: Flow must generate silence and closed lips on (V.O.) shots so Premiere handles the narrator stem cleanly.',
+      'Critical rule: Flow must generate pure silent video and closed lips on (V.O.) shots so NLE post handles the dry narrator stem cleanly.',
     blenderClause:
-      'Jaw bone locked neutral closed at 0.0 deg rotation across the shot frame window; audio lane marked A2_VO_MARKER.',
+      'Jaw bone locked neutral closed at 0.0 deg rotation across the shot frame window; audio lane marked A1_DRY_VO_GUIDE.',
     authorityMode: 'blend_both',
   },
   {
     id: 'audio_onscreen_quote_free',
     category: 'audio_dialogue',
     subCategory: 'On-Screen Spoken',
-    label: 'On-Screen Spoken (Quote-Free Flow)',
+    label: 'On-Screen Spoken (Dry Isolated Voice)',
     promptClause:
-      'diegetic room tone and subtle foley only, zero musical score, clear natural 1.0x spoken delivery without quotation marks',
+      'dry isolated dialogue voice track only, clear natural 1.0x spoken delivery without quotation marks',
     artistDescription:
-      'Strips quotation marks and keeps spoken words inside 12s-15s comfort limits so mouth sync stays clean.',
+      'Strips quotation marks and outputs dry isolated spoken dialogue without music, SFX, or foley.',
     blenderClause:
-      'Character jaw bone opens cleanly across spoken dialogue window inside active shot frames; lane marked A1_LIPSYNC.',
+      'Character jaw bone opens cleanly across spoken dialogue window inside active shot frames; lane marked A1_DRY_DIALOGUE.',
     authorityMode: 'blend_both',
   },
   {
     id: 'audio_silent_foley_only',
     category: 'audio_dialogue',
-    subCategory: 'Room Tone & Foley',
-    label: 'Pure Silent Room Tone & Foley',
+    subCategory: 'Pure Silent Video',
+    label: 'Pure Silent Video Output (Zero Audio)',
     promptClause:
-      'diegetic natural room tone and subtle physical foley only with silent relaxed closed lips and zero background score',
+      'pure silent video output with silent relaxed closed lips',
     artistDescription:
-      'Gives pure emotional silence room to breathe with authentic chair creak, footsteps, or wind.',
+      'Outputs pure silent picture with closed lips so all room tone, foley, SFX, and score are added cleanly in post.',
     blenderClause:
-      'Neutral closed jaw rig across all frames; editorial audio lane marked A3_FOLEY_ROOMTONE.',
+      'Neutral closed jaw rig across all frames; editorial audio lane marked PURE_SILENT_VIDEO.',
     authorityMode: 'blend_both',
   },
 

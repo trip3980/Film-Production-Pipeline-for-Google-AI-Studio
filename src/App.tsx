@@ -106,6 +106,7 @@ import {
   loadAutoSaveSnapshot,
   parseImportedSaveSlotJson,
   saveAutoSaveSnapshot,
+  tryLoadAutoloadWorkspaceJson,
 } from './lib/saveSlotStore';
 import {
   exportFullStudioBackupJson,
@@ -121,20 +122,56 @@ import {
   FLOW_PDF_REJECTION_TOAST,
   parseSceneLightingClock,
 } from './services/flowMasterSheetEngine';
-import { build4sPropCutawayInsertSpec } from './services/plateAutoMatcher';
+import {
+  build4sPropCutawayInsertSpec,
+  collectSceneRequiredPlates,
+} from './services/plateAutoMatcher';
 import {
   ingestLinkedPlatesFromFileList,
   ingestSingleFileForSlotLink,
+  mergeIngestedStageFramesIntoProject,
+  mergeLinkedPlatesIntoProject,
 } from './services/plateLinkingService';
+import {
+  buildEnvironmentLineageGraph,
+  buildSceneFrameBakeZipPacket,
+} from './lib/stagecraft/craftStageProductionEngine';
+import {
+  applyManualPlateLinkWithScope,
+  applyOneSwoopDirectorPatch,
+  auditStudioProjectHeadless,
+  autoHealProjectContinuityAndStage,
+  buildShotConductorContextPacket,
+  clearManualPlateLinkWithScope,
+} from './lib/stagecraft/oneSwoopAgentBus';
+import { buildCarbonBlenderBridgePythonAddon } from './lib/stagecraft/blenderBridgeAddonBuilder';
+import type { OneSwoopDirectorPatchSpec } from './lib/stagecraft/stageTypes';
+import {
+  autoRelinkMezzanineDirectory,
+  copyPlatePngToClipboard,
+  getPersistedStudioRootHandle,
+  ingestShotFootageDrop,
+  mountStudioRootDirectory,
+  purgeTranscodeQueue,
+  stageCircledTakesForTranscode,
+  stageScenePlatesToDisk,
+  tryReadAutoloadWorkspaceFromStudioRoot,
+} from './services/studioDiskService';
 import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
 import {
   getPrimarySceneBatchButtonLabel,
   getPromptModeWorkspaceMeta,
 } from './services/promptModeViewHelpers';
 import type {
+  AnimeEnvironmentClusterRecord,
+  FlowAssignedVoiceLockRecord,
   FlowMasterSheetRecord,
+  LockedShotStageRecord,
   ManualSlotPlateLink,
+  PlateApplyScope,
   ProjectPack,
+  StageLocationLayoutSpec,
+  TwoShotNaturalTransitionBridge,
 } from './types/projectPack';
 import type {
   DeferredHandheldPropCue,
@@ -167,11 +204,13 @@ import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import { useModalFocusRestore } from './hooks/useModalFocusRestore';
 import {
   copyTextSafe,
+  downloadBinaryBytes,
   downloadBlobSafe,
   isAllowedFlowImagePlateFile,
   normalizeCanonicalShotId,
   parseJsonSafe,
 } from './utils/exportSafe';
+import { isZipArchiveFile } from './utils/zipReader';
 
 const FlowMasterStitcherModal = lazy(() =>
   import('./components/FlowMasterStitcherModal').then((m) => ({
@@ -238,6 +277,26 @@ const CraftHelpModal = lazy(() =>
     default: m.CraftHelpModal,
   })),
 );
+const EditorialTurnoverModal = lazy(() =>
+  import('./components/EditorialTurnoverModal').then((m) => ({
+    default: m.EditorialTurnoverModal,
+  })),
+);
+const SceneStoryboardStageWorkspace = lazy(() =>
+  import('./components/SceneStoryboardStageWorkspace').then((m) => ({
+    default: m.SceneStoryboardStageWorkspace,
+  })),
+);
+const EnvironmentTriageDrawerModal = lazy(() =>
+  import('./components/EnvironmentTriageDrawerModal').then((m) => ({
+    default: m.EnvironmentTriageDrawerModal,
+  })),
+);
+const StageProductionMasteringDrawer = lazy(() =>
+  import('./components/StageProductionMasteringDrawer').then((m) => ({
+    default: m.StageProductionMasteringDrawer,
+  })),
+);
 
 const LEGACY_COMPLETED_SHOTS_KEY = 'open_reel_flow_v2_completed_shots';
 
@@ -302,7 +361,7 @@ export function App(): React.ReactElement {
   }));
   const [hasHydratedIndexedDb, setHasHydratedIndexedDb] = useState<boolean>(false);
   const [blobCacheVersion, setBlobCacheVersion] = useState<number>(0);
-  const [activeNleSuite, setActiveNleSuite] = useState<EditorialNleSuiteId>('adobe_premiere');
+  const [activeNleSuite, setActiveNleSuite] = useState<EditorialNleSuiteId>('craft_otio');
 
   // Calm Progressive-Disclosure Workspace State (Mutually Exclusive Right Rail)
   const [shotSearchQuery, setShotSearchQuery] = useState<string>('');
@@ -372,6 +431,14 @@ export function App(): React.ReactElement {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [isStressTestModalOpen, setIsStressTestModalOpen] = useState<boolean>(false);
   const [isFlowWorkspaceModalOpen, setIsFlowWorkspaceModalOpen] = useState<boolean>(false);
+  const [turnoverModalState, setTurnoverModalState] = useState<{
+    isOpen: boolean;
+    tab: 'facing_page' | 'turnover_files';
+  }>({ isOpen: false, tab: 'facing_page' });
+  const [isStoryboardStageOpen, setIsStoryboardStageOpen] = useState<boolean>(false);
+  const [isEnvironmentTriageOpen, setIsEnvironmentTriageOpen] = useState<boolean>(false);
+  const [isStageMasteringOpen, setIsStageMasteringOpen] = useState<boolean>(false);
+  const [studioRootHandle, setStudioRootHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const packImportInputRef = useRef<HTMLInputElement | null>(null);
   const globalIngredientsInputRef = useRef<HTMLInputElement | null>(null);
   const globalPlatesFolderInputRef = useRef<HTMLInputElement | null>(null);
@@ -409,9 +476,10 @@ export function App(): React.ReactElement {
     let cancelled = false;
     const hydrate = async () => {
       try {
-        const [autoSnap, loadedCraft] = await Promise.all([
+        const [autoSnap, loadedCraft, persistedRoot] = await Promise.all([
           loadAutoSaveSnapshot(),
           loadCraftSettingsWithReport(),
+          getPersistedStudioRootHandle(),
         ]);
         const recovery = await evaluateStartupSessionRecovery({
           primaryAutoSave: autoSnap,
@@ -419,11 +487,22 @@ export function App(): React.ReactElement {
         });
         if (cancelled) return;
 
+        if (persistedRoot) {
+          setStudioRootHandle(persistedRoot);
+        }
         setCraftSettings(loadedCraft.settings);
         setCraftLoadReport(loadedCraft.report);
         setActiveNleSuite(loadedCraft.settings.flow_editorial.defaultNleSuite);
 
         const recoveredSnap = recovery.restoredSnapshot;
+        const autoloadSnap = !recoveredSnap
+          ? await tryLoadAutoloadWorkspaceJson({
+              readTextFromDisk: persistedRoot
+                ? () => tryReadAutoloadWorkspaceFromStudioRoot(persistedRoot)
+                : undefined,
+            })
+          : null;
+        if (cancelled) return;
         let bootProjects = projects;
         let bootProjectId = DEFAULT_GOLD_STANDARD_PROJECT_ID;
         let bootSceneNumber = 1;
@@ -442,6 +521,11 @@ export function App(): React.ReactElement {
           bootFlowMode = recoveredSnap.flowMode;
         } else if (recoveredSnap && recoveredSnap.projects.length > 0) {
           bootProjects = recoveredSnap.projects;
+        } else if (autoloadSnap && autoloadSnap.projects.length > 0) {
+          bootProjects = autoloadSnap.projects;
+          bootProjectId = autoloadSnap.activeProjectId;
+          bootSceneNumber = autoloadSnap.selectedSceneNumber;
+          bootFlowMode = autoloadSnap.flowMode;
         }
 
         setProjects(bootProjects);
@@ -823,7 +907,11 @@ export function App(): React.ReactElement {
     isSaveSlotsModalOpen ||
     isSettingsModalOpen ||
     isStressTestModalOpen ||
-    isFlowWorkspaceModalOpen;
+    isFlowWorkspaceModalOpen ||
+    turnoverModalState.isOpen ||
+    isStoryboardStageOpen ||
+    isEnvironmentTriageOpen ||
+    isStageMasteringOpen;
 
   useModalFocusRestore(anyModalOpen);
 
@@ -841,6 +929,10 @@ export function App(): React.ReactElement {
     setIsSettingsModalOpen(false);
     setIsStressTestModalOpen(false);
     setIsFlowWorkspaceModalOpen(false);
+    setTurnoverModalState((prev) => ({ ...prev, isOpen: false }));
+    setIsStoryboardStageOpen(false);
+    setIsEnvironmentTriageOpen(false);
+    setIsStageMasteringOpen(false);
   };
 
   const allRoadmaps = useMemo(() => {
@@ -1272,24 +1364,26 @@ export function App(): React.ReactElement {
     const targetProject = activeProject;
     try {
       const result = await ingestLinkedPlatesFromFileList(filesSnapshot, targetProject);
-      if (result.linkedRecords.length === 0) {
+      if (result.linkedRecords.length === 0 && result.ingestedStageFrames.length === 0) {
         if (latestWorkspaceRef.current.activeProjectId === targetProject.projectId) {
           setStudioStatusBanner(result.statusMessage);
         }
         return;
       }
       setBlobCacheVersion((v) => v + 1);
+      const summaryParts: string[] = [];
+      if (result.linkedRecords.length > 0) {
+        summaryParts.push(`${result.linkedRecords.length} Reference Plates`);
+      }
+      if (result.ingestedStageFrames.length > 0) {
+        summaryParts.push(`${result.ingestedStageFrames.length} Approved Frame-0 StageRefs`);
+      }
       updateActiveProject(
-        `Linked ${result.linkedRecords.length} Reference Plates (${result.matchedSceneCount} scenes)`,
+        `Linked ${summaryParts.join(' + ')} (${result.matchedSceneCount} scenes)`,
         (proj) => {
-          const nextLinked = { ...(proj.linkedPlatesById ?? {}) };
-          for (const rec of result.linkedRecords) {
-            nextLinked[rec.plateId] = rec;
-          }
-          return {
-            ...proj,
-            linkedPlatesById: nextLinked,
-          };
+          let nextProj = mergeLinkedPlatesIntoProject(proj, result.linkedRecords);
+          nextProj = mergeIngestedStageFramesIntoProject(nextProj, result.ingestedStageFrames);
+          return nextProj;
         },
         { targetProjectId: targetProject.projectId },
       );
@@ -1309,89 +1403,59 @@ export function App(): React.ReactElement {
     shotId: string,
     slotNumber: 1 | 2 | 3,
     link: ManualSlotPlateLink,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => {
-    if (scope === 'scene') {
-      updateActiveProject(
-        `Linked ${link.humanDisplayBadge} to ${activeScenePackage.sceneCode} Slot ${slotNumber}`,
-        (proj) => {
-          const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
-          const existingSceneSlots = { ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}) };
-          existingSceneSlots[slotNumber] = link;
-          nextSceneLinks[clampedSelectedSceneNumber] = existingSceneSlots;
-          return {
-            ...proj,
-            sceneManualSlotLinksByScene: nextSceneLinks,
-          };
-        },
-      );
-      return;
-    }
-
+    const scopeLabel =
+      scope === 'scene_onward'
+        ? `${activeScenePackage.sceneCode} Onward`
+        : scope === 'scene'
+          ? activeScenePackage.sceneCode
+          : shotId;
     updateActiveProject(
-      `Linked ${link.humanDisplayBadge} to ${shotId} Slot ${slotNumber}`,
-      (proj) => {
-        const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
-        const existingShotSlots = { ...(nextShotLinks[shotId] ?? {}) };
-        existingShotSlots[slotNumber] = link;
-        nextShotLinks[shotId] = existingShotSlots;
-        return {
-          ...proj,
-          shotManualSlotLinksByShotId: nextShotLinks,
-        };
-      },
+      `Linked ${link.humanDisplayBadge} to ${scopeLabel} Slot ${slotNumber}`,
+      (proj) =>
+        applyManualPlateLinkWithScope(proj, {
+          shotId,
+          sceneNumber: clampedSelectedSceneNumber,
+          slotNumber,
+          link,
+          scope,
+        }),
     );
   };
 
   const handleClearManualSlotLink = (
     shotId: string,
     slotNumber: 1 | 2 | 3,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => {
-    if (scope === 'scene') {
-      updateActiveProject(
-        `Reset ${activeScenePackage.sceneCode} Slot ${slotNumber} to Auto Link`,
-        (proj) => {
-          const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
-          const existingSceneSlots = { ...(nextSceneLinks[clampedSelectedSceneNumber] ?? {}) };
-          delete existingSceneSlots[slotNumber];
-          if (Object.keys(existingSceneSlots).length === 0) {
-            delete nextSceneLinks[clampedSelectedSceneNumber];
-          } else {
-            nextSceneLinks[clampedSelectedSceneNumber] = existingSceneSlots;
-          }
-          return {
-            ...proj,
-            sceneManualSlotLinksByScene: nextSceneLinks,
-          };
-        },
-      );
-      return;
-    }
-
-    updateActiveProject(`Reset ${shotId} Slot ${slotNumber} to Auto Link`, (proj) => {
-      const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
-      const existingShotSlots = { ...(nextShotLinks[shotId] ?? {}) };
-      delete existingShotSlots[slotNumber];
-      if (Object.keys(existingShotSlots).length === 0) {
-        delete nextShotLinks[shotId];
-      } else {
-        nextShotLinks[shotId] = existingShotSlots;
-      }
-      return {
-        ...proj,
-        shotManualSlotLinksByShotId: nextShotLinks,
-      };
-    });
+    const scopeLabel =
+      scope === 'scene_onward'
+        ? `${activeScenePackage.sceneCode} Onward`
+        : scope === 'scene'
+          ? activeScenePackage.sceneCode
+          : shotId;
+    updateActiveProject(`Reset ${scopeLabel} Slot ${slotNumber} to Auto Link`, (proj) =>
+      clearManualPlateLinkWithScope(proj, {
+        shotId,
+        sceneNumber: clampedSelectedSceneNumber,
+        slotNumber,
+        scope,
+      }),
+    );
   };
 
   const handleDropFilesOnSlot = async (
     shotId: string,
     slotNumber: 1 | 2 | 3,
     files: FileList | readonly File[],
-    scope: 'shot' | 'scene' = 'shot',
+    scope: PlateApplyScope = 'shot',
   ) => {
     const fileArr = Array.from(files);
+    if (fileArr.some((f) => isZipArchiveFile(f))) {
+      await handleLinkPlatesFolder(fileArr);
+      return;
+    }
     const hasPdf = fileArr.some(
       (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
     );
@@ -1406,6 +1470,12 @@ export function App(): React.ReactElement {
     const targetProject = activeProject;
     const targetSceneNumber = clampedSelectedSceneNumber;
     const targetSceneCode = activeScenePackage.sceneCode;
+    const scopeLabel =
+      scope === 'scene_onward'
+        ? `${targetSceneCode} Onward`
+        : scope === 'scene'
+          ? targetSceneCode
+          : shotId;
     try {
       const { plateRecord, manualLink } = await ingestSingleFileForSlotLink(
         validImage,
@@ -1414,45 +1484,223 @@ export function App(): React.ReactElement {
       );
       setBlobCacheVersion((v) => v + 1);
       updateActiveProject(
-        `Dropped ${manualLink.humanDisplayBadge} onto ${
-          scope === 'scene' ? `${targetSceneCode} Slot ${slotNumber}` : `${shotId} Slot ${slotNumber}`
-        }`,
+        `Dropped ${manualLink.humanDisplayBadge} onto ${scopeLabel} Slot ${slotNumber}`,
         (proj) => {
-          const nextLinked = {
-            ...(proj.linkedPlatesById ?? {}),
-            [plateRecord.plateId]: plateRecord,
-          };
-          if (scope === 'scene') {
-            const nextSceneLinks = { ...(proj.sceneManualSlotLinksByScene ?? {}) };
-            nextSceneLinks[targetSceneNumber] = {
-              ...(nextSceneLinks[targetSceneNumber] ?? {}),
-              [slotNumber]: manualLink,
-            };
-            return {
-              ...proj,
-              linkedPlatesById: nextLinked,
-              sceneManualSlotLinksByScene: nextSceneLinks,
-            };
-          }
-          const nextShotLinks = { ...(proj.shotManualSlotLinksByShotId ?? {}) };
-          nextShotLinks[shotId] = {
-            ...(nextShotLinks[shotId] ?? {}),
-            [slotNumber]: manualLink,
-          };
-          return {
+          const withLinked: ProjectPack = {
             ...proj,
-            linkedPlatesById: nextLinked,
-            shotManualSlotLinksByShotId: nextShotLinks,
+            linkedPlatesById: {
+              ...(proj.linkedPlatesById ?? {}),
+              [plateRecord.plateId]: plateRecord,
+            },
           };
+          return applyManualPlateLinkWithScope(withLinked, {
+            shotId,
+            sceneNumber: targetSceneNumber,
+            slotNumber,
+            link: manualLink,
+            scope,
+          });
         },
         { targetProjectId: targetProject.projectId },
       );
-      setStudioStatusBanner(`Linked ${manualLink.humanDisplayBadge} to Slot ${slotNumber}.`);
+      setStudioStatusBanner(`Linked ${manualLink.humanDisplayBadge} to ${scopeLabel} Slot ${slotNumber}.`);
     } catch (err) {
       setStudioStatusBanner(
         err instanceof Error ? err.message : FLOW_PDF_REJECTION_TOAST,
       );
     }
+  };
+
+  const handleSaveStageState = (patch: {
+    locationKey: string;
+    locationSpec: StageLocationLayoutSpec;
+    lockedShotsByShotId: Record<string, LockedShotStageRecord>;
+    transitionBridgesByShotId?: Record<string, TwoShotNaturalTransitionBridge>;
+  }) => {
+    updateActiveProject(
+      `Saved 3D Stage & Blueprint State (${activeScenePackage.sceneCode} · ${patch.locationSpec.locationName})`,
+      (proj) => {
+        const nextLocations: Record<string, StageLocationLayoutSpec> = {
+          ...(proj.stageLocationsByKey ?? {}),
+          [patch.locationKey]: patch.locationSpec,
+        };
+        const lineage = buildEnvironmentLineageGraph(nextLocations);
+        for (const [k, node] of Object.entries(lineage)) {
+          if (nextLocations[k]) {
+            nextLocations[k] = {
+              ...nextLocations[k],
+              relatedToLocationKey: node.relatedToLocationKey,
+              compoundFamilyName: node.compoundFamilyName,
+            };
+          }
+        }
+        return {
+          ...proj,
+          stageLocationsByKey: nextLocations,
+          lockedStageShotsByShotId: {
+            ...(proj.lockedStageShotsByShotId ?? {}),
+            ...patch.lockedShotsByShotId,
+          },
+          twoShotTransitionBridgesByShotId: patch.transitionBridgesByShotId
+            ? {
+                ...(proj.twoShotTransitionBridgesByShotId ?? {}),
+                ...patch.transitionBridgesByShotId,
+              }
+            : proj.twoShotTransitionBridgesByShotId,
+        };
+      },
+    );
+    setStudioStatusBanner(
+      `Saved ${activeScenePackage.sceneCode} 3D Storyboard & #FAF5E8 Blueprint layout (${Object.keys(patch.lockedShotsByShotId).length} locked Frame-0 shots).`,
+    );
+  };
+
+  const handleApproveEnvironmentCluster = (cluster: AnimeEnvironmentClusterRecord) => {
+    updateActiveProject(
+      `Approved Environment Cluster (${cluster.clusterLabel} · ${cluster.weatherPresetId})`,
+      (proj) => {
+        const nextClusters = {
+          ...(proj.environmentClustersById ?? {}),
+          [cluster.clusterId]: cluster,
+        };
+        const nextLocations = { ...(proj.stageLocationsByKey ?? {}) };
+        for (const scNum of cluster.sceneNumbers) {
+          const sc = proj.scenes.find((s) => s.sceneNumber === scNum);
+          const locKey = sc?.locationKey;
+          if (locKey && nextLocations[locKey]) {
+            nextLocations[locKey] = {
+              ...nextLocations[locKey],
+              backdropBinding: {
+                clusterId: cluster.clusterId,
+                compositeRelPath: cluster.compositeRelPath,
+                skyRelPath: cluster.skyRelPath,
+                horizonPolesRelPath: cluster.horizonPolesRelPath,
+                treesGrassRelPath: cluster.treesGrassRelPath,
+                facadeAtlasRelPath: cluster.facadeAtlasRelPath,
+                sunRgb: cluster.sunRgb,
+                shadowRgb: cluster.shadowRgb,
+                approvedAtIso: cluster.approvedAtIso,
+              },
+            };
+          }
+        }
+        return {
+          ...proj,
+          environmentClustersById: nextClusters,
+          stageLocationsByKey: nextLocations,
+        };
+      },
+    );
+    setStudioStatusBanner(
+      `Approved ${cluster.clusterLabel} (${cluster.sceneNumbers.length} scene(s)) into 01_PLATES/Locations/ & Three.js backdrop stage.`,
+    );
+  };
+
+  const handleApproveAllEnvironmentClusters = (clusters: AnimeEnvironmentClusterRecord[]) => {
+    if (clusters.length === 0) return;
+    updateActiveProject(`Approved All ${clusters.length} Environment Clusters`, (proj) => {
+      const nextClusters = { ...(proj.environmentClustersById ?? {}) };
+      const nextLocations = { ...(proj.stageLocationsByKey ?? {}) };
+      for (const cluster of clusters) {
+        nextClusters[cluster.clusterId] = cluster;
+        for (const scNum of cluster.sceneNumbers) {
+          const sc = proj.scenes.find((s) => s.sceneNumber === scNum);
+          const locKey = sc?.locationKey;
+          if (locKey && nextLocations[locKey]) {
+            nextLocations[locKey] = {
+              ...nextLocations[locKey],
+              backdropBinding: {
+                clusterId: cluster.clusterId,
+                compositeRelPath: cluster.compositeRelPath,
+                skyRelPath: cluster.skyRelPath,
+                horizonPolesRelPath: cluster.horizonPolesRelPath,
+                treesGrassRelPath: cluster.treesGrassRelPath,
+                facadeAtlasRelPath: cluster.facadeAtlasRelPath,
+                sunRgb: cluster.sunRgb,
+                shadowRgb: cluster.shadowRgb,
+                approvedAtIso: cluster.approvedAtIso,
+              },
+            };
+          }
+        }
+      }
+      return {
+        ...proj,
+        environmentClustersById: nextClusters,
+        stageLocationsByKey: nextLocations,
+      };
+    });
+    setStudioStatusBanner(`Approved all ${clusters.length} Ghibli & urban/road environment clusters.`);
+  };
+
+  const handleSaveTwoShotTransitionBridge = (bridge: TwoShotNaturalTransitionBridge) => {
+    updateActiveProject(
+      `Linked 2-Shot Threshold Bridge (${bridge.departureShotId} → ${bridge.arrivalShotId})`,
+      (proj) => ({
+        ...proj,
+        twoShotTransitionBridgesByShotId: {
+          ...(proj.twoShotTransitionBridgesByShotId ?? {}),
+          [bridge.departureShotId]: bridge,
+        },
+      }),
+    );
+    setStudioStatusBanner(
+      `Linked 2-Shot Natural Threshold Bridge (${bridge.departureShotId} → ${bridge.arrivalShotId} across ${bridge.naturalThresholdPortalLabel}).`,
+    );
+  };
+
+  const handleRemoveTwoShotTransitionBridge = (departureShotId: string) => {
+    updateActiveProject(
+      `Reverted ${departureShotId} to Single-Shot Frame 0 Lock`,
+      (proj) => {
+        const nextBridges = { ...(proj.twoShotTransitionBridgesByShotId ?? {}) };
+        delete nextBridges[departureShotId];
+        return {
+          ...proj,
+          twoShotTransitionBridgesByShotId: nextBridges,
+        };
+      },
+    );
+    setStudioStatusBanner(`Reverted ${departureShotId} strictly to FRAMES_SINGLE_SHOT_LOCK.`);
+  };
+
+  const handleSaveFlowVoiceLockPreset = (record: FlowAssignedVoiceLockRecord) => {
+    updateActiveProject(
+      `Saved Flow Voice Lock (${record.characterDisplayName} → ${record.flowUiAssignedVoiceName})`,
+      (proj) => ({
+        ...proj,
+        flowVoiceLocksByGroup: {
+          ...(proj.flowVoiceLocksByGroup ?? {}),
+          [record.voiceGroupId]: record,
+        },
+      }),
+    );
+    setStudioStatusBanner(
+      `Locked speaking voice "${record.flowUiAssignedVoiceName}" across ${(record.linkedHandles ?? []).length} look plate(s) for ${record.characterDisplayName}.`,
+    );
+  };
+
+  const handleExportActiveSceneFrameBakeZip = () => {
+    const packet = buildSceneFrameBakeZipPacket({
+      projectTitle: activeProject.projectTitle,
+      sceneNumber: activeScenePackage.sceneNumber,
+      sceneTitle: activeScenePackage.slugline || activeScenePackage.title,
+      shots: activeScenePackage.shots.map((shot) => ({
+        shotId: shot.shotId,
+        sceneNumber: activeScenePackage.sceneNumber,
+        shotNumber: shot.shotNumber,
+        flowInputMode: shot.flowInputMode ?? 'FRAMES_SINGLE_SHOT_LOCK',
+        transitionBridge: shot.transitionBridge ?? null,
+        referencedPlateHandles: shot.allHandles,
+        keyframeBakePrompt:
+          activeProject.lockedStageShotsByShotId?.[shot.shotId]?.nanoBananaKeyframePrompt ||
+          shot.plainDirectionPrompt,
+      })),
+    });
+    downloadBinaryBytes(packet.zipFilename, packet.zipBytes, 'application/zip');
+    setStudioStatusBanner(
+      `Downloaded ${packet.zipFilename} (${packet.includedFiles.length} Frame-0 packet files).`,
+    );
   };
 
   const handleInsert4sPropCutaway = (
@@ -1551,6 +1799,327 @@ export function App(): React.ReactElement {
     }));
     setBlobCacheVersion((v) => v + 1);
     setStudioStatusBanner(statusMessage);
+  };
+
+  const handleMountStudioRoot = async () => {
+    try {
+      const result = await mountStudioRootDirectory();
+      if (result.mode === 'directory_handle' && result.handle) {
+        setStudioRootHandle(result.handle);
+        setActiveRailTab('DISK_TREE');
+        setIsSidebarCollapsed(false);
+        setStudioStatusBanner(
+          `Mounted Studio Root folder "${result.name}" and verified ${result.createdFolderCount} post-production folders (00_ADMIN_SCRIPT..08_TURNOVER).`,
+        );
+      } else {
+        setActiveRailTab('DISK_TREE');
+        setIsSidebarCollapsed(false);
+        setStudioStatusBanner(
+          `Direct folder access is restricted in this browser frame — downloaded ${result.name} (${result.createdFolderCount} studio folders).`,
+        );
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : 'Unable to mount Studio Root directory.',
+      );
+    }
+  };
+
+  const handleIngestShotFootageDrop = async (shotId: string, file: File) => {
+    const canonicalId = normalizeCanonicalShotId(shotId);
+    const shotEntry = activeScenePackage.shots.find((s) => s.shotId === canonicalId);
+    const sceneNumber = shotEntry?.sceneNumber ?? clampedSelectedSceneNumber;
+    const shotNumber =
+      shotEntry?.shotNumber ??
+      (Number.parseInt(canonicalId.replace(/^.*SH0*(\d+).*$/i, '$1'), 10) || 1);
+    const existingTakes = activeProject.shotTakeLedger?.[canonicalId] ?? [];
+
+    const result = await ingestShotFootageDrop({
+      rootHandle: studioRootHandle,
+      shotRef: { sceneNumber, shotId: canonicalId, shotNumber },
+      file,
+      existingTakes,
+    });
+    const latestTake = result.updatedTakes[result.updatedTakes.length - 1];
+    const takeCode = `T${String(latestTake?.take ?? 1).padStart(2, '0')}`;
+
+    updateActiveProject(`Ingested OCF Daily (${canonicalId} ★ ${takeCode})`, (proj) => ({
+      ...proj,
+      completedShotIds: {
+        ...proj.completedShotIds,
+        [canonicalId]: true,
+      },
+      shotTakeLedger: {
+        ...(proj.shotTakeLedger ?? {}),
+        [canonicalId]: result.updatedTakes,
+      },
+    }));
+
+    setStudioStatusBanner(
+      studioRootHandle
+        ? `Ingested ${canonicalId} ★ ${takeCode} → ${result.stagedFileRelPath} (04_TRANSCODE_QUEUE untouched until manual AME staging).`
+        : `Logged ${canonicalId} ★ ${takeCode} (${result.stagedFileRelPath}). Mount Studio Root Folder to write OCF dailies directly to disk.`,
+    );
+  };
+
+  const handleSwitchCircledTake = (shotId: string, takeNumber: number) => {
+    const canonicalId = normalizeCanonicalShotId(shotId);
+    const existing = activeProject.shotTakeLedger?.[canonicalId];
+    if (!existing || existing.length === 0) return;
+
+    const takeCode = `T${String(takeNumber).padStart(2, '0')}`;
+    updateActiveProject(`Circled Take ★ ${takeCode} (${canonicalId})`, (proj) => {
+      const list = proj.shotTakeLedger?.[canonicalId] ?? [];
+      return {
+        ...proj,
+        shotTakeLedger: {
+          ...(proj.shotTakeLedger ?? {}),
+          [canonicalId]: list.map((t) => ({
+            ...t,
+            circled: t.take === takeNumber,
+          })),
+        },
+      };
+    });
+    setStudioStatusBanner(`Switched circled take on ${canonicalId} to ★ ${takeCode}.`);
+  };
+
+  const handleStageTakesForTranscode = async (
+    scope: { kind: 'scene'; sceneNumber: number } | { kind: 'project' },
+  ) => {
+    const currentLedger = activeProject.shotTakeLedger ?? {};
+    const result = await stageCircledTakesForTranscode({
+      rootHandle: studioRootHandle,
+      takeLedger: currentLedger,
+      scope,
+    });
+
+    if (result.stagedCount === 0) {
+      const scopeLabel =
+        scope.kind === 'scene'
+          ? `SC${String(scope.sceneNumber).padStart(3, '0')}`
+          : activeProject.projectTitle;
+      setStudioStatusBanner(
+        `No un-transcoded circled (★) OCF takes found for ${scopeLabel}. Drop video footage onto shot cards first.`,
+      );
+      return;
+    }
+
+    const scopeLabel =
+      scope.kind === 'scene'
+        ? `SC${String(scope.sceneNumber).padStart(3, '0')}`
+        : 'All Scenes';
+
+    updateActiveProject(
+      `Staged ${result.stagedCount} ★ Take(s) to 04_TRANSCODE_QUEUE (${scopeLabel})`,
+      (proj) => ({
+        ...proj,
+        shotTakeLedger: result.updatedLedger,
+      }),
+    );
+
+    if (!studioRootHandle && result.csvContent) {
+      triggerBrowserDownload(
+        '_AME_Batch_List.csv',
+        result.csvContent,
+        'text/csv;charset=utf-8',
+        hostFlags,
+      );
+      setStudioStatusBanner(
+        `Staged ${result.stagedCount} circled (★) take(s) for ${scopeLabel} and downloaded _AME_Batch_List.csv.`,
+      );
+      return;
+    }
+
+    setStudioStatusBanner(
+      `Staged ${result.stagedCount} circled (★) take(s) into ${result.batchCsvRelPath}.`,
+    );
+  };
+
+  const handleAutoRelinkMezzanine = async () => {
+    if (!studioRootHandle) {
+      setStudioStatusBanner(
+        'Mount a Studio Root Folder first so 05_EDITORIAL_MEZZANINE can be scanned on disk.',
+      );
+      return;
+    }
+    const currentLedger = activeProject.shotTakeLedger ?? {};
+    const result = await autoRelinkMezzanineDirectory(studioRootHandle, currentLedger);
+    if (result.relinkedCount === 0) {
+      setStudioStatusBanner(
+        'Scanned 05_EDITORIAL_MEZZANINE — 0 new matching ProRes/DNxHR mezzanine files found.',
+      );
+      return;
+    }
+    updateActiveProject(
+      `Auto-Relinked ${result.relinkedCount} Mezzanine Take(s) (05_EDITORIAL_MEZZANINE)`,
+      (proj) => ({
+        ...proj,
+        shotTakeLedger: result.updatedLedger,
+      }),
+    );
+    setStudioStatusBanner(
+      `Promoted ${result.relinkedCount} take(s) to MEZZANINE READY from 05_EDITORIAL_MEZZANINE.`,
+    );
+  };
+
+  const handlePurgeTranscodeQueue = async (onlyCompleted: boolean) => {
+    if (!studioRootHandle) {
+      setStudioStatusBanner(
+        'Mount a Studio Root Folder first to purge 04_TRANSCODE_QUEUE files on disk.',
+      );
+      return;
+    }
+    const purged = await purgeTranscodeQueue(
+      studioRootHandle,
+      activeProject.shotTakeLedger ?? {},
+      onlyCompleted,
+    );
+    setStudioStatusBanner(
+      purged > 0
+        ? `Purged ${purged} ${onlyCompleted ? 'completed ' : ''}file(s) from 04_TRANSCODE_QUEUE (03_OCF_DAILIES and 05_EDITORIAL_MEZZANINE preserved).`
+        : '04_TRANSCODE_QUEUE had no matching completed files to purge.',
+    );
+  };
+
+  const handleStageActiveScenePlates = async (sceneNum: number) => {
+    const targetPkg =
+      sceneNum === activeScenePackage.sceneNumber
+        ? activeScenePackage
+        : compileProjectSceneFlowPackage(activeProject, sceneNum, { flowMode });
+    const required = collectSceneRequiredPlates(targetPkg, activeProject.linkedPlatesById);
+    if (required.length === 0) {
+      setStudioStatusBanner(`No required reference plates listed for ${targetPkg.sceneCode}.`);
+      return;
+    }
+
+    if (!studioRootHandle) {
+      setStudioStatusBanner(
+        `Mount a Studio Root Folder first to stage ${required.length} plate(s) into 07_FLOW_STAGE/${targetPkg.sceneCode}/ on disk.`,
+      );
+      return;
+    }
+
+    const blobs = await getDefaultIngredientBlobDriver().listProjectBlobs(activeProject.projectId);
+    const blobByFilename = new Map<string, Blob>();
+    for (const rec of blobs) {
+      blobByFilename.set(rec.sourceFilename.toLowerCase(), rec.blob);
+      blobByFilename.set(`${rec.handle.replace(/^@/, '')}.png`.toLowerCase(), rec.blob);
+    }
+
+    const items = required.map((item) => {
+      const subFolder =
+        item.assetType === 'character' || item.assetType === 'pet'
+          ? 'Characters'
+          : item.assetType === 'location'
+            ? 'Locations'
+            : item.assetType === 'vehicle'
+              ? 'Vehicles'
+              : 'Props';
+      return {
+        fullFileName: item.fullFileName,
+        blob: blobByFilename.get(item.fullFileName.toLowerCase()),
+        sourceRelPath: `01_PLATES/${subFolder}/${item.fullFileName}`,
+      };
+    });
+
+    const stagedCount = await stageScenePlatesToDisk(studioRootHandle, sceneNum, items);
+    setStudioStatusBanner(
+      stagedCount > 0
+        ? `Staged ${stagedCount} plate(s) into 07_FLOW_STAGE/${targetPkg.sceneCode}/ for single-folder Google Flow upload.`
+        : `Could not locate source plate files on disk for ${targetPkg.sceneCode}. Place plates in 01_PLATES/ or attach them in Ref Plates.`,
+    );
+  };
+
+  const dataUrlToPngBlob = async (dataUrl: string): Promise<Blob | null> => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined' || !dataUrl) return null;
+    return new Promise<Blob | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 320;
+        canvas.height = img.naturalHeight || 180;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((blob) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          resolve(blob);
+        }, 'image/png');
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  };
+
+  const handleCopyPlatePng = async (fullFileName: string) => {
+    const cleanLeaf = fullFileName.split(/[/\\]/).pop() ?? fullFileName;
+    const candidateRelPaths = [
+      `01_PLATES/Characters/${cleanLeaf}`,
+      `01_PLATES/Props/${cleanLeaf}`,
+      `01_PLATES/Locations/${cleanLeaf}`,
+      `01_PLATES/Vehicles/${cleanLeaf}`,
+      `01_PLATES/${cleanLeaf}`,
+    ];
+
+    if (studioRootHandle) {
+      for (const rel of candidateRelPaths) {
+        const copiedFromDisk = await copyPlatePngToClipboard(studioRootHandle, rel);
+        if (copiedFromDisk) {
+          setStudioStatusBanner(`Copied binary PNG "${cleanLeaf}" to clipboard for Google Flow paste.`);
+          return;
+        }
+      }
+    }
+
+    // Fallback 1: Stored sliced/master PNG blob in IndexedDB
+    let fallbackBlob: Blob | undefined;
+    try {
+      const blobs = await getDefaultIngredientBlobDriver().listProjectBlobs(
+        activeProject.projectId,
+      );
+      const lowerLeaf = cleanLeaf.toLowerCase();
+      const matchedRec = blobs.find(
+        (b) =>
+          b.sourceFilename.toLowerCase() === lowerLeaf ||
+          `${b.handle.replace(/^@/, '')}.png`.toLowerCase() === lowerLeaf,
+      );
+      if (matchedRec) {
+        fallbackBlob = matchedRec.blob;
+      }
+    } catch {
+      // Continue to thumbnail fallback
+    }
+
+    // Fallback 2: Linked plate 16:9 thumbnail data URL converted to PNG
+    if (!fallbackBlob) {
+      const linked = Object.values(activeProject.linkedPlatesById ?? {}).find(
+        (p) => p.filename.toLowerCase() === cleanLeaf.toLowerCase(),
+      );
+      if (linked?.thumbnailDataUrl) {
+        const converted = await dataUrlToPngBlob(linked.thumbnailDataUrl);
+        if (converted) fallbackBlob = converted;
+      }
+    }
+
+    if (fallbackBlob) {
+      const ok = await copyPlatePngToClipboard(null, cleanLeaf, fallbackBlob);
+      if (ok) {
+        setStudioStatusBanner(`Copied PNG "${cleanLeaf}" to clipboard for Google Flow paste.`);
+        return;
+      }
+    }
+
+    // Final graceful fallback: copy exact filename text
+    await copyTextSafe(cleanLeaf);
+    setStudioStatusBanner(
+      `Copied filename "${cleanLeaf}" (link plate file or mount 01_PLATES/ to copy binary PNG).`,
+    );
   };
 
   const handleOpenMasterStitcher = (
@@ -2249,6 +2818,14 @@ export function App(): React.ReactElement {
       case 'export.allBundle':
         handleDownloadAllEditorialBundle();
         break;
+      case 'editorial.openFacingPage':
+        closeAllStudioModals();
+        setTurnoverModalState({ isOpen: true, tab: 'facing_page' });
+        break;
+      case 'editorial.exportInterchange':
+        closeAllStudioModals();
+        setTurnoverModalState({ isOpen: true, tab: 'turnover_files' });
+        break;
       case 'edit.undo':
         handleUndo();
         break;
@@ -2421,6 +2998,28 @@ export function App(): React.ReactElement {
         setHelpModalTab('STORAGE_ABOUT');
         setIsHelpModalOpen(true);
         break;
+      case 'stage.openWorkspace':
+      case 'stage.lockShotWithLayoutGuide':
+        closeAllStudioModals();
+        setIsStoryboardStageOpen(true);
+        break;
+      case 'stage.openEnvironmentTriage':
+      case 'stage.clayToPaintedPlate':
+        closeAllStudioModals();
+        setIsEnvironmentTriageOpen(true);
+        break;
+      case 'stage.exportSceneFrameBakeZip':
+        handleExportActiveSceneFrameBakeZip();
+        break;
+      case 'stage.openMasteringDrawer':
+      case 'stage.turnaround8View':
+      case 'stage.importApprovedSceneFramesZip':
+      case 'stage.linkTwoShotTransitionBridge':
+      case 'stage.planDialogueStem':
+      case 'stage.masterTrue4kMezzanine':
+        closeAllStudioModals();
+        setIsStageMasteringOpen(true);
+        break;
     }
   };
 
@@ -2450,7 +3049,17 @@ export function App(): React.ReactElement {
                         ? 'stress_test_audit'
                         : isFlowWorkspaceModalOpen
                           ? 'flow_workspace_setup'
-                          : 'none';
+                          : turnoverModalState.isOpen
+                            ? 'editorial_turnover'
+                            : masterStitcherState.isOpen
+                              ? 'master_stitcher'
+                              : isStoryboardStageOpen
+                                ? 'storyboard_stage'
+                                : isEnvironmentTriageOpen
+                                  ? 'environment_triage'
+                                  : isStageMasteringOpen
+                                    ? 'stage_production_mastering'
+                                    : 'none';
 
   const latestKeyboardHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   latestKeyboardHandlerRef.current = (e: KeyboardEvent) => {
@@ -2502,7 +3111,7 @@ export function App(): React.ReactElement {
     onExecuteCommand: executeCraftCommand,
     getDocInspect: (): CraftDocInspectSnapshot => ({
       appId: 'google-flow-feature-film-studio',
-      version: '2.2.0',
+      version: '2.3.0',
       projectId: activeProject.projectId,
       projectTitle: activeProject.projectTitle,
       isBuiltInGoldStandard: Boolean(activeProject.isBuiltInGoldStandard),
@@ -2545,12 +3154,45 @@ export function App(): React.ReactElement {
         createdAtIso: entry.createdAtIso,
       })),
     }),
+    onConductorPacket: (params?: Record<string, unknown>) => {
+      const requestedShotId =
+        typeof params?.shotId === 'string' && params.shotId.trim()
+          ? params.shotId.trim()
+          : (selectedShotEntry?.shot.shotId ?? `${activeScenePackage.sceneCode}_SH01`);
+      return buildShotConductorContextPacket(activeProject, requestedShotId, flowMode);
+    },
+    onConductorPatch: (params?: Record<string, unknown>) => {
+      const patch = (params ?? {}) as OneSwoopDirectorPatchSpec;
+      const result = applyOneSwoopDirectorPatch(activeProject, patch);
+      updateActiveProject('Applied One-Swoop AI Conductor Patch', () => result.project);
+      return {
+        ok: true,
+        appliedVoiceLocks: result.appliedVoiceLocks,
+        appliedPlateScopeLinks: result.appliedPlateScopeLinks,
+        appliedTransitionBridges: result.appliedTransitionBridges,
+        rejectedTransitionBridges: result.rejectedTransitionBridges,
+      };
+    },
+    onConductorAutoHeal: () => {
+      const report = autoHealProjectContinuityAndStage(activeProject, { flowMode });
+      updateActiveProject('Auto-Healed Studio Continuity & Pure Audio Rules', () => report.project);
+      return {
+        ok: true,
+        seededClusterCount: report.seededClusterCount,
+        seededStageLocationCount: report.seededStageLocationCount,
+        seededLockedShotCount: report.seededLockedShotCount,
+        validatedThresholdBridgeCount: report.validatedThresholdBridgeCount,
+        purgedInvalidBridgeShotIds: report.purgedInvalidBridgeShotIds,
+        healedCustomPromptShotIds: report.healedCustomPromptShotIds,
+      };
+    },
+    onConductorAudit: () => auditStudioProjectHeadless(activeProject, flowMode),
   });
   latestWebApiDispatchRef.current = {
     onExecuteCommand: executeCraftCommand,
     getDocInspect: () => ({
       appId: 'google-flow-feature-film-studio',
-      version: '2.2.0',
+      version: '2.3.0',
       projectId: activeProject.projectId,
       projectTitle: activeProject.projectTitle,
       isBuiltInGoldStandard: Boolean(activeProject.isBuiltInGoldStandard),
@@ -2593,6 +3235,39 @@ export function App(): React.ReactElement {
         createdAtIso: entry.createdAtIso,
       })),
     }),
+    onConductorPacket: (params?: Record<string, unknown>) => {
+      const requestedShotId =
+        typeof params?.shotId === 'string' && params.shotId.trim()
+          ? params.shotId.trim()
+          : (selectedShotEntry?.shot.shotId ?? `${activeScenePackage.sceneCode}_SH01`);
+      return buildShotConductorContextPacket(activeProject, requestedShotId, flowMode);
+    },
+    onConductorPatch: (params?: Record<string, unknown>) => {
+      const patch = (params ?? {}) as OneSwoopDirectorPatchSpec;
+      const result = applyOneSwoopDirectorPatch(activeProject, patch);
+      updateActiveProject('Applied One-Swoop AI Conductor Patch', () => result.project);
+      return {
+        ok: true,
+        appliedVoiceLocks: result.appliedVoiceLocks,
+        appliedPlateScopeLinks: result.appliedPlateScopeLinks,
+        appliedTransitionBridges: result.appliedTransitionBridges,
+        rejectedTransitionBridges: result.rejectedTransitionBridges,
+      };
+    },
+    onConductorAutoHeal: () => {
+      const report = autoHealProjectContinuityAndStage(activeProject, { flowMode });
+      updateActiveProject('Auto-Healed Studio Continuity & Pure Audio Rules', () => report.project);
+      return {
+        ok: true,
+        seededClusterCount: report.seededClusterCount,
+        seededStageLocationCount: report.seededStageLocationCount,
+        seededLockedShotCount: report.seededLockedShotCount,
+        validatedThresholdBridgeCount: report.validatedThresholdBridgeCount,
+        purgedInvalidBridgeShotIds: report.purgedInvalidBridgeShotIds,
+        healedCustomPromptShotIds: report.healedCustomPromptShotIds,
+      };
+    },
+    onConductorAudit: () => auditStudioProjectHeadless(activeProject, flowMode),
   };
 
   // Mount `window.flowcraft` once per hostFlags (`craft-web-api` / `craft-web-host` JSON & `?host=parent` bridge)
@@ -2605,6 +3280,10 @@ export function App(): React.ReactElement {
       getDocInspect: () => latestWebApiDispatchRef.current.getDocInspect(),
       getUiInspect: () => latestWebApiDispatchRef.current.getUiInspect(),
       getHistoryInspect: () => latestWebApiDispatchRef.current.getHistoryInspect(),
+      onConductorPacket: (params) => latestWebApiDispatchRef.current.onConductorPacket(params),
+      onConductorPatch: (params) => latestWebApiDispatchRef.current.onConductorPatch(params),
+      onConductorAutoHeal: () => latestWebApiDispatchRef.current.onConductorAutoHeal(),
+      onConductorAudit: () => latestWebApiDispatchRef.current.onConductorAudit(),
       onPrepareQuit: async () => {
         stampSyncCleanExitBeacon(sessionIdRef.current);
         await Promise.all([
@@ -2644,6 +3323,10 @@ export function App(): React.ReactElement {
   const handleIngestFilesFromSidebar = async (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
     const allFiles = Array.from(fileList);
+    if (allFiles.some((f) => isZipArchiveFile(f))) {
+      await handleLinkPlatesFolder(allFiles);
+      return;
+    }
     const pdfDropped = allFiles.some(
       (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
     );
@@ -2710,6 +3393,18 @@ export function App(): React.ReactElement {
 
   const latestResetShotLinksRef = useRef(handleResetShotLinks);
   latestResetShotLinksRef.current = handleResetShotLinks;
+  const latestMountRootRef = useRef(handleMountStudioRoot);
+  latestMountRootRef.current = handleMountStudioRoot;
+  const latestStageTakesRef = useRef(handleStageTakesForTranscode);
+  latestStageTakesRef.current = handleStageTakesForTranscode;
+  const latestAutoRelinkRef = useRef(handleAutoRelinkMezzanine);
+  latestAutoRelinkRef.current = handleAutoRelinkMezzanine;
+  const latestPurgeQueueRef = useRef(handlePurgeTranscodeQueue);
+  latestPurgeQueueRef.current = handlePurgeTranscodeQueue;
+  const latestStageScenePlatesRef = useRef(handleStageActiveScenePlates);
+  latestStageScenePlatesRef.current = handleStageActiveScenePlates;
+  const latestSelectedSceneRef = useRef(clampedSelectedSceneNumber);
+  latestSelectedSceneRef.current = clampedSelectedSceneNumber;
 
   const scriptCraftCommandRegistry = useMemo(
     () =>
@@ -2726,6 +3421,33 @@ export function App(): React.ReactElement {
           globalPlatesFolderInputRef.current?.click();
         },
         onResetShotLinks: (shotId) => latestResetShotLinksRef.current(shotId),
+        onOpenFacingPage: () => {
+          setTurnoverModalState({ isOpen: true, tab: 'facing_page' });
+        },
+        onExportInterchange: () => {
+          setTurnoverModalState({ isOpen: true, tab: 'turnover_files' });
+        },
+        onMountStudioRoot: () => latestMountRootRef.current(),
+        onStageCircledTranscodeBatch: (ctx) =>
+          latestStageTakesRef.current(
+            ctx.args?.scope === 'project'
+              ? { kind: 'project' }
+              : { kind: 'scene', sceneNumber: ctx.sceneNumber ?? latestSelectedSceneRef.current },
+          ),
+        onAutoRelinkMezzanine: () => latestAutoRelinkRef.current(),
+        onPurgeTranscodeQueue: (ctx) =>
+          latestPurgeQueueRef.current(ctx.args?.onlyCompleted ?? true),
+        onStageActiveScenePlates: (ctx) =>
+          latestStageScenePlatesRef.current(ctx.sceneNumber ?? latestSelectedSceneRef.current),
+        onOpenStageWorkspace: () => {
+          setIsStoryboardStageOpen(true);
+        },
+        onOpenEnvironmentTriage: () => {
+          setIsEnvironmentTriageOpen(true);
+        },
+        onOpenStageMasteringDrawer: () => {
+          setIsStageMasteringOpen(true);
+        },
       }),
     [],
   );
@@ -2776,7 +3498,7 @@ export function App(): React.ReactElement {
       <input
         ref={globalIngredientsInputRef}
         type="file"
-        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+        accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
         multiple
         className="sr-only"
         onChange={(e) => {
@@ -2841,6 +3563,49 @@ export function App(): React.ReactElement {
         onLinkPlatesFolderTrigger={() =>
           void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'plates.linkFolder')
         }
+        onMountRootTrigger={() =>
+          void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'project.mountStudioRoot')
+        }
+        onStageTakesTrigger={() =>
+          void dispatchScriptCraftCommand(
+            scriptCraftCommandRegistry,
+            'media.stageCircledTranscodeBatch',
+            { sceneNumber: clampedSelectedSceneNumber, args: { scope: 'scene' } },
+          )
+        }
+        onAutoRelinkTrigger={() =>
+          void dispatchScriptCraftCommand(scriptCraftCommandRegistry, 'media.autoRelinkMezzanine')
+        }
+        onPurgeQueueTrigger={() =>
+          void dispatchScriptCraftCommand(
+            scriptCraftCommandRegistry,
+            'media.purgeTranscodeQueue',
+            { args: { onlyCompleted: true } },
+          )
+        }
+        onStageActiveScenePlatesTrigger={() =>
+          void dispatchScriptCraftCommand(
+            scriptCraftCommandRegistry,
+            'plates.stageActiveScene',
+            { sceneNumber: clampedSelectedSceneNumber },
+          )
+        }
+        isStoryboardStageOpen={isStoryboardStageOpen}
+        onOpenStoryboardStage={() => {
+          closeAllStudioModals();
+          setIsStoryboardStageOpen(true);
+        }}
+        onDownloadBlenderBridgeAddonPy={() => {
+          const addonSource = buildCarbonBlenderBridgePythonAddon(activeProject.projectTitle);
+          downloadBlobSafe({
+            filename: 'carbon_blender_bridge.py',
+            content: addonSource,
+            mimeType: 'text/x-python;charset=utf-8',
+          });
+          setStudioStatusBanner(
+            'Downloaded optional Blender 4.x Bridge Add-On (carbon_blender_bridge.py).',
+          );
+        }}
         onExecuteCommand={executeCraftCommand}
         recoveryAlertMessage={crashRecoveryBanner}
         onOpenRecoveryHistory={() => setIsHistoryDrawerOpen(true)}
@@ -2849,10 +3614,10 @@ export function App(): React.ReactElement {
 
       {/* ZONES 2, 3 & 4 — Calm 3-Column Progressive-Disclosure Studio Body */}
       <div id="top" className="flex-1 flex flex-col lg:flex-row min-w-0 max-w-full">
-        {/* ZONE 2 — Collapsible 280px Left Sidebar (`Scenes` | `Reference Plates`) */}
+        {/* ZONE 2 — Collapsible 280px Left Sidebar (`Scenes` | `Reference Plates` | `3D Worlds` | `Disk Tree`) */}
         <StudioErrorBoundary
           compact
-          boundaryTitle="Left Sidebar (Scenes & Reference Plates)"
+          boundaryTitle="Left Sidebar (Scenes, Reference Plates & Disk Tree)"
           resetKey={`${activeProject.projectId}-${activeRailTab}`}
         >
           <CraftToolRailSidebar
@@ -2871,6 +3636,8 @@ export function App(): React.ReactElement {
             historyJournal={historyJournal}
             blobCacheVersion={blobCacheVersion}
             masterThumbUrlsByKey={masterThumbUrlsByKey}
+            rootHandle={studioRootHandle}
+            takeLedger={activeProject.shotTakeLedger ?? {}}
             onChangeTab={(tab) => setActiveRailTab(tab)}
             onToggleCollapse={() => setIsSidebarCollapsed((c) => !c)}
             onSelectScene={(num) => {
@@ -2890,6 +3657,16 @@ export function App(): React.ReactElement {
             onOpenMasterStitcher={handleOpenMasterStitcher}
             onMasterSheetSaved={handleMasterSheetSaved}
             onRejectPdfUpload={(msg) => setStudioStatusBanner(msg)}
+            onMountRoot={() => void handleMountStudioRoot()}
+            onStageSceneTakes={(sceneNum) =>
+              void handleStageTakesForTranscode({ kind: 'scene', sceneNumber: sceneNum })
+            }
+            onStageAllTakes={() => void handleStageTakesForTranscode({ kind: 'project' })}
+            onAutoRelinkMezzanine={() => void handleAutoRelinkMezzanine()}
+            onPurgeQueue={(onlyCompleted) => void handlePurgeTranscodeQueue(onlyCompleted)}
+            onStageActiveScenePlates={(sceneNum) => void handleStageActiveScenePlates(sceneNum)}
+            onCopyPlatePng={(name) => void handleCopyPlatePng(name)}
+            onSaveCharacterVoicePreset={handleSaveFlowVoiceLockPreset}
           />
         </StudioErrorBoundary>
 
@@ -3452,8 +4229,19 @@ export function App(): React.ReactElement {
               </div>
             )}
 
-            {/* Dedicated Uncluttered Lower-Right Anchor: Script Preview for Scene <N> */}
+            {/* Dedicated Uncluttered Lower-Right Anchor: 3D Stage + Script Preview for Scene <N> */}
             <div className="px-4 pb-3 pt-1 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                data-testid="scene-open-3d-stage-btn"
+                onClick={() => {
+                  closeAllStudioModals();
+                  setIsStoryboardStageOpen(true);
+                }}
+                className="inline-flex h-7 items-center rounded-[3px] border border-white/15 bg-[#171a1f] px-3 text-xs font-medium text-slate-200 hover:border-white/25 hover:text-white transition-colors whitespace-nowrap"
+              >
+                3D Stage ({activeScenePackage.sceneCode})
+              </button>
               <button
                 type="button"
                 data-testid="scene-script-preview-btn"
@@ -3545,6 +4333,7 @@ export function App(): React.ReactElement {
                       isSelected={selectedShotEntry?.shot.shotId === shot.shotId}
                       isCompleted={Boolean(completedShotIds[shot.shotId])}
                       masterThumbUrlsByKey={masterThumbUrlsByKey}
+                      takes={activeProject.shotTakeLedger?.[shot.shotId]}
                       onSelectShot={(shotId) => {
                         setSelectedShotId(shotId);
                         setRightRailMode((prev) =>
@@ -3566,6 +4355,11 @@ export function App(): React.ReactElement {
                         void handleDropFilesOnSlot(sid, slotNum, files, scope)
                       }
                       onClearManualSlotLink={handleClearManualSlotLink}
+                      onIngestFootageDrop={(sid, file) =>
+                        void handleIngestShotFootageDrop(sid, file)
+                      }
+                      onSwitchCircledTake={handleSwitchCircledTake}
+                      onCopyPlatePng={(name) => void handleCopyPlatePng(name)}
                     />
                   ))}
                 </div>
@@ -3693,6 +4487,10 @@ export function App(): React.ReactElement {
               onSaveCustomCompiledPrompt={handleSaveCustomCompiledPrompt}
               onResetAllShotEdits={handleResetAllShotEdits}
               onDownloadSceneBlenderPy={handleDownloadBlenderBlockoutPy}
+              onOpenStageMasteringDrawer={() => {
+                closeAllStudioModals();
+                setIsStageMasteringOpen(true);
+              }}
             />
           )}
         </StudioErrorBoundary>
@@ -3815,7 +4613,73 @@ export function App(): React.ReactElement {
               flowMode={flowMode}
               includeFlowAgentCollectionDirective={includeFlowAgentCollectionDirective}
               onToggleFlowAgentCollectionDirective={handleToggleFlowCollectionDirective}
+              onSaveFlowVoiceLockPreset={handleSaveFlowVoiceLockPreset}
               onClose={() => setIsFlowWorkspaceModalOpen(false)}
+            />
+          )}
+
+          {turnoverModalState.isOpen && (
+            <EditorialTurnoverModal
+              isOpen={turnoverModalState.isOpen}
+              initialTab={turnoverModalState.tab}
+              scenePackage={activeScenePackage}
+              project={activeProject}
+              onClose={() => setTurnoverModalState((s) => ({ ...s, isOpen: false }))}
+            />
+          )}
+
+          {isStoryboardStageOpen && (
+            <SceneStoryboardStageWorkspace
+              project={activeProject}
+              activeSceneNumber={clampedSelectedSceneNumber}
+              initialShotNumber={(selectedShotEntry?.index ?? 0) + 1}
+              sceneShotCount={activeScenePackage.totalCuts}
+              shotCharacterNamesByShotNumber={Object.fromEntries(
+                activeScenePackage.shots.map((s) => [
+                  s.shotNumber,
+                  s.characterIngredient
+                    ? [s.characterIngredient.label.split('—')[0].trim()]
+                    : [],
+                ]),
+              )}
+              onClose={() => setIsStoryboardStageOpen(false)}
+              onSaveStageState={handleSaveStageState}
+              onOpenStageMasteringDrawer={() => {
+                setIsStoryboardStageOpen(false);
+                setIsStageMasteringOpen(true);
+              }}
+            />
+          )}
+
+          {isEnvironmentTriageOpen && (
+            <EnvironmentTriageDrawerModal
+              isOpen={isEnvironmentTriageOpen}
+              project={activeProject}
+              activeSceneNumber={clampedSelectedSceneNumber}
+              onApproveCluster={handleApproveEnvironmentCluster}
+              onApproveAllClusters={handleApproveAllEnvironmentClusters}
+              onOpenThreeJsStage={() => {
+                setIsEnvironmentTriageOpen(false);
+                setIsStoryboardStageOpen(true);
+              }}
+              onClose={() => setIsEnvironmentTriageOpen(false)}
+            />
+          )}
+
+          {isStageMasteringOpen && (
+            <StageProductionMasteringDrawer
+              isOpen={isStageMasteringOpen}
+              project={activeProject}
+              scenePackage={activeScenePackage}
+              selectedShotId={selectedShotEntry?.shot.shotId ?? null}
+              onIngestApprovedZipOrPlates={(files) => handleLinkPlatesFolder(files)}
+              onSaveTwoShotTransitionBridge={handleSaveTwoShotTransitionBridge}
+              onRemoveTwoShotTransitionBridge={handleRemoveTwoShotTransitionBridge}
+              onOpenThreeJsStage={() => {
+                setIsStageMasteringOpen(false);
+                setIsStoryboardStageOpen(true);
+              }}
+              onClose={() => setIsStageMasteringOpen(false)}
             />
           )}
 

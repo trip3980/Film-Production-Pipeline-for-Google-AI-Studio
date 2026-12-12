@@ -3,12 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "============================================================================"
-echo "  Google Flow Feature-Film Studio v2.2.0 — Linux Quick Launcher"
+echo "  Google Flow Feature-Film Studio v2.3.0 — Linux Quick Launcher"
 echo "============================================================================"
 
 if [ ! -f "dist/index.html" ]; then
   if ! command -v npm >/dev/null 2>&1; then
-    echo "For zero-install portable mode, download Google-Flow-Film-Studio-Linux.AppImage from GitHub Releases."
+    echo "For zero-install portable mode, download Google-Flow-Film-Studio-2.3.0-Linux-x64.AppImage from GitHub Releases."
     exit 1
   fi
   if [ ! -d "node_modules" ]; then

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { CompiledSceneFlowPackage, FlowGenerationMode } from '../lib/googleFlowCompiler';
 import { buildFlowWorkspaceSetupBundle } from '../services/flowWorkspaceOptimizer';
-import type { ProjectPack } from '../types/projectPack';
+import type { FlowAssignedVoiceLockRecord, ProjectPack } from '../types/projectPack';
 import { copyTextSafe } from '../utils/exportSafe';
 import { StudioErrorBoundary } from './StudioErrorBoundary';
 
@@ -32,6 +32,7 @@ export interface GoogleFlowWorkspaceModalProps {
   flowMode: FlowGenerationMode;
   includeFlowAgentCollectionDirective: boolean;
   onToggleFlowAgentCollectionDirective: (nextEnabled: boolean) => void;
+  onSaveFlowVoiceLockPreset?: (record: FlowAssignedVoiceLockRecord) => void;
   onClose: () => void;
 }
 
@@ -43,6 +44,7 @@ export const GoogleFlowWorkspaceModal: React.FC<GoogleFlowWorkspaceModalProps> =
   flowMode,
   includeFlowAgentCollectionDirective,
   onToggleFlowAgentCollectionDirective,
+  onSaveFlowVoiceLockPreset,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<FlowWorkspaceTabId>(initialTab);
@@ -446,18 +448,51 @@ export const GoogleFlowWorkspaceModal: React.FC<GoogleFlowWorkspaceModalProps> =
                           </button>
                         </div>
 
-                        {/* Shared Voice Group Badge */}
-                        <div className="flex items-start gap-2 rounded-[4px] border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-100">
-                          <Volume2
-                            className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <span className="font-semibold">{card.sharedVoiceGroupLabel}</span>
-                            <span className="block text-[11px] text-amber-200/85">
-                              Timbre: {card.voiceTimbreSummary}
-                            </span>
+                        {/* Shared Voice Group Badge + Persistent Flow UI Voice Preset */}
+                        <div className="space-y-1.5 rounded-[4px] border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-100">
+                          <div className="flex items-start gap-2">
+                            <Volume2
+                              className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <span className="font-semibold">{card.sharedVoiceGroupLabel}</span>
+                              <span className="block text-[11px] text-amber-200/85">
+                                Timbre: {card.voiceTimbreSummary}
+                              </span>
+                            </div>
                           </div>
+                          {onSaveFlowVoiceLockPreset && (
+                            <div className="flex items-center gap-1.5 pt-1 border-t border-amber-400/20">
+                              <label
+                                htmlFor={`voice-preset-${card.handle}`}
+                                className="text-[10.5px] text-amber-200 shrink-0"
+                              >
+                                Assigned Flow Voice:
+                              </label>
+                              <input
+                                id={`voice-preset-${card.handle}`}
+                                type="text"
+                                defaultValue={card.flowUiAssignedVoiceName ?? ''}
+                                placeholder="e.g. Umbreel male smooth"
+                                onBlur={(e) => {
+                                  const val = e.target.value.trim();
+                                  if (val !== (card.flowUiAssignedVoiceName ?? '')) {
+                                    onSaveFlowVoiceLockPreset({
+                                      voiceGroupId: card.sharedVoiceGroupId,
+                                      characterDisplayName: card.characterDisplayName,
+                                      flowUiAssignedVoiceName: val || undefined,
+                                      primaryVoiceLockedHandle:
+                                        card.sharedVoiceSiblingHandles[0] ?? card.handle,
+                                      linkedHandles: card.sharedVoiceSiblingHandles,
+                                      updatedAtIso: new Date().toISOString(),
+                                    });
+                                  }
+                                }}
+                                className="h-6 flex-1 rounded-[3px] border border-amber-300/30 bg-[#0b0c0e] px-2 font-mono text-[11px] text-amber-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {/* Recommended 1-2 .png/.jpg Image Plates */}

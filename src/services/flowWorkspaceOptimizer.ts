@@ -51,6 +51,7 @@ export interface FlowCharacterVoiceSetupCard {
   outfitLabel: string;
   sharedVoiceGroupId: string;
   sharedVoiceGroupLabel: string;
+  flowUiAssignedVoiceName?: string;
   sharedVoiceSiblingCount: number;
   sharedVoiceSiblingHandles: `@${string}`[];
   voiceTimbreSummary: string;
@@ -326,8 +327,8 @@ export function buildFlowWorkspaceSetupBundle(params: {
           .join('; ')}) and chronological character outfit plates.`
       : `Enforce strict wardrobe, prop, and left/right eyeline continuity across every chronological scene look in the project.`;
 
-  const card3Title = `${project.projectTitle} — Dialogue, Foley & Character Continuity Locks`;
-  const card3Instruction = `Render authentic diegetic room ambience and concrete physical foley only, with zero background musical score and zero burned-in captions. Speak onscreen dialogue with natural 1.0x Medium/MCU lip-sync ONLY when a shot explicitly states "@Character says: ..."; keep visible characters' mouths completely closed and silent on all SILENT FOLEY shots, OFF-SCREEN (O.S.) listener shots, and [NLE V.O. GUIDE TRACK] voiceover shots. ${continuitySpecifics}`;
+  const card3Title = `${project.projectTitle} — Pure Video, Dry Isolated Dialogue & Continuity Locks`;
+  const card3Instruction = `Output pure silent video or dry isolated spoken dialogue voice only, with zero background musical score, zero sound effects, zero ambient room tone, and zero burned-in captions. Speak onscreen dialogue with natural 1.0x Medium/MCU lip-sync ONLY when a shot explicitly states "@Character says: ..."; keep visible characters' mouths completely closed and silent on all silent picture shots, OFF-SCREEN (O.S.) listener shots, and [NLE V.O. GUIDE TRACK] voiceover shots. ${continuitySpecifics}`;
 
   const memoryCards: [FlowAgentMemoryCard, FlowAgentMemoryCard, FlowAgentMemoryCard] = [
     {
@@ -389,6 +390,10 @@ export function buildFlowWorkspaceSetupBundle(params: {
 
   const characterVoiceCards: FlowCharacterVoiceSetupCard[] = speakingEntries.map((entry) => {
     const groupKey = normalizeVoiceGroupKey(entry);
+    const sharedVoiceGroupId = `voice_group_${groupKey}`;
+    const storedVoiceLock =
+      project.flowVoiceLocksByGroup?.[sharedVoiceGroupId] ??
+      project.flowVoiceLocksByGroup?.[groupKey];
     const siblings = siblingsByVoiceGroup.get(groupKey) ?? [entry];
     const baseDisplayName = entry.characterName.split(/[—(]/)[0].trim() || entry.characterName;
     const voiceMeta = buildVoiceSampleForCharacter(groupKey, baseDisplayName, project);
@@ -407,12 +412,15 @@ export function buildFlowWorkspaceSetupBundle(params: {
         : null;
 
     const watchClause = watchStateBadge ? ` Continuity lock: ${watchStateBadge}.` : '';
+    const assignedPresetNote = storedVoiceLock?.flowUiAssignedVoiceName
+      ? ` Assigned Google Flow Voice Preset: "${storedVoiceLock.flowUiAssignedVoiceName}".`
+      : '';
     const sharedVoiceReminder =
       siblings.length > 1
         ? ` Bind the exact same Flow Voice preset across all ${siblings.length} outfit entries (${siblings.map((s) => s.handle).join(', ')}) so ${baseDisplayName}'s voice never drifts mid-film.`
         : '';
 
-    const characterInfoCopyText = `${entry.characterName} (${entry.label} · ${sceneRangeSummary}). ${entry.visualDescriptor}.${watchClause} Visual surface lock: ${entry.negativeSurfaceLock}; ${styleSpec.shortTag} 2D cel ink & paint on plain #FAF5E8 cream reference plate.${sharedVoiceReminder}`;
+    const characterInfoCopyText = `${entry.characterName} (${entry.label} · ${sceneRangeSummary}). ${entry.visualDescriptor}.${watchClause}${assignedPresetNote} Visual surface lock: ${entry.negativeSurfaceLock}; ${styleSpec.shortTag} 2D cel ink & paint on plain #FAF5E8 cream reference plate.${sharedVoiceReminder}`;
 
     return {
       lookId: entry.lookId,
@@ -421,11 +429,14 @@ export function buildFlowWorkspaceSetupBundle(params: {
       characterKey: entry.characterKey,
       characterDisplayName: baseDisplayName,
       outfitLabel: entry.label,
-      sharedVoiceGroupId: `voice_group_${groupKey}`,
+      sharedVoiceGroupId,
       sharedVoiceGroupLabel:
         siblings.length > 1
           ? `${voiceMeta.groupLabel} (${siblings.length} Outfits Linked)`
           : voiceMeta.groupLabel,
+      ...(storedVoiceLock?.flowUiAssignedVoiceName
+        ? { flowUiAssignedVoiceName: storedVoiceLock.flowUiAssignedVoiceName }
+        : {}),
       sharedVoiceSiblingCount: siblings.length,
       sharedVoiceSiblingHandles: siblings.map((s) => s.handle),
       voiceTimbreSummary: voiceMeta.timbreSummary,
@@ -585,8 +596,8 @@ Tool UI & Inputs:
 2. Parsed Shot Queue Cards showing each shot's canonical clip ID (${activeScenePackage.sceneCode}_SH01, ${activeScenePackage.sceneCode}_SH02, ...), duration, lens/scale, Action delta, Audio/Lip-Sync rule, and up to 3 bound @Character / @Library Image Plate slots (.png / .jpg / .webp).
 3. Hard Guardrails locked on every generated shot:
    - Video Model: Omni Flash 1.2 (or selected Veo 3.1 mode) · Orientation: 16:9 · Outputs: x1 per shot (never x2 or x4) · Confirm before generating: Always.
-   - Maximum 3 Reference Image Plates attached per shot (1 room/wall plate + 1–2 focal @Character or prop plates); render #4+ background figures as painted 2D silhouettes.
-   - Diegetic room ambience and foley only, zero musical score, zero subtitles/watermarks, natural 1.0x Medium/MCU lip-sync ONLY on "@Character says:" lines, and closed silent mouths on SILENT FOLEY and [NLE V.O. GUIDE TRACK] shots.
+   - Maximum 3 Reference Image Plates attached per shot (1 StageRef Frame-0 or room/wall plate + 1–2 focal @Character or prop plates); render #4+ background figures as painted 2D silhouettes.
+   - Pure silent video output on silent/VO/OS shots and dry isolated spoken dialogue voice track only on "@Character says:" lines, zero musical score, zero sound effects, zero ambient room tone, zero subtitles/watermarks, and closed silent mouths on silent and [NLE V.O. GUIDE TRACK] shots.
 4. Post-Generation Auto-Rename & Collection Action:
    - Tag and rename each completed clip in chronological order using its exact canonical ID (${activeScenePackage.sceneCode}_SH01, ${activeScenePackage.sceneCode}_SH02, ...) and group the batch into Collection "${activeScenePackage.sceneCode} — ${activeScenePackage.slugline.replace(/"/g, "'")}" so downloaded .mp4 dailies relink 1-to-1 in Premiere Pro, Final Cut Pro, OpenTimelineIO, and Blender.`;
 

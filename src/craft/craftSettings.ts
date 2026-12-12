@@ -110,7 +110,7 @@ export function buildDefaultCraftSettings(): CraftSettingsDocument {
     },
     flow_editorial: {
       defaultFlowMode: 'OMNI_FLASH_15S_720P',
-      defaultNleSuite: 'adobe_premiere',
+      defaultNleSuite: 'craft_otio',
       defaultAspectRatio: '16:9',
       premiereTimebaseFps: 24,
       includeFlowAgentCollectionDirective: true,

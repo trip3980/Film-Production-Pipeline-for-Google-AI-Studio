@@ -2,13 +2,13 @@
 setlocal
 cd /d "%~dp0.."
 echo ============================================================================
-echo   Google Flow Feature-Film Studio v2.2.0 — Windows Quick Launcher
+echo   Google Flow Feature-Film Studio v2.3.0 — Windows Quick Launcher
 echo ============================================================================
 
 if not exist "dist\index.html" (
   where npm >nul 2>nul
   if %ERRORLEVEL% neq 0 (
-    echo For zero-install portable mode, download Google-Flow-Film-Studio-Windows-Portable.exe from GitHub Releases.
+    echo For zero-install portable mode, download Google-Flow-Film-Studio-2.3.0-Windows-Portable.exe from GitHub Releases.
     pause
     exit /b 1
   )

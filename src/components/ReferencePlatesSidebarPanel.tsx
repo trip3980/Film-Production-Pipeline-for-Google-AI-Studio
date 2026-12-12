@@ -30,6 +30,7 @@ import {
 } from '../services/plateAutoMatcher';
 import { readDroppedDataTransferFiles } from '../services/projectFolderInspector';
 import type {
+  FlowAssignedVoiceLockRecord,
   FlowMasterSheetRecord,
   LinkedReferencePlateRecord,
   ManualSlotPlateLink,
@@ -49,6 +50,7 @@ export interface ReferencePlatesSidebarPanelProps {
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
+  onSaveCharacterVoicePreset?: (record: FlowAssignedVoiceLockRecord) => void;
 }
 
 interface MasterEntryDisplay {
@@ -99,6 +101,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   onOpenMasterStitcher,
   onMasterSheetSaved,
   onRejectPdfUpload,
+  onSaveCharacterVoicePreset,
 }) => {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -115,6 +118,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   } | null>(null);
   const [isRepacking, setIsRepacking] = useState<boolean>(false);
   const [plateFilterQuery, setPlateFilterQuery] = useState<string>('');
+  const [voiceDraftByHandle, setVoiceDraftByHandle] = useState<Record<string, string>>({});
   const [expandedMasterGroups, setExpandedMasterGroups] = useState<
     Record<'characters' | 'vehicles' | 'pets' | 'props' | 'locations', boolean>
   >({
@@ -207,6 +211,57 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       sceneCount: sceneSet.size,
     };
   }, [project.linkedPlatesById, activeScenePackage.sceneNumber]);
+
+  const activeSceneApprovedFrame0Count = useMemo(() => {
+    let approved = 0;
+    for (const shot of activeScenePackage.shots) {
+      const locked = project.lockedStageShotsByShotId?.[shot.shotId];
+      if (
+        shot.stageFrameTier === 'approved_2d_keyframe' ||
+        locked?.stageFrameTier === 'approved_2d_keyframe'
+      ) {
+        approved += 1;
+      }
+    }
+    return approved;
+  }, [activeScenePackage.shots, project.lockedStageShotsByShotId]);
+
+  const resolveExistingVoicePreset = (handle: `@${string}`): string => {
+    if (voiceDraftByHandle[handle] !== undefined) {
+      return voiceDraftByHandle[handle]!;
+    }
+    const groups = Object.values(project.flowVoiceLocksByGroup ?? {});
+    const matched = groups.find(
+      (g) =>
+        (g.linkedHandles ?? []).includes(handle) ||
+        g.voiceGroupId.toLowerCase() === handle.replace(/^@/, '').toLowerCase(),
+    );
+    return matched?.flowUiAssignedVoiceName ?? '';
+  };
+
+  const commitVoicePresetForCharacter = (entry: MasterEntryDisplay, rawVal: string) => {
+    if (!onSaveCharacterVoicePreset) return;
+    const cleaned = rawVal.trim();
+    if (!cleaned) return;
+    const groups = Object.values(project.flowVoiceLocksByGroup ?? {});
+    const existing = groups.find(
+      (g) =>
+        (g.linkedHandles ?? []).includes(entry.handle) ||
+        g.voiceGroupId.toLowerCase() === entry.handle.replace(/^@/, '').toLowerCase(),
+    );
+    if (existing && existing.flowUiAssignedVoiceName === cleaned) {
+      return;
+    }
+    onSaveCharacterVoicePreset({
+      voiceGroupId: existing?.voiceGroupId ?? entry.handle.replace(/^@/, '').toLowerCase(),
+      characterDisplayName:
+        existing?.characterDisplayName ?? prettifySlugLabelIfNeeded(entry.label),
+      flowUiAssignedVoiceName: cleaned,
+      primaryVoiceLockedHandle: existing?.primaryVoiceLockedHandle ?? entry.handle,
+      linkedHandles: existing?.linkedHandles?.length ? existing.linkedHandles : [entry.handle],
+      updatedAtIso: new Date().toISOString(),
+    });
+  };
 
   const activeSceneHandleSet = useMemo(() => {
     const s = new Set<string>();
@@ -652,6 +707,35 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             </div>
           </div>
         </div>
+
+        {entry.kind === 'character' && !entry.isVehicle && onSaveCharacterVoicePreset && (
+          <div className="mt-1.5 pt-1.5 border-t border-white/[0.06]">
+            <input
+              type="text"
+              aria-label={`Flow voice preset for ${entry.humanDisplayBadge}`}
+              data-testid={`char-voice-preset-input-${entry.handle}`}
+              value={resolveExistingVoicePreset(entry.handle)}
+              onClick={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) =>
+                setVoiceDraftByHandle((prev) => ({
+                  ...prev,
+                  [entry.handle]: e.target.value,
+                }))
+              }
+              onBlur={(e) => commitVoicePresetForCharacter(entry, e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitVoicePresetForCharacter(entry, e.currentTarget.value);
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Flow voice preset (e.g. Umbreel male smooth)…"
+              className="h-6 w-full rounded-[2px] border border-white/10 bg-[#0b0c0e] px-2 text-[10.5px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-[#2d81ff]"
+            />
+          </div>
+        )}
       </div>
     );
   };
@@ -893,6 +977,20 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         }}
       />
 
+      {/* 28px Single-Line Frame-0 Progress Pill */}
+      <div
+        data-testid="plates-frame0-progress-bar"
+        className="flex h-7 items-center justify-between gap-2 rounded-[3px] border border-white/15 bg-[#121417] px-2.5 font-mono text-[11px] tabular-nums text-slate-200 shrink-0"
+      >
+        <span>
+          {activeScenePackage.sceneCode} · {activeSceneApprovedFrame0Count}/
+          {activeScenePackage.totalCuts} Frame 0 ★
+        </span>
+        <span className="text-slate-400">
+          {linkedFolderStats.records.length} linked
+        </span>
+      </div>
+
       {/* Deterministic Zero-AI Plates Folder Matcher + Image Dropzone */}
       <div
         onDragOver={(e) => e.preventDefault()}
@@ -939,6 +1037,15 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
             {linkedFolderStats.records.length === 1 ? 'plate' : 'plates'} across{' '}
             {linkedFolderStats.sceneCount}{' '}
             {linkedFolderStats.sceneCount === 1 ? 'scene' : 'scenes'}
+          </div>
+        )}
+        {Object.keys(project.lockedStageShotsByShotId ?? {}).length > 0 && (
+          <div
+            data-testid="linked-stage-frames-summary"
+            className="text-[11px] text-[#60a5fa] tabular-nums"
+          >
+            02_STAGE_REFS: {Object.keys(project.lockedStageShotsByShotId ?? {}).length} locked shot{' '}
+            {Object.keys(project.lockedStageShotsByShotId ?? {}).length === 1 ? 'frame' : 'frames'}
           </div>
         )}
       </div>

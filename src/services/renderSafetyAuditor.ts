@@ -12,6 +12,7 @@ import {
   countWords,
   yieldToIdleSlice,
 } from './dualPromptCompiler';
+import { auditPureVideoAndDryDialogueDiscipline } from '../lib/stagecraft/craftStageProductionEngine';
 
 export type RenderSafetyRuleId =
   | 'ZERO_QUOTES_IN_AUDIO'
@@ -20,7 +21,8 @@ export type RenderSafetyRuleId =
   | 'SILENT_VO_CLOSED_LIPS'
   | 'FREDDIE_WATCH_CHRONOLOGY'
   | 'EXACT_24FPS_FRAME_MATCH'
-  | 'STRICT_2D_3D_LEXICON_SEPARATION';
+  | 'STRICT_2D_3D_LEXICON_SEPARATION'
+  | 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY';
 
 export interface RenderSafetyRuleStatus {
   ruleId: RenderSafetyRuleId;
@@ -76,6 +78,8 @@ const RULE_LABELS: Record<RenderSafetyRuleId, string> = {
   FREDDIE_WATCH_CHRONOLOGY: 'Pre-SC028 watchless vs SC028+ watch lock',
   EXACT_24FPS_FRAME_MATCH: 'Exact 24fps frame sync (Flow = Blender = NLE)',
   STRICT_2D_3D_LEXICON_SEPARATION: 'Strict 2D Flow vs 3D Blender lexicon isolation',
+  PURE_VIDEO_AND_DRY_DIALOGUE_ONLY:
+    'Pure video & dry dialogue only (0 music/SFX/foley + valid 2-shot bridge)',
 };
 
 const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
@@ -86,6 +90,7 @@ const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
   'FREDDIE_WATCH_CHRONOLOGY',
   'EXACT_24FPS_FRAME_MATCH',
   'STRICT_2D_3D_LEXICON_SEPARATION',
+  'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY',
 ];
 
 const LIP_CONFLICT_IN_SILENT_REGEX =
@@ -97,21 +102,22 @@ function extractAudioLine(flowPrompt: string): string {
 }
 
 function extractSpokenClauseFromAudioLine(audioLine: string): string {
-  const withoutGuide = audioLine.split(/\bNLE V\.O\. GUIDE TRACK\b/i)[0] ?? audioLine;
+  const withoutGuide =
+    audioLine.split(/\bNLE\s+(?:V\.O\.|O\.S\.)\s+(?:GUIDE|DIALOGUE)\s+TRACK\b/i)[0] ?? audioLine;
   const m =
     /\b(?:says(?:\s+steadily|\s+in\s+[^:]+)?|calls\s+out(?:\s+in\s+[^:]+)?):\s*(.+)$/i.exec(
       withoutGuide,
     );
   if (!m) return '';
   return m[1]
-    .replace(/,\s*while\s+onscreen\s+character\s+listens[^.]*\.?$/i, '')
+    .replace(/,\s*while\s+onscreen\s+character\s+(?:listens|keeps\s+silent\s+closed\s+lips)[^.]*\.?$/i, '')
     .replace(/,\s*clean\s+uncaptioned\s+anime\s+frame[^.]*\.?$/i, '')
     .replace(/,\s*no\s+background\s+music\.?$/i, '')
     .trim();
 }
 
 /**
- * Pure deterministic linter verifying all 7 Flow + Blender Render-Safety invariants across every shot of a compiled scene.
+ * Pure deterministic linter verifying all 8 Flow + Blender + Pure Dry-Dialogue Render-Safety invariants across every shot of a compiled scene.
  */
 export function auditCompiledSceneRenderSafety(
   pkg: CompiledSceneFlowPackage,
@@ -126,6 +132,7 @@ export function auditCompiledSceneRenderSafety(
     FREDDIE_WATCH_CHRONOLOGY: 0,
     EXACT_24FPS_FRAME_MATCH: 0,
     STRICT_2D_3D_LEXICON_SEPARATION: 0,
+    PURE_VIDEO_AND_DRY_DIALOGUE_ONLY: 0,
   };
 
   const isGoldStandard = options?.isGoldStandard ?? true;
@@ -294,6 +301,18 @@ export function auditCompiledSceneRenderSafety(
       );
     }
 
+    // 8. PURE_VIDEO_AND_DRY_DIALOGUE_ONLY
+    const pureAudit = auditPureVideoAndDryDialogueDiscipline({
+      promptText: flowText,
+      flowInputMode: shot.flowInputMode ?? 'FRAMES_SINGLE_SHOT_LOCK',
+      transitionBridge: shot.transitionBridge ?? null,
+    });
+    if (!pureAudit.passed) {
+      for (const msg of pureAudit.violations) {
+        addViolation('PURE_VIDEO_AND_DRY_DIALOGUE_ONLY', 'blocker', `${shot.shotId}: ${msg}`);
+      }
+    }
+
     if (!shotHasViolation) {
       safeShots += 1;
     }
@@ -358,6 +377,7 @@ export async function runProjectStressTestAuditAsync(
     FREDDIE_WATCH_CHRONOLOGY: 0,
     EXACT_24FPS_FRAME_MATCH: 0,
     STRICT_2D_3D_LEXICON_SEPARATION: 0,
+    PURE_VIDEO_AND_DRY_DIALOGUE_ONLY: 0,
   };
 
   for (let i = 0; i < totalScenesCount; i += chunkSize) {

@@ -195,32 +195,11 @@ export function buildCopyTimePlateHeaderLine(
 }
 
 /**
- * Derives concrete, action-grounded diegetic foley for pure silent beats (never vague "ambient noise").
+ * Retired foley generator (Hard Rule 1 — `PURE_VIDEO_AND_DRY_DIALOGUE_ONLY`):
+ * Kept exported for backward call-site compatibility, returning strict pure silent video discipline.
  */
-export function deriveConcreteActionFoley(actionText: string): string {
-  const lower = actionText.toLowerCase();
-  if (/\b(?:charcoal|sketch|pencil|draw|paper|pad|notebook|portfolio|letter)\b/.test(lower)) {
-    return 'Soft charcoal stroke on heavy cotton paper and quiet sleeve rustle';
-  }
-  if (/\b(?:coffee|mug|cup|kettle|spoon|plate|toast|kitchen|sink|pour)\b/.test(lower)) {
-    return 'Gentle ceramic mug contact on wood tabletop and quiet kitchen room foley';
-  }
-  if (/\b(?:suitcase|zipper|pack|bag|duffel|closet|drawer|shirt|snoopy)\b/.test(lower)) {
-    return 'Crisp cotton fabric fold, soft zipper pull, and quiet wood floor settle';
-  }
-  if (/\b(?:car|impala|corvette|engine|door|seat|steering|highway|road|bus|train|subway)\b/.test(lower)) {
-    return 'Low cushioned vehicle cabin hum, vinyl seat settle, and muted tire road contact';
-  }
-  if (/\b(?:ocean|bluff|cliff|coast|wave|surf|wind|ridge|breeze|tree)\b/.test(lower)) {
-    return 'Soft coastal breeze through dry grass and distant measured surf wash';
-  }
-  if (/\b(?:cat|paw|whisker|purr|tail)\b/.test(lower)) {
-    return 'Feather-light feline paw steps on wood floor and soft quiet breathing';
-  }
-  if (/\b(?:walk|step|hall|door|threshold|stairs|sit|chair|bed)\b/.test(lower)) {
-    return 'Soft measured footsteps on wood floor, fabric rustle, and quiet room settle';
-  }
-  return 'Subtle cotton sleeve movement, gentle breath settle, and tactile room surface contact';
+export function deriveConcreteActionFoley(_actionText: string): string {
+  return 'Pure silent video output only with zero sound effects and zero ambient foley';
 }
 
 export interface DualCompileSceneInput {
@@ -305,7 +284,7 @@ const NEGATIVE_PHRASE_REWRITES: Array<[RegExp, string]> = [
   [/\bno\s+(?:camera\s+)?pan\b|\bzero\s+pan\b/gi, 'locked horizon stand'],
   [/\bno\s+zoom\b|\bzero\s+zoom\b/gi, 'fixed prime focal length'],
   [/\bzero\s+(?:3d\s+)?parallax\b|\bzero\s+tilt\b|\bzero\s+rack\s+focus\b|\bzero\s+pixel\s+drift\b/gi, 'steady spatial alignment'],
-  [/\bzero\s+background\s+(?:musical\s+)?score\b|\bno\s+background\s+musical\s+score\b/gi, 'pure diegetic room tone only'],
+  [/\bzero\s+background\s+(?:musical\s+)?score\b|\bno\s+background\s+musical\s+score\b/gi, 'pure dry isolated audio discipline'],
   [/\bzero\s+spoken\s+dialogue\b|\bno\s+spoken\s+dialogue\b/gi, 'silent closed-lip repose'],
   [/\bzero\s+human\s+(?:figures|characters)\s+in\s+frame\b/gi, 'empty architectural plate'],
   [/\bzero\s+empty[- ]chair\s+continuity\s+mismatch\b/gi, 'clear unobstructed sightline'],
@@ -1143,15 +1122,34 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       candidateHandle && activeHandles.includes(candidateHandle)
         ? `${candidateHandle} ${speaker}`
         : speaker;
-    const toneRaw =
-      primaryLine?.parenthetical?.trim() || rawInput.dialogueTone?.trim() || 'calm natural';
-    const toneClean = sanitizeQuoteFreeDialogue(toneRaw).cleaned.toLowerCase() || 'calm natural';
     const spokenForClip = needsMultiClipSplit ? splitSegments[0] : cleanDialogueSafe;
 
     if (effectiveDelivery === 'offscreen_os') {
-      audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley. From off-screen, ${speakerWithHandle} calls out in a ${toneClean} voice: ${spokenForClip}, while onscreen character listens with closed silent lips, no background music.`;
+      const cleanOsTone = sanitizeQuoteFreeDialogue(
+        primaryLine?.parenthetical || rawInput.dialogueTone || '',
+      )
+        .cleaned.replace(/^[(\s]+|[)\s]+$/g, '')
+        .trim();
+      const osToneClause = cleanOsTone
+        ? ` in ${/^[aeiou]/i.test(cleanOsTone) ? 'an' : 'a'} ${cleanOsTone} voice`
+        : '';
+      const osCallout = spokenForClip
+        ? ` From off-screen, ${speaker} calls out${osToneClause}: ${spokenForClip}.`
+        : '';
+      const osGuide = spokenForClip
+        ? ` NLE O.S. DIALOGUE TRACK — ${speaker.toUpperCase()} (O.S.): ${spokenForClip}`
+        : '';
+      audioLine = `AUDIO: Pure silent video output only, closed silent lips (zero onscreen lip-sync).${osCallout} Zero sound effects, zero ambient foley, no background music.${osGuide}`;
     } else {
-      audioLine = `AUDIO: Diegetic ${eraYear} room tone and soft natural foley. ${speakerWithHandle} says in a ${toneClean} voice: ${spokenForClip}, clean uncaptioned anime frame, no background music.`;
+      const cleanTone = sanitizeQuoteFreeDialogue(
+        primaryLine?.parenthetical || rawInput.dialogueTone || '',
+      )
+        .cleaned.replace(/^[(\s]+|[)\s]+$/g, '')
+        .trim();
+      const toneClause = cleanTone
+        ? ` in ${/^[aeiou]/i.test(cleanTone) ? 'an' : 'a'} ${cleanTone} voice`
+        : ' in a clear natural voice';
+      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speakerWithHandle} says${toneClause}: ${spokenForClip}, no background music.`;
     }
   } else if (effectiveDelivery === 'voiceover_vo') {
     const { cleaned: voCleaned, hadQuotes: voHadQuotes } =
@@ -1186,18 +1184,16 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
         splitSegments = [voSafe];
       }
       const voForClip = needsMultiClipSplit ? splitSegments[0] : voSafe;
-      audioLine = `AUDIO: Natural closed silent lips with subtle breathing and ${eraYear} room foley onscreen. Unseen off-camera narrator voiceover ${voSpeaker} says steadily: ${voForClip}, no background music.`;
+      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley. Unseen off-camera narrator voiceover ${voSpeaker} says steadily: ${voForClip}, while onscreen character keeps closed silent lips, no background music.`;
     } else {
       const guideSuffix = voSafe
         ? ` NLE V.O. GUIDE TRACK — ${voSpeaker.toUpperCase()} (V.O.): ${voSafe}`
         : '';
-      audioLine = `AUDIO: Natural closed silent lips with subtle breathing, ${eraYear} room foley only, zero onscreen lip-sync, no background music.${guideSuffix}`;
+      audioLine = `AUDIO: Pure silent video output only, silent closed lips. Natural closed silent lips with zero onscreen lip-sync, zero sound effects, zero ambient foley, no background music.${guideSuffix}`;
     }
   } else {
-    const concreteFoley = deriveConcreteActionFoley(
-      `${rawInput.settleBeat0to2s} ${rawInput.coreActionBeat2to13s}`,
-    );
-    audioLine = `AUDIO: ${concreteFoley}, natural closed silent lips with subtle breathing, ${eraYear} room tone only, no background music.`;
+    audioLine =
+      'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
   }
   audioLine = audioLine.replace(/["'“”‘’{}\[\]`]/g, '');
 
@@ -1419,7 +1415,7 @@ export function compileBlenderHiggsfieldShotSections(
         ? 'Jaw bone locked closed at 0.0 deg on onscreen listener (audio lane: A1_OFFSCREEN_OS)'
         : effectiveDelivery3d === 'voiceover_vo'
           ? `Jaw bone locked closed at 0.0 deg (audio lane: ${rawInput.voFlowMode === 'scratch_flow' ? 'A2_SCRATCH_VO' : 'A2_NLE_VO_GUIDE'})`
-          : 'Jaw bone locked closed at 0.0 deg (audio lane: SILENT_DIEGETIC_FOLEY)';
+          : 'Jaw bone locked closed at 0.0 deg (audio lane: PURE_SILENT_VIDEO)';
 
   const s0 = strip2DPaint(rawInput.settleBeat0to2s);
   const s1 = strip2DPaint(rawInput.coreActionBeat2to13s);

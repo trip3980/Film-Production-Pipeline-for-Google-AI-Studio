@@ -47,7 +47,6 @@ import {
   compileDualShotPrompts,
   computeSixShotBatchRanges,
   countWords,
-  deriveConcreteActionFoley,
   handleToImagePlateFilename,
   sanitizeQuoteFreeDialogue,
   splitSpokenDialogueForWordCap,
@@ -68,6 +67,19 @@ import {
   formatFrameWindowLabel,
   normalizeWorldLocationIdentity,
 } from '../services/blenderPrevizCompiler';
+import {
+  classifyShotFlowVideoInputMode,
+  compileLockedFrame0MotionOnlyFlowPrompt,
+  lookupCanonicalBibleTransitionRole,
+  resolveSpeakingCharacterVoiceCarryover,
+} from './stagecraft/craftStageProductionEngine';
+import type {
+  FlowAssignedVoiceLockRecord,
+  FlowVideoInputMode,
+  LockedShotStageRecord,
+  StageFrameApprovalTier,
+  TwoShotNaturalTransitionBridge,
+} from './stagecraft/stageTypes';
 import type {
   BlenderCamId,
   BlenderCameraRigMode,
@@ -171,6 +183,13 @@ export interface CompiledFlowShot {
   sceneTimelineEndFrame24: number;
   renderSafetyReport: RenderSafetyReport;
   hasArtistEdits?: boolean;
+  // Carbon v2.3 StageCraft Frame-0, 2-Shot Threshold Transition Bridge & Voice-Lock Carryover
+  stageFrameTier?: StageFrameApprovalTier;
+  flowInputMode?: FlowVideoInputMode;
+  transitionBridge?: TwoShotNaturalTransitionBridge | null;
+  transitionBridgeRole?: 'departure' | 'arrival' | null;
+  flowVoiceCarryoverHandles?: `@${string}`[];
+  assignedFlowVoicePresetName?: string | null;
 }
 
 export interface CompiledSceneFlowPackage {
@@ -729,6 +748,10 @@ export function compileSceneFlowPackage(
     customFlowPromptByShotId?: Record<string, string>;
     customBlenderPromptByShotId?: Record<string, string>;
     sharedSceneNumbers?: number[];
+    lockedStageShotsByShotId?: Record<string, LockedShotStageRecord>;
+    twoShotTransitionBridgesByShotId?: Record<string, TwoShotNaturalTransitionBridge>;
+    flowVoiceLocksByGroup?: Record<string, FlowAssignedVoiceLockRecord>;
+    isGoldStandardProject?: boolean;
   } = {},
 ): CompiledSceneFlowPackage {
   const flowMode: FlowGenerationMode = options.flowMode ?? 'OMNI_FLASH_15S_720P';
@@ -1010,23 +1033,29 @@ export function compileSceneFlowPackage(
         )
       : null;
 
-    let audioBody: string;
+    let audioLine: string;
     if (deliveryType === 'offscreen_os' && sanitizedSpoken && speakerName) {
-      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley. No background musical score. From off-screen, ${speakerName} calls out: ${sanitizedSpoken}, while onscreen character listens with closed silent lips.`;
+      audioLine = `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`;
     } else if (deliveryType === 'onscreen' && sanitizedSpoken && speakerName) {
-      audioBody = `Diegetic ${eraYear} room tone and subtle natural foley. No background musical score. ${speakerName} says: ${sanitizedSpoken}`;
+      const rawTone = (firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? '')
+        .replace(/^[(\s]+|[)\s]+$/g, '')
+        .trim();
+      const toneClause = rawTone
+        ? ` in ${/^[aeiou]/i.test(rawTone) ? 'an' : 'a'} ${rawTone} voice`
+        : '';
+      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speakerName} says${toneClause}: ${sanitizedSpoken}, no background music.`;
     } else if (deliveryType === 'voiceover_vo' && voiceoverEditorialLine) {
       if (voFlowMode === 'scratch_flow') {
         const scratchText = veoBaseOverrideText ?? voiceoverEditorialLine;
-        audioBody = `Natural closed silent lips with subtle breathing and ${eraYear} room foley onscreen. Unseen off-camera narrator voiceover ${voiceoverSpeakerName ?? 'Narrator'} says steadily: ${scratchText}, no background music.`;
+        audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen off-camera narrator ${voiceoverSpeakerName ?? 'Narrator'} says steadily: ${scratchText}, while onscreen character keeps silent closed lips, no background music.`;
       } else {
-        audioBody = `Diegetic ${eraYear} room tone and subtle natural foley only. No background musical score. No spoken dialogue, visible mouths remain closed while inner voiceover is reserved for Premiere A2.`;
+        audioLine = `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE TRACK — ${(voiceoverSpeakerName ?? 'Narrator').toUpperCase()} (V.O.): ${voiceoverEditorialLine}`;
       }
     } else {
-      const foley = deriveConcreteActionFoley(`${settleClean} ${coreClean}`);
-      audioBody = `${foley}. Diegetic ${eraYear} room tone only. No background musical score. No spoken dialogue, mouths remain closed with zero unprompted vocal sighs.`;
+      audioLine =
+        'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
     }
-    const audioLine = sanitizeFlowNaturalProse(`AUDIO: ${audioBody}`).replace(/["'“”‘’]/g, '');
+    audioLine = audioLine.replace(/["'“”‘’]/g, '');
 
     const defaultSlots: FlowFiveSlotBreakdown = {
       cameraLine,
@@ -1064,13 +1093,13 @@ export function compileSceneFlowPackage(
 
       const extendAudioTail = veoExtendContinuationText
         ? deliveryType === 'offscreen_os'
-          ? `From off-screen, ${speakerName ?? 'Speaker'} finishes at natural 1.0x pace: ${veoExtendContinuationText}, while onscreen listener keeps silent closed lips and zero musical score.`
+          ? `Pure silent video output only with closed silent lips, zero sound effects, zero ambient foley, no background music. NLE O.S. CONTINUATION: ${veoExtendContinuationText}`
           : deliveryType === 'voiceover_vo' && voFlowMode === 'scratch_flow'
-            ? `Unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}, while onscreen lips stay closed and silent.`
+            ? `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}, while onscreen lips stay closed and silent, no background music.`
             : deliveryType === 'voiceover_vo'
-              ? `Diegetic ${eraYear} room tone only with closed silent lips. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
-              : `${speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, then mouths close in natural room tone with zero musical score.`
-        : `Diegetic ${eraYear} room tone only with zero musical score and mouths closed after final spoken syllable.`;
+              ? `Pure silent video output only with closed silent lips, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
+              : `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, no background music.`
+        : `Pure silent video output only with closed silent lips after final spoken syllable, zero sound effects, zero ambient foley, no background music.`;
 
       veoExtend7sPrompt = sanitizeFlowNaturalProse(
         `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} ${extendAudioTail}`,
@@ -1356,17 +1385,87 @@ export function compileSceneFlowPackage(
         cut.customFlowPromptText?.trim(),
     );
 
+    const lockedStageShot =
+      options.lockedStageShotsByShotId?.[shotId] ??
+      options.lockedStageShotsByShotId?.[legacyShotId];
+    const stageFrameTier: StageFrameApprovalTier =
+      lockedStageShot?.stageFrameTier ?? 'placeholder';
+    const isBibleProject =
+      options.isGoldStandardProject ?? !isCustomProject;
+    const explicitBridgeCandidate =
+      options.twoShotTransitionBridgesByShotId?.[shotId] ??
+      lockedStageShot?.transitionBridge ??
+      null;
+    const modeCheck = classifyShotFlowVideoInputMode({
+      shotId,
+      candidateBridge: explicitBridgeCandidate,
+      useCanonicalBibleRegistry: isBibleProject,
+    });
+    const canonicalRole = isBibleProject
+      ? lookupCanonicalBibleTransitionRole(shotId)
+      : null;
+    const transitionBridgeRole: 'departure' | 'arrival' | null =
+      modeCheck.validatedBridge
+        ? 'departure'
+        : canonicalRole?.role === 'arrival'
+          ? 'arrival'
+          : null;
+
+    const candidateCharHandles: `@${string}`[] = [
+      ...(characterIngredient ? [characterIngredient.handle] : []),
+      ...(secondaryCharacterBoundInSlot && secondaryCharacterCandidate
+        ? [secondaryCharacterCandidate.handle]
+        : []),
+    ];
+    const voiceCarryover = resolveSpeakingCharacterVoiceCarryover({
+      deliveryType,
+      speakerName: speakerName ?? voiceoverSpeakerName,
+      spokenText: sanitizedSpoken ?? cut.spokenLine ?? null,
+      candidateCharacterHandles: candidateCharHandles,
+      flowVoiceLocksByGroup: options.flowVoiceLocksByGroup,
+    });
+
+    const frame0MotionCompiled =
+      stageFrameTier === 'approved_2d_keyframe' &&
+      !explicitFlowOverride?.trim() &&
+      !cut.customFlowPromptText?.trim()
+        ? compileLockedFrame0MotionOnlyFlowPrompt({
+            shotId,
+            sceneNumber,
+            durationSeconds: editorialDurationSec,
+            focalMm: camAssignment?.canonicalFocalMm ?? 35,
+            cameraMoveClause: `${SHOT_SCALE_LABELS[cut.shotSize]} ${COMPOSITION_LABELS[cut.composition]}`,
+            singleBeatActionClause:
+              lockedStageShot?.plainStagingOverrideLine?.trim() ||
+              `${settleClean} ${coreClean}`,
+            involvesFreddie: hasFreddieInAnySlot,
+            deliveryType,
+            speakerName: speakerName ?? voiceoverSpeakerName,
+            quoteFreeSpokenWords:
+              deliveryType === 'voiceover_vo'
+                ? (veoBaseOverrideText ?? voiceoverEditorialLine)
+                : (sanitizedSpoken ?? cut.spokenLine ?? null),
+            voFlowMode,
+            voiceLockedHandles: voiceCarryover.voiceLockedHandles,
+            transitionBridge: modeCheck.validatedBridge,
+          })
+        : null;
+
     const finalCompiledFlowPrompt = explicitFlowOverride?.trim()
       ? explicitFlowOverride.trim()
       : cut.customFlowPromptText?.trim()
         ? flowPrompt
-        : dualResult.compiledFlowPrompt;
+        : frame0MotionCompiled
+          ? frame0MotionCompiled.compiledPrompt
+          : dualResult.compiledFlowPrompt;
     const finalPlainDirectionPrompt = explicitFlowOverride?.trim()
       ? stripPlateFilenamesAndHandlesFromProse(explicitFlowOverride.trim())
       : cut.customFlowPromptText?.trim()
         ? stripPlateFilenamesAndHandlesFromProse(cut.customFlowPromptText.trim())
-        : (dualResult.plainDirectionPrompt ??
-          stripPlateFilenamesAndHandlesFromProse(dualResult.compiledFlowPrompt));
+        : frame0MotionCompiled
+          ? stripPlateFilenamesAndHandlesFromProse(frame0MotionCompiled.compiledPrompt)
+          : (dualResult.plainDirectionPrompt ??
+            stripPlateFilenamesAndHandlesFromProse(dualResult.compiledFlowPrompt));
     const finalCompiledBlenderPrompt = explicitBlenderOverride?.trim()
       ? explicitBlenderOverride.trim()
       : dualResult.compiledBlenderPrompt;
@@ -1439,6 +1538,12 @@ export function compileSceneFlowPackage(
       sceneTimelineStartFrame24: camAssignment?.sceneTimelineStartFrame24 ?? 1,
       sceneTimelineEndFrame24: camAssignment?.sceneTimelineEndFrame24 ?? 108,
       renderSafetyReport: dualResult.renderSafetyReport,
+      stageFrameTier,
+      flowInputMode: modeCheck.flowInputMode,
+      transitionBridge: modeCheck.validatedBridge ?? canonicalRole?.bridge ?? null,
+      transitionBridgeRole,
+      flowVoiceCarryoverHandles: voiceCarryover.voiceLockedHandles,
+      assignedFlowVoicePresetName: voiceCarryover.primaryAssignedVoiceName,
       hasArtistEdits:
         hasShotEdits ||
         hasPromptOverrideEdits ||
@@ -1735,6 +1840,10 @@ export function compileProjectSceneFlowPackage(
       shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
       customFlowPromptByShotId: project.customFlowPromptByShotId,
       customBlenderPromptByShotId: project.customBlenderPromptByShotId,
+      lockedStageShotsByShotId: project.lockedStageShotsByShotId,
+      twoShotTransitionBridgesByShotId: project.twoShotTransitionBridgesByShotId,
+      flowVoiceLocksByGroup: project.flowVoiceLocksByGroup,
+      isGoldStandardProject: true,
     });
   }
 
@@ -1772,6 +1881,10 @@ export function compileProjectSceneFlowPackage(
       shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
       customFlowPromptByShotId: project.customFlowPromptByShotId,
       customBlenderPromptByShotId: project.customBlenderPromptByShotId,
+      lockedStageShotsByShotId: project.lockedStageShotsByShotId,
+      twoShotTransitionBridgesByShotId: project.twoShotTransitionBridgesByShotId,
+      flowVoiceLocksByGroup: project.flowVoiceLocksByGroup,
+      isGoldStandardProject: true,
     });
   }
 
@@ -1809,6 +1922,10 @@ export function compileProjectSceneFlowPackage(
     shotSlotTargetAnglesByShotId: project.shotSlotTargetAnglesByShotId,
     customFlowPromptByShotId: project.customFlowPromptByShotId,
     customBlenderPromptByShotId: project.customBlenderPromptByShotId,
+    lockedStageShotsByShotId: project.lockedStageShotsByShotId,
+    twoShotTransitionBridgesByShotId: project.twoShotTransitionBridgesByShotId,
+    flowVoiceLocksByGroup: project.flowVoiceLocksByGroup,
+    isGoldStandardProject: false,
     triggerOptions: {
       isCustomProject: true,
       customPhysicalState: physicalState,
@@ -2073,25 +2190,24 @@ function buildDeduplicatedSceneFlowPacketInternal(
         ? `${firstLine.speakerHandle} ${firstLine.speaker}`
         : firstLine.speaker;
       const tone = firstLine.parenthetical ? ` (${firstLine.parenthetical})` : '';
-      audioDelta = `ONSCREEN LIP-SYNC (1.0x): ${spk}${tone} says: ${firstLine.text}`;
+      audioDelta = `DRY ISOLATED DIALOGUE (1.0x, ZERO SFX/MUSIC): ${spk}${tone} says: ${firstLine.text}`;
     } else if (sh.deliveryType === 'offscreen_os' && firstLine?.text) {
       const spk = firstLine.speakerHandle
         ? `${firstLine.speakerHandle} ${firstLine.speaker}`
         : firstLine.speaker;
-      audioDelta = `OFF-SCREEN (O.S.): From off-screen, ${spk} calls out: ${firstLine.text} (onscreen listener keeps closed silent lips).`;
+      audioDelta = `PURE SILENT VIDEO IN FLOW · [NLE O.S. DIALOGUE TRACK — ${spk.toUpperCase()} (O.S.)]: ${firstLine.text}`;
     } else if (sh.deliveryType === 'voiceover_vo') {
       const voText = firstLine?.text ?? sh.voiceoverEditorialLine ?? '';
       const voSpk = firstLine?.speaker ?? sh.voiceoverSpeakerName ?? 'Narrator';
       if (pkg.voFlowMode === 'scratch_flow' && voText) {
-        audioDelta = `SCRATCH V.O. IN FLOW: Closed silent lips onscreen; unseen narrator ${voSpk} says steadily: ${voText}`;
+        audioDelta = `DRY SCRATCH V.O. IN FLOW (ZERO SFX/MUSIC): Closed silent lips onscreen; unseen narrator ${voSpk} says steadily: ${voText}`;
       } else {
         audioDelta = voText
-          ? `SILENT LIPS IN FLOW · [NLE V.O. GUIDE TRACK — ${voSpk.toUpperCase()} (V.O.)]: ${voText}`
-          : 'SILENT LIPS IN FLOW (room foley only).';
+          ? `PURE SILENT VIDEO IN FLOW · [NLE V.O. GUIDE TRACK — ${voSpk.toUpperCase()} (V.O.)]: ${voText}`
+          : 'PURE SILENT VIDEO IN FLOW (zero sound effects, zero music).';
       }
     } else {
-      const foley = deriveConcreteActionFoley(actionDelta);
-      audioDelta = `SILENT FOLEY: ${foley}, natural closed silent lips.`;
+      audioDelta = 'PURE SILENT VIDEO OUTPUT (closed silent lips, zero sound effects, zero music).';
     }
 
     shotDeltaLines.push(

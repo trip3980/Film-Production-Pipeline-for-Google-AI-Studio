@@ -50,6 +50,14 @@ export interface CraftMenuBarProps {
   onToggleFlowCollectionDirective: (enabled: boolean) => void;
   onOpenMasterStitcher: () => void;
   onLinkPlatesFolderTrigger?: () => void;
+  onMountRootTrigger?: () => void;
+  onStageTakesTrigger?: () => void;
+  onAutoRelinkTrigger?: () => void;
+  onPurgeQueueTrigger?: () => void;
+  onStageActiveScenePlatesTrigger?: () => void;
+  isStoryboardStageOpen?: boolean;
+  onOpenStoryboardStage?: () => void;
+  onDownloadBlenderBridgeAddonPy?: () => void;
   onExecuteCommand: (commandId: CraftCommandId) => void;
   recoveryAlertMessage?: string | null;
   onOpenRecoveryHistory?: () => void;
@@ -104,7 +112,14 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
   onToggleRightInspector,
   onToggleFlowCollectionDirective,
   onOpenMasterStitcher,
-  onLinkPlatesFolderTrigger,
+  onMountRootTrigger,
+  onStageTakesTrigger,
+  onAutoRelinkTrigger,
+  onPurgeQueueTrigger,
+  onStageActiveScenePlatesTrigger,
+  isStoryboardStageOpen = false,
+  onOpenStoryboardStage,
+  onDownloadBlenderBridgeAddonPy,
   onExecuteCommand,
   recoveryAlertMessage = null,
   onOpenRecoveryHistory,
@@ -201,6 +216,14 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
           { type: 'submenu', label: 'Switch Project', submenuKey: 'SWITCH_PROJECT' },
           { type: 'divider' },
           { type: 'command', id: 'file.newProject', label: 'New Film Project…' },
+          {
+            type: 'action',
+            label: 'Mount Studio Root Folder…',
+            onAction: () => {
+              setOpenMenu(null);
+              onMountRootTrigger?.();
+            },
+          },
           { type: 'command', id: 'file.commitScript', label: 'Update Script (Commit Diff)…' },
           { type: 'command', id: 'file.importFountainScene', label: 'Override Scene Beats (.fountain)…' },
           { type: 'command', id: 'file.saveSlots', label: 'Save / Load Slots…' },
@@ -240,6 +263,14 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             },
           },
           {
+            type: 'action',
+            label: 'Stage Active Scene Plates (07_FLOW_STAGE)…',
+            onAction: () => {
+              setOpenMenu(null);
+              onStageActiveScenePlatesTrigger?.();
+            },
+          },
+          {
             type: 'command',
             id: 'ingredients.upload',
             label: 'Attach Image Plates (.png / .jpg / .webp)…',
@@ -255,9 +286,30 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             id: 'ingredients.scenePromptCode',
             label: 'Location & 360° Sheet Brief + Code…',
           },
+          { type: 'divider' },
+          {
+            type: 'command',
+            id: 'stage.openWorkspace',
+            label: '3D Storyboard & #FAF5E8 Blueprint Stage…',
+          },
+          {
+            type: 'command',
+            id: 'stage.openEnvironmentTriage',
+            label: 'Ghibli Multiplane & Urban Environment Triage…',
+          },
+          {
+            type: 'command',
+            id: 'stage.openMasteringDrawer',
+            label: 'Stage-to-4K Mastering & Frame-0 .zip…',
+          },
         ];
       case 'Export Timeline':
         return [
+          {
+            type: 'submenu',
+            label: 'ArtCraft / FilmCraft (.json / .otio) — Primary',
+            submenuKey: 'EXPORT_CRAFT',
+          },
           {
             type: 'submenu',
             label: 'Adobe Premiere / CC (.xml / .edl / .ale)',
@@ -268,13 +320,78 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
             label: 'Apple Final Cut Pro (.fcpxml)',
             submenuKey: 'EXPORT_APPLE',
           },
+          { type: 'divider' },
           {
-            type: 'submenu',
-            label: 'ArtCraft / FilmCraft (.otio)',
-            submenuKey: 'EXPORT_CRAFT',
+            type: 'command',
+            id: 'stage.exportSceneFrameBakeZip',
+            label: `Export ${activeSceneCode} Frame-0 Bake Packet (.zip)`,
+          },
+          {
+            type: 'command',
+            id: 'stage.planDialogueStem',
+            label: 'Dry Vocal Booth Dialogue Stems (00:00.300 Pre-Roll)…',
+          },
+          {
+            type: 'action',
+            label: 'Stage Circled Takes for AME (04_TRANSCODE_QUEUE)…',
+            onAction: () => {
+              setOpenMenu(null);
+              onStageTakesTrigger?.();
+            },
+          },
+          {
+            type: 'action',
+            label: 'Auto-Relink 05_EDITORIAL_MEZZANINE…',
+            onAction: () => {
+              setOpenMenu(null);
+              onAutoRelinkTrigger?.();
+            },
+          },
+          {
+            type: 'action',
+            label: 'Purge 04_TRANSCODE_QUEUE Completed…',
+            onAction: () => {
+              setOpenMenu(null);
+              onPurgeQueueTrigger?.();
+            },
           },
           { type: 'divider' },
+          {
+            type: 'command',
+            id: 'editorial.openFacingPage',
+            label: 'Script Supervisor Facing Page & Turnover…',
+          },
+          {
+            type: 'command',
+            id: 'editorial.exportInterchange',
+            label: 'Export 08_TURNOVER Package (.zip)…',
+          },
           { type: 'command', id: 'export.allBundle', label: 'Export All Editorial Formats (.zip)' },
+          { type: 'divider' },
+          {
+            type: 'action',
+            label:
+              promptMode === 'blender_3d'
+                ? 'Prompt View: 3D Blender Previz (Active)'
+                : 'Optional: Switch Prompt View to 3D Blender Previz',
+            checked: promptMode === 'blender_3d',
+            onAction: () => {
+              setOpenMenu(null);
+              onChangePromptMode(promptMode === 'blender_3d' ? 'flow_2d' : 'blender_3d');
+            },
+          },
+          ...(onDownloadBlenderBridgeAddonPy
+            ? ([
+                {
+                  type: 'action',
+                  label: 'Download Optional Blender 4.x Bridge Add-On (.py)',
+                  onAction: () => {
+                    setOpenMenu(null);
+                    onDownloadBlenderBridgeAddonPy();
+                  },
+                },
+              ] as MenuEntrySpec[])
+            : []),
           { type: 'command', id: 'scene.downloadBlenderPy', label: 'Download Scene Blender .py Blockout' },
           { type: 'command', id: 'scene.exportMarkdown', label: 'Export Scene Brief (.md)' },
           { type: 'command', id: 'scene.exportJson', label: 'Export Scene Data (.json)' },
@@ -665,72 +782,50 @@ export const CraftMenuBar: React.FC<CraftMenuBarProps> = ({
           </div>
         </div>
 
-        {/* Center: Clean 2-Pill Mode Switch (2D Video · Google Flow | 3D Previz · Blender) */}
+        {/* Center: Whisper-Clean 2-Pill Workspace Switch (2D Flow | 3D Stage) */}
         <div
           role="group"
-          aria-label="Prompt output mode"
+          aria-label="Workspace mode"
           data-testid="studio-prompt-mode-switch"
           className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] p-0.5 shrink-0"
         >
           <button
             type="button"
             data-testid="mode-pill-flow-2d"
-            aria-pressed={promptMode === 'flow_2d'}
+            aria-pressed={!isStoryboardStageOpen && promptMode === 'flow_2d'}
             onClick={() => onChangePromptMode('flow_2d')}
-            className={`h-6 rounded-[2px] px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              promptMode === 'flow_2d'
+            className={`h-6 rounded-[2px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              !isStoryboardStageOpen && promptMode === 'flow_2d'
                 ? 'bg-[#171a1f] text-white border border-white/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            2D Video · Google Flow
+            2D Flow
           </button>
           <button
             type="button"
-            data-testid="mode-pill-blender-3d"
-            aria-pressed={promptMode === 'blender_3d'}
-            onClick={() => onChangePromptMode('blender_3d')}
-            className={`h-6 rounded-[2px] px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              promptMode === 'blender_3d'
+            data-testid="mode-pill-3d-stage"
+            aria-pressed={isStoryboardStageOpen}
+            onClick={() => {
+              if (onOpenStoryboardStage) {
+                onOpenStoryboardStage();
+              } else {
+                runCommand('stage.openWorkspace');
+              }
+            }}
+            className={`h-6 rounded-[2px] px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              isStoryboardStageOpen
                 ? 'bg-[#171a1f] text-white border border-white/20'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            3D Previz · Blender
+            3D Stage
           </button>
         </div>
 
-        {/* Right: Quick Studio Actions + Compact Search Filter + Conditional Recovery Alert + Left/Right Panel Toggles */}
+        {/* Right: Compact Search Filter + Conditional Recovery Alert + Left/Right Panel Toggles */}
         <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
-          <div className="hidden xl:flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="topbar-open-script-btn"
-              onClick={() => runCommand('file.newProject')}
-              className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
-            >
-              Open Script
-            </button>
-            {onLinkPlatesFolderTrigger && (
-              <button
-                type="button"
-                data-testid="topbar-link-plates-btn"
-                onClick={onLinkPlatesFolderTrigger}
-                className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
-              >
-                Link Plates Folder…
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="topbar-export-btn"
-              onClick={() => runCommand('export.allBundle')}
-              className="inline-flex h-7 items-center rounded-[3px] border border-[var(--st-border)] bg-[#0b0c0e] px-2 text-xs font-medium text-slate-200 hover:border-white/25 hover:bg-[#171a1f] hover:text-white whitespace-nowrap transition-colors"
-            >
-              Export
-            </button>
-          </div>
-          <div className="hidden lg:block w-36 xl:w-40">
+          <div className="hidden lg:block w-36 xl:w-44">
             <label htmlFor="topbar-shot-filter" className="sr-only">
               Filter shots in active scene
             </label>

@@ -5,19 +5,26 @@ import type { CraftHistoryJournalState } from './craftHistoryStore';
 import type { CraftCommandId } from './craftKeymap';
 import type { CraftHostUrlFlags } from './craftWebBridge';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
-import type { FlowMasterSheetRecord, ProjectPack } from '../types/projectPack';
+import type {
+  FlowAssignedVoiceLockRecord,
+  FlowMasterSheetRecord,
+  ProjectPack,
+} from '../types/projectPack';
 import type { BlenderWorldSetSpec, LightingClock } from '../types/promptBubbles';
 import { ReferencePlatesSidebarPanel } from '../components/ReferencePlatesSidebarPanel';
 import {
   type NavigatorSceneRow,
   SceneNavigatorSidebar,
 } from '../components/SceneNavigatorSidebar';
+import { StudioProjectTreePanel } from '../components/StudioProjectTreePanel';
+import type { ShotTakeLedger } from '../lib/craftNaming';
 import { copyTextSafe } from '../utils/exportSafe';
 
 export type CraftToolRailTab =
   | 'SCENES'
   | 'INGREDIENTS'
   | 'WORLD_SETS'
+  | 'DISK_TREE'
   | 'PROJECT_HISTORY'
   | 'EXPORT';
 
@@ -37,6 +44,8 @@ export interface CraftToolRailSidebarProps {
   historyJournal: CraftHistoryJournalState;
   blobCacheVersion: number;
   masterThumbUrlsByKey?: ReadonlyMap<string, string>;
+  rootHandle?: FileSystemDirectoryHandle | null;
+  takeLedger?: ShotTakeLedger;
   onChangeTab: (tab: CraftToolRailTab) => void;
   onToggleCollapse: () => void;
   onSelectScene: (sceneNumber: number) => void;
@@ -50,6 +59,14 @@ export interface CraftToolRailSidebarProps {
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
+  onMountRoot?: () => void;
+  onStageSceneTakes?: (sceneNumber: number) => void;
+  onStageAllTakes?: () => void;
+  onAutoRelinkMezzanine?: () => void;
+  onPurgeQueue?: (onlyCompleted: boolean) => void;
+  onStageActiveScenePlates?: (sceneNumber: number) => void;
+  onCopyPlatePng?: (fullFileName: string) => void | Promise<void>;
+  onSaveCharacterVoicePreset?: (record: FlowAssignedVoiceLockRecord) => void;
 }
 
 export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
@@ -63,22 +80,35 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   worldSets,
   blobCacheVersion,
   masterThumbUrlsByKey,
+  rootHandle,
+  takeLedger,
   onChangeTab,
   onSelectScene,
   onIngestFiles,
   onLinkPlatesFolder,
+  onExecuteCommand,
   onOpenMasterStitcher,
   onMasterSheetSaved,
   onRejectPdfUpload,
+  onMountRoot,
+  onStageSceneTakes,
+  onStageAllTakes,
+  onAutoRelinkMezzanine,
+  onPurgeQueue,
+  onStageActiveScenePlates,
+  onCopyPlatePng,
+  onSaveCharacterVoicePreset,
 }) => {
   const [mobilePanelOpen, setMobilePanelOpen] = useState<boolean>(false);
   const [copiedWorldId, setCopiedWorldId] = useState<string | null>(null);
-  const normalizedTab: 'SCENES' | 'INGREDIENTS' | 'WORLD_SETS' =
+  const normalizedTab: 'SCENES' | 'INGREDIENTS' | 'WORLD_SETS' | 'DISK_TREE' =
     activeTab === 'INGREDIENTS'
       ? 'INGREDIENTS'
       : activeTab === 'WORLD_SETS'
         ? 'WORLD_SETS'
-        : 'SCENES';
+        : activeTab === 'DISK_TREE'
+          ? 'DISK_TREE'
+          : 'SCENES';
 
   const handleCopyWorldPrompt = async (worldSet: BlenderWorldSetSpec) => {
     const ok = await copyTextSafe(worldSet.worldSetPrompt);
@@ -102,6 +132,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           onOpenMasterStitcher={onOpenMasterStitcher}
           onMasterSheetSaved={onMasterSheetSaved}
           onRejectPdfUpload={onRejectPdfUpload}
+          onSaveCharacterVoicePreset={onSaveCharacterVoicePreset}
         />
       );
     }
@@ -112,19 +143,50 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           data-testid="world-sets-sidebar-panel"
           className="flex flex-1 flex-col min-h-0 overflow-y-auto p-2.5 space-y-2.5"
         >
-          <div className="px-1 py-1 border-b border-white/[0.08] space-y-0.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-200 flex items-center gap-1.5">
-                <Layers className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                <span>Tier 1 Location World Sets</span>
-              </span>
-              <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
-                {worldSets.length} sets
-              </span>
+          <div className="px-1 py-1 border-b border-white/[0.08] space-y-2">
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-200 flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  <span>3D Stage &amp; Location World Sets</span>
+                </span>
+                <span className="font-mono text-[10.5px] text-slate-400 tabular-nums">
+                  {worldSets.length} sets
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-slate-400">
+                Stage multi-room scenes in Three.js, triage Ghibli/urban weather clusters, and bake Frame-0 keyframes.
+              </p>
             </div>
-            <p className="text-[11px] leading-snug text-slate-400">
-              Build each physical room once on a 1.0m grid and reuse across shared scenes.
-            </p>
+
+            <div className="grid grid-cols-1 gap-1.5 pb-1">
+              <button
+                type="button"
+                data-testid="rail-open-3d-storyboard-stage-btn"
+                onClick={() => onExecuteCommand('stage.openWorkspace')}
+                className="inline-flex h-7 w-full items-center justify-center rounded-[3px] border border-white/25 bg-[#171a1f] px-2 text-[11px] font-semibold text-white hover:border-white/40 transition-colors"
+              >
+                Open 3D Storyboard &amp; Blueprint Stage…
+              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="rail-open-env-triage-btn"
+                  onClick={() => onExecuteCommand('stage.openEnvironmentTriage')}
+                  className="inline-flex h-7 items-center justify-center rounded-[3px] border border-white/15 bg-[#0d0e11] px-1.5 text-[10.5px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors truncate"
+                >
+                  Weather Triage…
+                </button>
+                <button
+                  type="button"
+                  data-testid="rail-open-stage-mastering-btn"
+                  onClick={() => onExecuteCommand('stage.openMasteringDrawer')}
+                  className="inline-flex h-7 items-center justify-center rounded-[3px] border border-white/15 bg-[#0d0e11] px-1.5 text-[10.5px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors truncate"
+                >
+                  Frame-0 &amp; 4K…
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -212,6 +274,24 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
       );
     }
 
+    if (normalizedTab === 'DISK_TREE') {
+      return (
+        <StudioProjectTreePanel
+          project={activeProject}
+          selectedSceneNumber={selectedSceneNumber}
+          rootHandle={rootHandle ?? null}
+          takeLedger={takeLedger ?? {}}
+          onMountRoot={onMountRoot ?? (() => {})}
+          onStageSceneTakes={onStageSceneTakes ?? (() => {})}
+          onStageAllTakes={onStageAllTakes ?? (() => {})}
+          onAutoRelinkMezzanine={onAutoRelinkMezzanine ?? (() => {})}
+          onPurgeQueue={onPurgeQueue ?? (() => {})}
+          onStageActiveScenePlates={onStageActiveScenePlates ?? (() => {})}
+          onCopyPlatePng={onCopyPlatePng}
+        />
+      );
+    }
+
     return (
       <SceneNavigatorSidebar
         embedded
@@ -227,15 +307,16 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
 
   return (
     <>
-      {/* Mobile Compact 3-Tab Bar (< lg) */}
+      {/* Mobile Compact 5-Tab Bar (< lg) */}
       <div className="lg:hidden border-b border-[var(--st-border)] bg-[var(--st-panel)]">
         <div className="flex items-center justify-between gap-2 px-3 py-2">
-          <div className="grid grid-cols-3 gap-1 flex-1 min-w-0">
+          <div className="grid grid-cols-5 gap-1 flex-1 min-w-0">
             {(
               [
                 { id: 'SCENES', label: `Scenes (${activeProject.scenes.length})` },
-                { id: 'INGREDIENTS', label: 'Ref Plates' },
-                { id: 'WORLD_SETS', label: '3D Worlds' },
+                { id: 'INGREDIENTS', label: 'Ingredients' },
+                { id: 'WORLD_SETS', label: 'World Sets' },
+                { id: 'DISK_TREE', label: 'Disk' },
               ] as const
             ).map((tab) => {
               const selected = normalizedTab === tab.id && mobilePanelOpen;
@@ -251,7 +332,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                       setMobilePanelOpen(true);
                     }
                   }}
-                  className={`inline-flex h-7 min-w-0 items-center justify-center rounded-[3px] px-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`inline-flex h-7 min-w-0 items-center justify-center rounded-[3px] px-1 text-xs font-medium whitespace-nowrap transition-colors ${
                     selected
                       ? 'bg-[#222631] text-white border border-white/15'
                       : 'border border-[var(--st-border)] bg-[#0d0e11] text-slate-300'
@@ -261,6 +342,16 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePanelOpen(false);
+                onExecuteCommand('editorial.exportInterchange');
+              }}
+              className="inline-flex h-7 min-w-0 items-center justify-center rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-1 text-xs font-medium text-slate-300 whitespace-nowrap transition-colors"
+            >
+              <span className="truncate">Export</span>
+            </button>
           </div>
         </div>
 
@@ -271,12 +362,12 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
         )}
       </div>
 
-      {/* Desktop Collapsible Left Sidebar (280px, 3 clean tabs: Scenes | Reference Plates | 3D World Sets) */}
+      {/* Desktop Collapsible Left Sidebar (296px, 5 clean tabs: Scenes | Ingredients | World Sets | Disk | Export) */}
       {!isCollapsed && (
         <aside
           data-testid="craft-tool-rail-sidebar"
-          aria-label="Scenes, Reference Plates, and 3D World Sets Sidebar"
-          className={`hidden lg:flex w-[280px] shrink-0 sticky ${
+          aria-label="Scenes, Ingredients, World Sets, Disk, and Export Sidebar"
+          className={`hidden lg:flex w-[296px] shrink-0 sticky ${
             hostFlags.hideMenuBar
               ? 'top-0 h-screen'
               : 'top-[var(--st-chrome-h)] h-[calc(100vh-var(--st-chrome-h))]'
@@ -286,11 +377,11 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
             data-testid="craft-docked-sidebar"
             className="flex flex-1 flex-col min-h-0 overflow-hidden"
           >
-            {/* 3 Clean Tabs: Scenes | Reference Plates | 3D World Sets */}
+            {/* 5 Clean Tabs: Scenes | Ingredients | World Sets | Disk | Export */}
             <div
               role="tablist"
               aria-label="Left sidebar tabs"
-              className="grid grid-cols-3 gap-1 p-2 border-b border-[var(--st-border)] bg-[var(--st-panel)] shrink-0"
+              className="flex items-center justify-between gap-0.5 px-1.5 py-1.5 border-b border-[var(--st-border)] bg-[var(--st-panel)] shrink-0"
             >
               <button
                 type="button"
@@ -298,13 +389,13 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 data-testid="sidebar-tab-scenes"
                 aria-selected={normalizedTab === 'SCENES'}
                 onClick={() => onChangeTab('SCENES')}
-                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums ${
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                   normalizedTab === 'SCENES'
                     ? 'bg-[#222631] text-white border border-white/15'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Scenes ({activeProject.scenes.length})
+                Scenes
               </button>
               <button
                 type="button"
@@ -312,13 +403,13 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 data-testid="sidebar-tab-reference-plates"
                 aria-selected={normalizedTab === 'INGREDIENTS'}
                 onClick={() => onChangeTab('INGREDIENTS')}
-                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   normalizedTab === 'INGREDIENTS'
                     ? 'bg-[#222631] text-white border border-white/15'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Ref Plates
+                Ingredients
               </button>
               <button
                 type="button"
@@ -326,13 +417,38 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
                 data-testid="sidebar-tab-world-sets"
                 aria-selected={normalizedTab === 'WORLD_SETS'}
                 onClick={() => onChangeTab('WORLD_SETS')}
-                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   normalizedTab === 'WORLD_SETS'
                     ? 'bg-[#222631] text-white border border-white/15'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                3D Worlds
+                World Sets
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="sidebar-tab-disk-tree"
+                aria-selected={normalizedTab === 'DISK_TREE'}
+                onClick={() => onChangeTab('DISK_TREE')}
+                className={`h-7 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  normalizedTab === 'DISK_TREE'
+                    ? 'bg-[#222631] text-white border border-white/15'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Disk
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="sidebar-tab-export"
+                aria-selected={false}
+                onClick={() => onExecuteCommand('editorial.exportInterchange')}
+                title="Open Editorial Turnover & Export Bundle (ArtCraft / FilmCraft Primary)"
+                className="h-7 rounded-[3px] px-1.5 text-[11px] font-medium text-slate-300 hover:bg-[#171a1f] hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                Export
               </button>
             </div>
 

@@ -15,6 +15,34 @@ import type {
   ShotDialogueLine,
   VoiceoverFlowMode,
 } from './promptBubbles';
+import type { ShotTakeEntry } from '../lib/craftNaming';
+import type {
+  AnimeEnvironmentClusterRecord,
+  ArtCraftShotProductionSpec,
+  FlowAssignedVoiceLockRecord,
+  FlowVideoInputMode,
+  LockedShotStageRecord,
+  PlateApplyScope,
+  PlateDocLinkRecord,
+  ShotTakeRecord,
+  StageFrameApprovalTier,
+  StageLocationLayoutSpec,
+  TwoShotNaturalTransitionBridge,
+} from '../lib/stagecraft/stageTypes';
+
+export type {
+  AnimeEnvironmentClusterRecord,
+  ArtCraftShotProductionSpec,
+  FlowAssignedVoiceLockRecord,
+  FlowVideoInputMode,
+  LockedShotStageRecord,
+  PlateApplyScope,
+  PlateDocLinkRecord,
+  ShotTakeRecord,
+  StageFrameApprovalTier,
+  StageLocationLayoutSpec,
+  TwoShotNaturalTransitionBridge,
+};
 
 export type VisualStylePresetId =
   | 'GHIBLI_1980S_2D_CEL_GOUACHE'
@@ -285,16 +313,28 @@ export interface FlowMasterSheetRecord {
   updatedAtIso: string;
 }
 
-export type LinkedPlateAssetType = 'character' | 'vehicle' | 'pet' | 'location' | 'props';
+export type LinkedPlateAssetType =
+  | 'character'
+  | 'vehicle'
+  | 'pet'
+  | 'location'
+  | 'props'
+  | 'stage_frame'
+  | 'environment_layer';
 
 export interface LinkedReferencePlateRecord {
   plateId: string;
   assetId: string;
   filename: string;
+  canonicalRelPath?: string;
   assetType: LinkedPlateAssetType;
   isPortraitProp?: boolean;
   subjectName: string;
   plateNumber?: string;
+  shotId?: string;
+  stageFrameVariant?: 'start' | 'end' | 'director_arrows';
+  stageFrameTier?: StageFrameApprovalTier;
+  docLink?: PlateDocLinkRecord;
   sceneNumbers: number[];
   lightingClock: LightingClock | 'OUTFIT';
   shortLookLabel: string;
@@ -320,9 +360,11 @@ export interface ManualSlotPlateLink {
   humanDisplayBadge: string;
   masterFilename: string;
   fullFileName?: string;
+  canonicalRelPath?: string;
   thumbnailDataUrl?: string;
   lightingClock?: LightingClock | 'OUTFIT';
   isVehicleOrCabinSubject?: boolean;
+  appliedScope?: PlateApplyScope;
 }
 
 export interface ProjectPack {
@@ -372,6 +414,14 @@ export interface ProjectPack {
   >;
   customFlowPromptByShotId?: Record<string, string>;
   customBlenderPromptByShotId?: Record<string, string>;
+  shotTakeLedger?: Record<string, ShotTakeEntry[]>;
+  shotTakesByShotId?: Record<string, ShotTakeRecord[]>;
+  flowVoiceLocksByGroup?: Record<string, FlowAssignedVoiceLockRecord>;
+  twoShotTransitionBridgesByShotId?: Record<string, TwoShotNaturalTransitionBridge>;
+  stageLocationsByKey?: Record<string, StageLocationLayoutSpec>;
+  lockedStageShotsByShotId?: Record<string, LockedShotStageRecord>;
+  environmentClustersById?: Record<string, AnimeEnvironmentClusterRecord>;
+  stageProductionSpecsByShotId?: Record<string, ArtCraftShotProductionSpec>;
 }
 
 export function manifestCharacterToIngredient(

@@ -5,7 +5,7 @@
 
 [package]
 name = "google-flow-film-studio-desktop"
-version = "2.2.0"
+version = "2.3.0"
 description = "Portable Desktop WebView Host for Google Flow Feature-Film Studio (powered by storytold/craft-libs)"
 authors = ["Google Flow Feature-Film Studio Contributors"]
 license = "MIT OR Apache-2.0"
@@ -22,7 +22,9 @@ craft-aaf = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494
 craft-ai-core = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-dialogs = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-docpath = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-flags = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
+craft-mcp-server = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-mesh = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }
 craft-quit = { git = "https://github.com/storytold/craft-libs", rev = "3d15e59494bf4c97e7a4d7455c7fd1e5fa4fc69f" }

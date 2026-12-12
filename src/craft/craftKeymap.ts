@@ -34,6 +34,8 @@ export type CraftCommandId =
   | 'export.edl'
   | 'export.ale'
   | 'export.allBundle'
+  | 'editorial.openFacingPage'
+  | 'editorial.exportInterchange'
   | 'edit.undo'
   | 'edit.redo'
   | 'edit.history'
@@ -67,7 +69,18 @@ export type CraftCommandId =
   | 'app.help'
   | 'app.helpShortcuts'
   | 'app.helpStorage'
-  | 'app.helpAbout';
+  | 'app.helpAbout'
+  | 'stage.openWorkspace'
+  | 'stage.openEnvironmentTriage'
+  | 'stage.openMasteringDrawer'
+  | 'stage.turnaround8View'
+  | 'stage.clayToPaintedPlate'
+  | 'stage.exportSceneFrameBakeZip'
+  | 'stage.importApprovedSceneFramesZip'
+  | 'stage.linkTwoShotTransitionBridge'
+  | 'stage.lockShotWithLayoutGuide'
+  | 'stage.planDialogueStem'
+  | 'stage.masterTrue4kMezzanine';
 
 export interface CraftChordSpec {
   /** Normalized chord key: e.g. `Mod+K`, `Mod+,`, `Mod+Z`, `Mod+Shift+Z`, `F1`, `[`, `]`, `/`, `Alt+Shift+C` */
@@ -438,6 +451,21 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     keywords: ['zip', 'bundle', 'all', 'editorial', 'adobe', 'apple', 'otio', 'edl', 'ale'],
   },
   {
+    id: 'editorial.openFacingPage',
+    category: 'Export',
+    title: 'Script Supervisor Facing Page & Turnover…',
+    description: 'Open the 1-Page Letter Landscape Script Supervisor Facing Page & 08_TURNOVER interchange dialog.',
+    chordSpec: { chord: 'Mod+Shift+E' },
+    keywords: ['facing', 'page', 'script supervisor', 'turnover', 'lining', 'pdf', 'print', 'inventory'],
+  },
+  {
+    id: 'editorial.exportInterchange',
+    category: 'Export',
+    title: 'Export 08_TURNOVER Interchange Package…',
+    description: 'Export FCP7 XML, FilmCraft OTIO, Avid ALE, CMX 3600 EDL, and Lined Script to 08_TURNOVER.',
+    keywords: ['turnover', 'interchange', 'xmeml', 'otio', 'ale', 'edl', 'lined', '08_turnover'],
+  },
+  {
     id: 'view.toggleSidebar',
     category: 'View',
     title: 'Toggle Left Sidebar',
@@ -479,7 +507,7 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     category: 'View',
     title: 'Run 135-Scene Stress-Test Audit',
     description:
-      'Scan every scene in 15-scene async slices to verify all 7 Flow & Blender Render-Safety invariants.',
+      'Scan every scene in 15-scene async slices to verify all 8 Flow, Blender & Pure-Audio Render-Safety invariants.',
     keywords: ['stress', 'audit', '135', 'render', 'safety', 'linter', '24fps', 'test'],
   },
   {
@@ -534,6 +562,94 @@ export const CRAFT_COMMAND_CATALOG: readonly CraftCommandDefinition[] = [
     title: 'About & Craft-Libs Attribution',
     description: 'View Google Flow Feature-Film Studio version info and storytold/craft-libs open-source notices.',
     keywords: ['about', 'attribution', 'license', 'craft-libs', 'artcraft', 'credits'],
+  },
+  {
+    id: 'stage.openWorkspace',
+    category: 'Scene',
+    title: '3D Storyboard & #FAF5E8 Blueprint Stage…',
+    description: 'Open the lazy-loaded Three.js multi-room storyboard & 5-view #FAF5E8 architectural blueprint stage.',
+    chordSpec: { chord: 'Alt+3' },
+    keywords: ['3d', 'threejs', 'stage', 'storyboard', 'blueprint', 'camera', 'blocking'],
+  },
+  {
+    id: 'stage.openEnvironmentTriage',
+    category: 'Ingredients',
+    title: 'Ghibli Multiplane & Urban Environment Triage…',
+    description: 'Triage ~30 shared 31-vector Ghibli & procedural 3D urban/road world clusters and export silent 24fps Ma pillow clips.',
+    chordSpec: { chord: 'Alt+4' },
+    keywords: ['ghibli', 'environment', 'weather', 'multiplane', 'pillow', 'trees', 'urban'],
+  },
+  {
+    id: 'stage.openMasteringDrawer',
+    category: 'Scene',
+    title: 'Stage-to-4K Mastering, Frame-0 .zip & Threshold Bridges…',
+    description: 'Export 1-Scene Frame-Bake .zip packets, ingest approved Frame-0 keyframes, link 2-shot doorway bridges, and plan 1x2 4K mastering.',
+    chordSpec: { chord: 'Alt+5' },
+    keywords: ['frame-0', 'zip', 'mastering', '4k', 'threshold', 'bridge', 'turnaround', 'dialogue'],
+  },
+  {
+    id: 'stage.turnaround8View',
+    category: 'Ingredients',
+    title: 'Plan 8-View (45° · 73-Frame) #FAF5E8 Turnaround Sheet…',
+    description: 'Open 8-view 45° turntable turnaround planner for characters, pets, vehicles, and hero props.',
+    chordSpec: { chord: 'Alt+Shift+8' },
+    keywords: ['turnaround', '8-view', '45', 'turntable', 'character', 'sheet'],
+  },
+  {
+    id: 'stage.clayToPaintedPlate',
+    category: 'Ingredients',
+    title: 'Compile Clay-to-Ghibli Location Still Plate Spec…',
+    description: 'Compile compound relatedTo lineage-locked empty-set People: OFF location background plate prompt.',
+    chordSpec: { chord: 'Alt+Shift+B' },
+    keywords: ['clay', 'painted', 'ghibli', 'location', 'lineage', 'plate'],
+  },
+  {
+    id: 'stage.exportSceneFrameBakeZip',
+    category: 'Export',
+    title: 'Export Active Scene Frame-0 Bake Packet (.zip)',
+    description: 'Download 1-scene PKZIP archive bundling shared 01_PLATES, StageRef PNGs, and 00_SC<NNN>_GEMINI_BAKE_PROMPT.md.',
+    chordSpec: { chord: 'Alt+Shift+Z' },
+    keywords: ['zip', 'frame-0', 'bake', 'stageref', 'packet', 'gemini'],
+  },
+  {
+    id: 'stage.importApprovedSceneFramesZip',
+    category: 'Ingredients',
+    title: 'Import Approved Scene Frame-0 .zip / StageRef PNGs…',
+    description: 'Ingest painted SC<NNN>_SH<NN>_StageRef.png archive and auto-upgrade shots to APPROVED FRAME 0 ★.',
+    chordSpec: { chord: 'Alt+Shift+I' },
+    keywords: ['import', 'zip', 'approved', 'frame-0', 'stageref'],
+  },
+  {
+    id: 'stage.linkTwoShotTransitionBridge',
+    category: 'Scene',
+    title: 'Link 2-Shot Natural Doorway & Threshold Transition Bridge…',
+    description: 'Pair Image 1 + Image 2 strictly across two consecutive shots traversing a doorway, arch, or zone threshold.',
+    chordSpec: { chord: 'Alt+Shift+T' },
+    keywords: ['transition', 'bridge', 'doorway', 'threshold', 'two-shot', 'image 2'],
+  },
+  {
+    id: 'stage.lockShotWithLayoutGuide',
+    category: 'Scene',
+    title: 'Lock Active Shot in 3D Storyboard Stage…',
+    description: 'Open 3D Storyboard Stage to lock Mark A -> Mark B camera prime lens and optional #FF00FF director motion arrows.',
+    chordSpec: { chord: 'Alt+Shift+L' },
+    keywords: ['lock', 'stage', 'arrows', 'camera', 'prime', 'lens'],
+  },
+  {
+    id: 'stage.planDialogueStem',
+    category: 'Export',
+    title: 'Plan Pure Dry Vocal Booth Dialogue Stems (00:00.300 Pre-Roll)…',
+    description: 'Compile 48kHz/24-bit dry close-mic vocal booth stems (7f pre-roll @ 24fps, zero music, zero SFX, zero foley).',
+    chordSpec: { chord: 'Alt+Shift+V' },
+    keywords: ['dialogue', 'dry', 'booth', 'stem', 'wav', 'preroll', 'voice'],
+  },
+  {
+    id: 'stage.masterTrue4kMezzanine',
+    category: 'Export',
+    title: 'Plan 1x2 Feather-Tiled True 4K (3840x2160) Mezzanine Mastering…',
+    description: 'Plan overlapping 2688x1536 left/right tiles with 768px linear alpha-feather stitch to 05_EDITORIAL_MEZZANINE.',
+    chordSpec: { chord: 'Alt+Shift+4' },
+    keywords: ['4k', '3840x2160', 'mezzanine', 'prores', 'tile', 'feather'],
   },
 ] as const;
 
@@ -641,7 +757,16 @@ export function matchKeyboardEventToCraftCommand(
   }
 
   if (altPressed && shiftPressed && !modPressed) {
-    if (rawKey.toLowerCase() === 'c') return 'scene.copyCombinedPrompt';
+    const lower = rawKey.toLowerCase();
+    if (lower === 'c') return 'scene.copyCombinedPrompt';
+    if (rawKey === '8' || rawKey === '*') return 'stage.turnaround8View';
+    if (lower === 'b') return 'stage.clayToPaintedPlate';
+    if (lower === 'z') return 'stage.exportSceneFrameBakeZip';
+    if (lower === 'i') return 'stage.importApprovedSceneFramesZip';
+    if (lower === 't') return 'stage.linkTwoShotTransitionBridge';
+    if (lower === 'l') return 'stage.lockShotWithLayoutGuide';
+    if (lower === 'v') return 'stage.planDialogueStem';
+    if (rawKey === '4' || rawKey === '$') return 'stage.masterTrue4kMezzanine';
   }
 
   if (altPressed && !shiftPressed && !modPressed) {
@@ -657,6 +782,9 @@ export function matchKeyboardEventToCraftCommand(
     if (lower === 'i') return 'ingredients.upload';
     if (lower === '1') return 'ingredients.charPromptCode';
     if (lower === '2') return 'ingredients.scenePromptCode';
+    if (lower === '3') return 'stage.openWorkspace';
+    if (lower === '4') return 'stage.openEnvironmentTriage';
+    if (lower === '5') return 'stage.openMasteringDrawer';
     if (lower === 'm') return 'view.toggleOmniVeo';
   }
 

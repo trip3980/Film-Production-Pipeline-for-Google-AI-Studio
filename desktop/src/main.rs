@@ -5,23 +5,24 @@
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
-use std::io::Write;
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-// Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host & interchange capabilities
-// (`craft-aaf`, `craft-ai-core`, `craft-atomic`, `craft-dialogs`, `craft-flags`, `craft-mesh`, `craft-platform`,
-// `craft-quit`, `craft-settings`, `craft-timeline`, `craft-update`, `craft-web-api`, `craft-web-host`).
+// Reference linked `storytold/craft-libs` crates explicitly so Cargo retains full host, docpath, MCP & interchange capabilities.
 #[allow(unused_imports)]
 use {
     craft_aaf as _,
     craft_ai_core as _,
     craft_atomic as _,
     craft_dialogs as _,
+    craft_docpath as _,
     craft_flags as _,
+    craft_mcp_server as _,
     craft_mesh as _,
     craft_platform as _,
     craft_quit as _,
@@ -66,11 +67,6 @@ struct MirrorTomlDocument {
     pdf_memory: serde_json::Value,
 }
 
-/// Resolves a writable persistent vault directory:
-/// 1. Portable mode (`./flow-studio-data/` adjacent to executable) whenever `portable.flag` or
-///    `./flow-studio-data/` exists next to the binary or when running as a standalone Windows `.exe`
-///    in a user-writable directory.
-/// 2. OS user app-data directory fallback when installed inside read-only `/Applications` or `/usr/bin`.
 fn resolve_portable_vault_paths() -> PortableVaultPaths {
     let exe_dir = env::current_exe()
         .ok()
@@ -105,7 +101,7 @@ fn resolve_portable_vault_paths() -> PortableVaultPaths {
                 }
             })
         })
-        .unwrap_or_else(|| env::temp_dir());
+        .unwrap_or_else(env::temp_dir);
 
     let fallback_vault = os_base.join("GoogleFlowFilmStudio");
     let _ = fs::create_dir_all(fallback_vault.join("webview-profile"));
@@ -123,8 +119,6 @@ fn resolve_portable_vault_paths() -> PortableVaultPaths {
 
 const MAX_TAURI_JSON_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
-/// Atomic temp-file write + rename (`craft-atomic` semantics) so crashes or power loss never leave
-/// truncated `config.toml`, `craft_settings_v2.json`, or `session_guard_v2.json` files on disk.
 fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String> {
     if let Some(parent) = target_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -142,9 +136,6 @@ fn atomic_write_string(target_path: &Path, contents: &str) -> Result<(), String>
     write_res
 }
 
-/// Marks the on-disk `session_guard_v2.json` as `"clean_exit"` during normal window close (`craft-quit`).
-/// If the process instead crashes, is force-killed, or loses power, `"status": "active"` remains on disk
-/// so the next startup automatically recovers the interrupted project & scene.
 fn stamp_native_clean_exit(state: &HostRuntimeState) {
     if let Ok(_guard) = state.io_lock.lock() {
         if let Ok(existing_raw) = fs::read_to_string(&state.paths.session_guard_path) {
@@ -161,6 +152,116 @@ fn stamp_native_clean_exit(state: &HostRuntimeState) {
             }
         }
     }
+}
+
+/// Dual-route `craft-mcp-server` `WhenAppClosed` stdio JSON-RPC bridge (`--mcp` flag).
+/// Dispatches headless studio commands to `headlessStudioCrunch` when the GUI host is closed.
+fn run_headless_mcp_stdio_loop(paths: &PortableVaultPaths) -> Result<(), String> {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    let autoload_path = paths.vault_dir.join("autoload_workspace.carbon.json");
+
+    for line_res in stdin.lock().lines() {
+        let line = line_res.map_err(|e| e.to_string())?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed: serde_json::Value = match serde_json::from_str(trimmed) {
+            Ok(val) => val,
+            Err(err) => {
+                let err_reply = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": serde_json::Value::Null,
+                    "error": { "code": -32700, "message": err.to_string() }
+                });
+                let _ = writeln!(stdout, "{}", err_reply);
+                let _ = stdout.flush();
+                continue;
+            }
+        };
+
+        let req_id = parsed.get("id").cloned().unwrap_or(serde_json::Value::Null);
+        let method = parsed
+            .get("method")
+            .and_then(|m| m.as_str())
+            .unwrap_or("ping");
+
+        let response = match method {
+            "initialize" | "app.ping" => serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "server": "carbon-studio-craft-mcp",
+                    "version": "2.3.0",
+                    "whenAppClosed": "headless_crunch_cli",
+                    "autoloadWorkspacePath": autoload_path.to_string_lossy()
+                }
+            }),
+            "studio.crunch" => {
+                let subcmd = parsed
+                    .get("params")
+                    .and_then(|p| p.get("subcommand"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("inspect");
+                const ALLOWED_SUBCOMMANDS: &[&str] = &[
+                    "onboard",
+                    "crunch",
+                    "env-pass",
+                    "export-scene-zip",
+                    "ingest-approved-zip",
+                    "inspect",
+                    "conductor-packet",
+                    "patch",
+                    "auto-heal",
+                    "audit",
+                    "scaffold",
+                    "turnover",
+                ];
+                if !ALLOWED_SUBCOMMANDS.contains(&subcmd) {
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32602, "message": format!("Disallowed studio.crunch subcommand: {subcmd}") }
+                    })
+                } else {
+                    let npm_bin = if cfg!(target_os = "windows") {
+                        "npm.cmd"
+                    } else {
+                        "npm"
+                    };
+                    let cli_out = Command::new(npm_bin)
+                        .args(["run", "--silent", "studio:crunch", "--", subcmd])
+                        .output();
+                    match cli_out {
+                        Ok(out) => serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "status": out.status.code().unwrap_or(-1),
+                                "stdout": String::from_utf8_lossy(&out.stdout).to_string(),
+                                "stderr": String::from_utf8_lossy(&out.stderr).to_string()
+                            }
+                        }),
+                        Err(err) => serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": { "code": -32001, "message": err.to_string() }
+                        }),
+                    }
+                }
+            }
+            _ => serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": { "code": -32601, "message": format!("Unsupported MCP method: {method}") }
+            }),
+        };
+
+        let _ = writeln!(stdout, "{}", response);
+        let _ = stdout.flush();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -204,7 +305,6 @@ fn craft_write_settings_json(
         .map_err(|_| "Settings lock poisoned".to_string())?;
     atomic_write_string(&state.paths.settings_json_path, &raw_json)?;
 
-    // Mirror human-readable `config.toml` alongside atomic JSON store
     if let Ok(doc) = serde_json::from_str::<MirrorTomlDocument>(&raw_json) {
         if let Ok(toml_str) = toml::to_string_pretty(&doc) {
             let _ = atomic_write_string(&state.paths.config_toml_path, &toml_str);
@@ -270,10 +370,20 @@ fn build_craft_web_host_init_script(paths: &PortableVaultPaths) -> String {
 
 fn main() {
     let paths = resolve_portable_vault_paths();
+
+    // Dual-route `craft-mcp-server` `WhenAppClosed` mode when invoked with `--mcp`
+    if env::args().any(|arg| arg == "--mcp") {
+        if let Err(err) = run_headless_mcp_stdio_loop(&paths) {
+            eprintln!("craft-mcp-server error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let init_script = build_craft_web_host_init_script(&paths);
     let webview_dir = paths.webview_data_dir.clone();
 
-    tauri::Builder::default()
+    let run_result = tauri::Builder::default()
         .manage(HostRuntimeState {
             paths,
             io_lock: Mutex::new(()),
@@ -341,14 +451,13 @@ fn main() {
             }
         })
         .setup(move |app| {
-            // Ensure persistent WebView IndexedDB profile directory exists on first portable boot
             let _ = fs::create_dir_all(&webview_dir);
             WebviewWindowBuilder::new(
                 app.handle(),
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
-            .title("Google Flow Feature-Film Studio v2.2.0")
+            .title("Carbon ArtCraft Feature-Film Studio v2.3.0")
             .inner_size(1480.0, 940.0)
             .min_inner_size(1024.0, 700.0)
             .resizable(true)
@@ -356,6 +465,10 @@ fn main() {
             .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Google Flow Feature-Film Studio desktop host");
+        .run(tauri::generate_context!());
+
+    if let Err(err) = run_result {
+        eprintln!("error while running Carbon Feature-Film Studio desktop host: {err}");
+        std::process::exit(1);
+    }
 }

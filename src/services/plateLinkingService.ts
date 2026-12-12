@@ -1,28 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
+import {
+  buildCanonicalStageRefRelPath,
+  computeFastMediaFingerprint,
+} from '../lib/craftNaming';
 import { getDefaultIngredientBlobDriver } from '../lib/studioSettingsStore';
 import {
   FLOW_PDF_REJECTION_TOAST,
   buildFlowMasterId,
   detectTallVerticalStrip,
 } from './flowMasterSheetEngine';
+import { FLOW_MASTER_PNG_TARGET_MAX_BYTES } from './flowMasterLayout';
 import {
   type AutoMatchedPlateResult,
+  type ParsedShotStageFrameFilename,
   linkedPlateToManualSlotLink,
   matchParsedPlatesToProject,
   parseReferencePlateFilename,
+  parseShotStageFrameFilename,
 } from './plateAutoMatcher';
+import { getDefaultStudioMediaSourceAdapter } from './studioDiskService';
 import type {
   LinkedReferencePlateRecord,
+  LockedShotStageRecord,
   ManualSlotPlateLink,
+  PlateDocLinkRecord,
   ProjectPack,
 } from '../types/projectPack';
 import { isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 import { inspectAndExtractZipFile, isZipArchiveFile } from '../utils/zipReader';
 
-import { FLOW_MASTER_PNG_TARGET_MAX_BYTES } from './flowMasterLayout';
+export interface IngestedShotStageFrameItem extends ParsedShotStageFrameFilename {
+  docLink: PlateDocLinkRecord;
+  thumbnailDataUrl: string;
+  letterboxCropped: boolean;
+}
 
 export interface LinkedPlatesIngestionResult {
   linkedRecords: LinkedReferencePlateRecord[];
+  ingestedStageFrames: IngestedShotStageFrameItem[];
+  skippedManifestCount: number;
   matchedSceneCount: number;
   pdfRejected: boolean;
   tallStripDetected: boolean;
@@ -53,11 +69,82 @@ export function mergeLinkedPlatesIntoProject(
 }
 
 /**
+ * Upgrades `project.lockedStageShotsByShotId` in place with newly ingested `02_STAGE_REFS/`
+ * `SC<NNN>_SH<NN>_StageRef.png` / `_EndStageRef.png` frames, promoting `stageFrameTier`
+ * to `'approved_2d_keyframe'` without erasing saved Three.js 3D coordinates!
+ */
+export function mergeIngestedStageFramesIntoProject(
+  project: ProjectPack,
+  stageFrames: readonly IngestedShotStageFrameItem[],
+): ProjectPack {
+  if (stageFrames.length === 0) return project;
+  const nextLocked: Record<string, LockedShotStageRecord> = {
+    ...(project.lockedStageShotsByShotId ?? {}),
+  };
+  const nowIso = new Date().toISOString();
+
+  for (const frame of stageFrames) {
+    const existing = nextLocked[frame.shotId];
+    const baseRecord: LockedShotStageRecord = existing ?? {
+      shotId: frame.shotId,
+      sceneNumber: frame.sceneNumber,
+      shotNumber: frame.shotNumber,
+      activeZoneKey: `scene_${String(frame.sceneNumber).padStart(3, '0')}_zone_main`,
+      stageFrameTier: 'approved_2d_keyframe',
+      flowInputMode: project.twoShotTransitionBridgesByShotId?.[frame.shotId]
+        ? 'FRAMES_TWO_SHOT_TRANSITION_BRIDGE'
+        : 'FRAMES_SINGLE_SHOT_LOCK',
+      transitionBridge: project.twoShotTransitionBridgesByShotId?.[frame.shotId] ?? null,
+      flowVoiceCarryoverHandles: [],
+      camera: {
+        focalMm: 35,
+        markA: { pos: [0, 1.6, 4.2], target: [0, 1.4, 0] },
+        markB: { pos: [0, 1.6, 4.0], target: [0, 1.4, 0] },
+        cutawayEnabled: true,
+        noCutInClampEnabled: true,
+      },
+      actors: [],
+      stageProps: [],
+      startStageRefRelPath: frame.docLink.relPath,
+      thumbnailDataUrl: frame.thumbnailDataUrl,
+      plainStagingOverrideLine: `${frame.shotId} locked to approved 2D painted Frame 0 (${frame.docLink.relPath}).`,
+      nanoBananaKeyframePrompt: '',
+      lockedAtIso: nowIso,
+    };
+
+    if (frame.variant === 'end') {
+      nextLocked[frame.shotId] = {
+        ...baseRecord,
+        stageFrameTier: 'approved_2d_keyframe',
+        endDocLink: frame.docLink,
+        lockedAtIso: nowIso,
+      };
+    } else if (frame.variant === 'director_arrows') {
+      nextLocked[frame.shotId] = {
+        ...baseRecord,
+        directorArrowsDocLink: frame.docLink,
+        lockedAtIso: nowIso,
+      };
+    } else {
+      nextLocked[frame.shotId] = {
+        ...baseRecord,
+        stageFrameTier: 'approved_2d_keyframe',
+        startDocLink: frame.docLink,
+        thumbnailDataUrl: frame.thumbnailDataUrl || baseRecord.thumbnailDataUrl,
+        lockedAtIso: nowIso,
+      };
+    }
+  }
+
+  return {
+    ...project,
+    lockedStageShotsByShotId: nextLocked,
+  };
+}
+
+/**
  * Deterministically rebinds existing `project.linkedPlatesById` records after a screenplay edit
- * or scene renumbering (`0` AI calls):
- * - Preserves & shifts mapped scene numbers through `oldToNewSceneMap` when provided
- * - Re-runs deterministic handle & scene matching so newly added/modified scenes auto-link
- * - Removes scene numbers outside `[1..project.scenes.length]`
+ * or scene renumbering (`0` AI calls).
  */
 export function rebindLinkedPlatesToProject(
   project: ProjectPack,
@@ -89,8 +176,6 @@ export function rebindLinkedPlatesToProject(
           nextSceneSet.add(mappedSc);
         }
       }
-      // For filename plates not pinned to hardcoded ScNNN numbers, or newly discovered scenes,
-      // also include any fresh handle/subject matches from the updated script.
       if (parsed.sceneNumbers.length === 0 || nextSceneSet.size === 0) {
         for (const freshSc of fresh.resolvedSceneNumbers) {
           if (validSceneSet.has(freshSc)) {
@@ -159,18 +244,109 @@ export interface PlateThumbnailResult {
   thumbnailDataUrl: string;
   thumbnailBlob: Blob;
   thumbnailByteSize: number;
+  letterboxCropped: boolean;
+  croppedPngBytes?: Uint8Array;
 }
 
-export async function generatePlateThumbnail(file: File): Promise<PlateThumbnailResult> {
+/**
+ * Browser-safe `<canvas>` black-bar letterbox detector (`meanLuma < 28`, max `16%` per edge).
+ * Zero `node:zlib` imports so the client Vite bundle remains 100% Node-free!
+ */
+function detectLetterboxCropBox(
+  img: HTMLImageElement,
+  origW: number,
+  origH: number,
+): { sx: number; sy: number; sw: number; sh: number; cropped: boolean } {
+  if (typeof document === 'undefined' || origW < 32 || origH < 32) {
+    return { sx: 0, sy: 0, sw: origW, sh: origH, cropped: false };
+  }
+  const probeW = Math.min(320, origW);
+  const probeH = Math.max(18, Math.round((origH / origW) * probeW));
+  const probe = document.createElement('canvas');
+  probe.width = probeW;
+  probe.height = probeH;
+  const pctx = probe.getContext('2d');
+  if (!pctx) {
+    return { sx: 0, sy: 0, sw: origW, sh: origH, cropped: false };
+  }
+  pctx.drawImage(img, 0, 0, probeW, probeH);
+  const rgba = pctx.getImageData(0, 0, probeW, probeH).data;
+
+  const rowMeanLuma = (y: number): number => {
+    let sum = 0;
+    const rowOff = y * probeW * 4;
+    for (let x = 0; x < probeW; x += 1) {
+      const idx = rowOff + x * 4;
+      const a = rgba[idx + 3]!;
+      if (a < 16) return 255;
+      sum += 0.2126 * rgba[idx]! + 0.7152 * rgba[idx + 1]! + 0.0722 * rgba[idx + 2]!;
+    }
+    return sum / probeW;
+  };
+
+  const colMeanLuma = (x: number, y0: number, y1: number): number => {
+    const span = Math.max(1, y1 - y0);
+    let sum = 0;
+    for (let y = y0; y < y1; y += 1) {
+      const idx = (y * probeW + x) * 4;
+      const a = rgba[idx + 3]!;
+      if (a < 16) return 255;
+      sum += 0.2126 * rgba[idx]! + 0.7152 * rgba[idx + 1]! + 0.0722 * rgba[idx + 2]!;
+    }
+    return sum / span;
+  };
+
+  const maxCropY = Math.floor(probeH * 0.16);
+  const maxCropX = Math.floor(probeW * 0.16);
+  let top = 0;
+  while (top < maxCropY && rowMeanLuma(top) < 28) top += 1;
+  let bottom = 0;
+  while (bottom < maxCropY && probeH - 1 - bottom > top && rowMeanLuma(probeH - 1 - bottom) < 28) {
+    bottom += 1;
+  }
+  let left = 0;
+  while (left < maxCropX && colMeanLuma(left, top, probeH - bottom) < 28) left += 1;
+  let right = 0;
+  while (
+    right < maxCropX &&
+    probeW - 1 - right > left &&
+    colMeanLuma(probeW - 1 - right, top, probeH - bottom) < 28
+  ) {
+    right += 1;
+  }
+
+  if (top === 0 && bottom === 0 && left === 0 && right === 0) {
+    return { sx: 0, sy: 0, sw: origW, sh: origH, cropped: false };
+  }
+
+  const scaleX = origW / probeW;
+  const scaleY = origH / probeH;
+  const sx = Math.min(origW - 2, Math.round(left * scaleX));
+  const sy = Math.min(origH - 2, Math.round(top * scaleY));
+  const sw = Math.max(2, origW - sx - Math.round(right * scaleX));
+  const sh = Math.max(2, origH - sy - Math.round(bottom * scaleY));
+  return { sx, sy, sw, sh, cropped: sw < origW || sh < origH };
+}
+
+export async function generatePlateThumbnail(
+  file: File,
+  options?: { exportCroppedPngBytes?: boolean },
+): Promise<PlateThumbnailResult> {
   const fallbackDims = { width: 3840, height: 2160 };
   if (typeof Image === 'undefined' || typeof URL === 'undefined' || typeof document === 'undefined') {
     const dummyBlob = new Blob([], { type: 'image/webp' });
+    let rawBytes: Uint8Array | undefined;
+    if (options?.exportCroppedPngBytes) {
+      rawBytes = new Uint8Array(await file.arrayBuffer());
+    }
     return {
       width: fallbackDims.width,
       height: fallbackDims.height,
       thumbnailDataUrl: '',
       thumbnailBlob: dummyBlob,
       thumbnailByteSize: 0,
+      letterboxCropped: false,
+      croppedPngBytes: rawBytes,
     };
   }
 
@@ -204,8 +380,8 @@ export async function generatePlateThumbnail(file: File): Promise<PlateThumbnail
 
     const origWidth = img.naturalWidth || img.width || fallbackDims.width;
     const origHeight = img.naturalHeight || img.height || fallbackDims.height;
+    const crop = detectLetterboxCropBox(img, origWidth, origHeight);
 
-    // Draw onto 320 × 180 (16:9, #FAF5E8 matte container) canvas preserving aspect ratio (contain)
     const targetW = 320;
     const targetH = 180;
     const canvas = document.createElement('canvas');
@@ -215,28 +391,26 @@ export async function generatePlateThumbnail(file: File): Promise<PlateThumbnail
     if (!ctx) {
       const dummyBlob = new Blob([], { type: 'image/webp' });
       return {
-        width: origWidth,
-        height: origHeight,
+        width: crop.sw,
+        height: crop.sh,
         thumbnailDataUrl: '',
         thumbnailBlob: dummyBlob,
         thumbnailByteSize: 0,
+        letterboxCropped: crop.cropped,
       };
     }
 
-    // Fill matte #FAF5E8
     ctx.fillStyle = '#FAF5E8';
     ctx.fillRect(0, 0, targetW, targetH);
 
-    // Calculate aspect-preserved contain dimensions
-    const scale = Math.min(targetW / origWidth, targetH / origHeight);
-    const drawW = origWidth * scale;
-    const drawH = origHeight * scale;
+    const scale = Math.min(targetW / crop.sw, targetH / crop.sh);
+    const drawW = crop.sw * scale;
+    const drawH = crop.sh * scale;
     const drawX = (targetW - drawW) / 2;
     const drawY = (targetH - drawH) / 2;
 
-    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, drawX, drawY, drawW, drawH);
 
-    // Export as lightweight image/webp @ 0.82 (or image/jpeg fallback)
     let thumbnailDataUrl = '';
     try {
       thumbnailDataUrl = canvas.toDataURL('image/webp', 0.82);
@@ -258,12 +432,34 @@ export async function generatePlateThumbnail(file: File): Promise<PlateThumbnail
       );
     });
 
+    let croppedPngBytes: Uint8Array | undefined;
+    if (options?.exportCroppedPngBytes) {
+      if (crop.cropped) {
+        const cropCanvas = document.createElement('canvas');
+        cropCanvas.width = crop.sw;
+        cropCanvas.height = crop.sh;
+        const cctx = cropCanvas.getContext('2d');
+        if (cctx) {
+          cctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, crop.sw, crop.sh);
+          const pngBlob = await new Promise<Blob>((res) => {
+            cropCanvas.toBlob((b) => res(b ?? file), 'image/png');
+          });
+          croppedPngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+        }
+      }
+      if (!croppedPngBytes) {
+        croppedPngBytes = new Uint8Array(await file.arrayBuffer());
+      }
+    }
+
     return {
-      width: origWidth,
-      height: origHeight,
+      width: crop.sw,
+      height: crop.sh,
       thumbnailDataUrl,
       thumbnailBlob,
       thumbnailByteSize: thumbnailBlob.size || Math.round(thumbnailDataUrl.length * 0.75),
+      letterboxCropped: crop.cropped,
+      croppedPngBytes,
     };
   } catch {
     const dummyBlob = new Blob([], { type: 'image/webp' });
@@ -273,6 +469,7 @@ export async function generatePlateThumbnail(file: File): Promise<PlateThumbnail
       thumbnailDataUrl: '',
       thumbnailBlob: dummyBlob,
       thumbnailByteSize: 0,
+      letterboxCropped: false,
     };
   } finally {
     URL.revokeObjectURL(url);
@@ -288,10 +485,15 @@ function buildPlateIdFromFilename(filename: string): string {
   return clean || `plate_${Date.now()}`;
 }
 
+function isIgnoredManifestSidecarFile(file: File): boolean {
+  const lower = file.name.trim().toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.json') || lower.endsWith('.txt');
+}
+
 /**
  * Deterministically links a folder, `.zip` archive, or multi-file batch of Reference Master
- * `.png`/`.jpg`/`.webp` plates across all project scenes (`0` Gemini AI calls, `< 50ms` matching latency,
- * persists blobs in IndexedDB and metadata in `project.linkedPlatesById`).
+ * `.png`/`.jpg`/`.webp` plates AND shot-level `SC<NNN>_SH<NN>_StageRef.png` Frame-0 keyframes
+ * across all project scenes (`0` Gemini AI calls, `< 50ms` matching latency).
  */
 export async function ingestLinkedPlatesFromFileList(
   fileList: FileList | readonly File[],
@@ -303,12 +505,15 @@ export async function ingestLinkedPlatesFromFileList(
   const pdfRejected = files.some(
     (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
   );
+  const skippedManifestCount = files.filter((f) => isIgnoredManifestSidecarFile(f)).length;
   const validImages = files.filter((f) => isAllowedFlowImagePlateFile(f));
 
   if (validImages.length === 0) {
     const zipWarning = zipErrors.length > 0 ? ` ${zipErrors.join(' ')}` : '';
     return {
       linkedRecords: [],
+      ingestedStageFrames: [],
+      skippedManifestCount,
       matchedSceneCount: 0,
       pdfRejected,
       tallStripDetected: false,
@@ -322,7 +527,53 @@ export async function ingestLinkedPlatesFromFileList(
     };
   }
 
-  const parsedList = validImages.map((f) =>
+  const stageFrameEntries: Array<{ file: File; stageHit: ParsedShotStageFrameFilename }> = [];
+  const plateImageFiles: File[] = [];
+
+  for (const imgFile of validImages) {
+    const relOrName =
+      (imgFile as File & { webkitRelativePath?: string }).webkitRelativePath || imgFile.name;
+    const stageHit = parseShotStageFrameFilename(relOrName);
+    if (stageHit) {
+      stageFrameEntries.push({ file: imgFile, stageHit });
+    } else {
+      plateImageFiles.push(imgFile);
+    }
+  }
+
+  const mediaAdapter = getDefaultStudioMediaSourceAdapter();
+  const ingestedStageFrames: IngestedShotStageFrameItem[] = [];
+  const matchedScenesSet = new Set<number>();
+
+  for (const { file, stageHit } of stageFrameEntries) {
+    const thumbRes = await generatePlateThumbnail(file, { exportCroppedPngBytes: true });
+    const bytes = thumbRes.croppedPngBytes ?? new Uint8Array(await file.arrayBuffer());
+    const docLink = await mediaAdapter.ingestApprovedShotStageFrame(null, {
+      sceneNumber: stageHit.sceneNumber,
+      shotNumber: stageHit.shotNumber,
+      variant: stageHit.variant,
+      bytesOrBlob: bytes,
+      width: thumbRes.width,
+      height: thumbRes.height,
+    });
+    matchedScenesSet.add(stageHit.sceneNumber);
+    ingestedStageFrames.push({
+      ...stageHit,
+      docLink: {
+        ...docLink,
+        relPath: buildCanonicalStageRefRelPath(
+          stageHit.sceneNumber,
+          stageHit.shotNumber,
+          stageHit.variant,
+        ),
+        fingerprint: computeFastMediaFingerprint(bytes),
+      },
+      thumbnailDataUrl: thumbRes.thumbnailDataUrl,
+      letterboxCropped: thumbRes.letterboxCropped,
+    });
+  }
+
+  const parsedList = plateImageFiles.map((f) =>
     parseReferencePlateFilename((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name),
   );
   const matchedList: AutoMatchedPlateResult[] = matchParsedPlatesToProject(parsedList, project);
@@ -330,12 +581,11 @@ export async function ingestLinkedPlatesFromFileList(
   const nowIso = new Date().toISOString();
 
   const linkedRecords: LinkedReferencePlateRecord[] = [];
-  const matchedScenesSet = new Set<number>();
   const oversizedFilenames: string[] = [];
   let tallStripDetected = false;
 
-  for (let i = 0; i < validImages.length; i += 1) {
-    const file = validImages[i]!;
+  for (let i = 0; i < plateImageFiles.length; i += 1) {
+    const file = plateImageFiles[i]!;
     const matched = matchedList[i]!;
     const thumbRes = await generatePlateThumbnail(file);
     const isTall = detectTallVerticalStrip(thumbRes.width, thumbRes.height);
@@ -351,14 +601,13 @@ export async function ingestLinkedPlatesFromFileList(
     const blobKind: 'character' | 'scene' | 'prop' =
       matched.assetType === 'character' || matched.assetType === 'pet'
         ? 'character'
-        : matched.assetType === 'location'
+        : matched.assetType === 'location' || matched.assetType === 'environment_layer'
           ? 'scene'
           : 'prop';
     const handleForStore: `@${string}` =
       matched.matchedHandle ??
       (`@${matched.subjectName.replace(/[^A-Za-z0-9]+/g, '_') || 'Linked_Plate'}` as `@${string}`);
 
-    // Persist lightweight ~15 KB thumbnail only in blob driver (discarding multi-MB source image)
     await driver.putBlob({
       assetId,
       projectId: project.projectId,
@@ -400,6 +649,7 @@ export async function ingestLinkedPlatesFromFileList(
       matchedScenesSet.add(sc);
     }
 
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
     linkedRecords.push({
       plateId,
       assetId,
@@ -420,11 +670,22 @@ export async function ingestLinkedPlatesFromFileList(
       thumbnailDataUrl: thumbRes.thumbnailDataUrl,
       mimeType: thumbRes.thumbnailBlob.type || 'image/webp',
       isTallStrip: isTall,
+      docLink: {
+        relPath: `01_PLATES/${matched.cleanFilename}`,
+        fingerprint: computeFastMediaFingerprint(rawBytes),
+        byteSize: rawBytes.byteLength,
+        width: thumbRes.width,
+        height: thumbRes.height,
+        isPlaceholder: false,
+        stageFrameTier: 'approved_2d_keyframe',
+        updatedAtIso: nowIso,
+      },
       updatedAtIso: nowIso,
     });
   }
 
-  const count = linkedRecords.length;
+  const plateCount = linkedRecords.length;
+  const stageCount = ingestedStageFrames.length;
   const sceneCount = matchedScenesSet.size;
   const zipSuffix =
     expandedZipCount > 0
@@ -435,12 +696,21 @@ export async function ingestLinkedPlatesFromFileList(
       ? ` Warning: ${oversizedFilenames.length} plate${oversizedFilenames.length === 1 ? ' exceeds' : 's exceed'} Google Flow's 10 MB cap (${oversizedFilenames.slice(0, 2).join(', ')}${oversizedFilenames.length > 2 ? '…' : ''}).`
       : '';
   const zipWarn = zipErrors.length > 0 ? ` (${zipErrors.join(' ')})` : '';
-  const baseSummary = `Linked ${count} ${count === 1 ? 'plate' : 'plates'}${zipSuffix} across ${sceneCount} ${
+  const parts: string[] = [];
+  if (plateCount > 0) {
+    parts.push(`${plateCount} ${plateCount === 1 ? 'plate' : 'plates'}`);
+  }
+  if (stageCount > 0) {
+    parts.push(`${stageCount} Approved Frame-0 StageRef${stageCount === 1 ? '' : 's'} (02_STAGE_REFS)`);
+  }
+  const baseSummary = `Linked ${parts.join(' + ') || '0 items'}${zipSuffix} across ${sceneCount} ${
     sceneCount === 1 ? 'scene' : 'scenes'
   } (0 AI calls).${sizeWarn}${zipWarn}`;
 
   return {
     linkedRecords,
+    ingestedStageFrames,
+    skippedManifestCount,
     matchedSceneCount: sceneCount,
     pdfRejected,
     tallStripDetected,

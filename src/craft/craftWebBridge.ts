@@ -8,12 +8,10 @@ import type { CraftSettingsLoadStatus } from './craftSettings';
 import type { FlowGenerationMode } from '../lib/googleFlowCompiler';
 
 /**
- * Mirrors `storytold/craft-libs` (`craft-web-api` & `craft-web-host`):
- * - Exposes `window.flowcraft` with `{ request, execute, commands, docInspect, uiInspect }`.
- * - Honors URL host flags:
- *   - `?host=parent` -> enables parent-window `postMessage` JSON-RPC bridge (`craft-web-host` iframe/webview parent mode),
- *   - `?chrome=none | notitlebar | nofiletab` -> strips outer chrome, top titlebar, or File Backstage tab for embedded hosts,
- *   - `?portable=1` -> marks portable app-data directory active.
+ * Mirrors `storytold/craft-libs` (`craft-web-api`, `craft-web-host` & `craft-mcp-server`):
+ * - Exposes `window.flowcraft` (and alias `window.flowStudio`) with
+ *   `{ request, execute, commands, docInspect, uiInspect, screenshot }`.
+ * - Honors URL host flags (`?host=parent`, `?chrome=none|notitlebar|nofiletab`, `?portable=1`).
  */
 
 export type CraftChromeMode = 'full' | 'none' | 'notitlebar' | 'nofiletab';
@@ -30,7 +28,7 @@ export interface CraftHostUrlFlags {
 
 export interface CraftDocInspectSnapshot {
   appId: 'google-flow-feature-film-studio';
-  version: '2.2.0';
+  version: '2.2.0' | '2.3.0';
   projectId: string;
   projectTitle: string;
   isBuiltInGoldStandard: boolean;
@@ -69,7 +67,12 @@ export interface CraftUiInspectSnapshot {
     | 'ref_sheet_prompt'
     | 'fountain_scene'
     | 'stress_test_audit'
-    | 'flow_workspace_setup';
+    | 'flow_workspace_setup'
+    | 'master_stitcher'
+    | 'editorial_turnover'
+    | 'storyboard_stage'
+    | 'environment_triage'
+    | 'stage_production_mastering';
   settingsLoadStatus: CraftSettingsLoadStatus;
 }
 
@@ -80,12 +83,20 @@ export interface CraftExecuteResult {
   error?: string;
 }
 
+export interface CraftScreenshotSnapshot {
+  mimeType: 'image/png';
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
 export interface FlowCraftWebApi {
   request: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
   execute: (commandId: CraftCommandId | string, args?: Record<string, unknown>) => Promise<CraftExecuteResult>;
   commands: () => ResolvedCraftCommand[];
   docInspect: () => CraftDocInspectSnapshot;
   uiInspect: () => CraftUiInspectSnapshot;
+  screenshot: () => Promise<CraftScreenshotSnapshot>;
 }
 
 declare global {
@@ -140,7 +151,53 @@ export interface CraftWebBridgeBindings {
   getDocInspect: () => CraftDocInspectSnapshot;
   getUiInspect: () => CraftUiInspectSnapshot;
   getHistoryInspect?: () => unknown;
+  onCaptureScreenshot?: () => Promise<CraftScreenshotSnapshot> | CraftScreenshotSnapshot;
+  onConductorPacket?: (params?: Record<string, unknown>) => Promise<unknown> | unknown;
+  onConductorPatch?: (params?: Record<string, unknown>) => Promise<unknown> | unknown;
+  onConductorAutoHeal?: () => Promise<unknown> | unknown;
+  onConductorAudit?: () => Promise<unknown> | unknown;
   onPrepareQuit?: () => Promise<void> | void;
+}
+
+function captureFallbackDomCanvasScreenshot(): CraftScreenshotSnapshot {
+  if (typeof document !== 'undefined') {
+    const stageCanvas = document.querySelector('canvas');
+    if (stageCanvas && stageCanvas.width > 0 && stageCanvas.height > 0) {
+      try {
+        return {
+          mimeType: 'image/png',
+          dataUrl: stageCanvas.toDataURL('image/png'),
+          width: stageCanvas.width,
+          height: stageCanvas.height,
+        };
+      } catch {
+        // Fall through to deterministic summary canvas
+      }
+    }
+    const summaryCanvas = document.createElement('canvas');
+    summaryCanvas.width = 640;
+    summaryCanvas.height = 360;
+    const ctx = summaryCanvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#0b0c0e';
+      ctx.fillRect(0, 0, 640, 360);
+      ctx.fillStyle = '#FAF5E8';
+      ctx.font = '14px monospace';
+      ctx.fillText(document.title || 'Carbon Studio v2.3.0', 24, 40);
+      return {
+        mimeType: 'image/png',
+        dataUrl: summaryCanvas.toDataURL('image/png'),
+        width: 640,
+        height: 360,
+      };
+    }
+  }
+  return {
+    mimeType: 'image/png',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP49/U6AAX8Av72p92RAAAAAElFTkSuQmCC',
+    width: 1,
+    height: 1,
+  };
 }
 
 /**
@@ -156,8 +213,10 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
     commandId: CraftCommandId | string,
     args?: Record<string, unknown>,
   ): Promise<CraftExecuteResult> => {
+    const normalizedId =
+      commandId === 'stage.environmentTriage' ? 'stage.openEnvironmentTriage' : commandId;
     const catalog = commands();
-    const matched = catalog.find((c) => c.id === commandId);
+    const matched = catalog.find((c) => c.id === normalizedId);
     if (!matched) {
       return {
         ok: false,
@@ -184,6 +243,13 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
     }
   };
 
+  const screenshot = async (): Promise<CraftScreenshotSnapshot> => {
+    if (bindings.onCaptureScreenshot) {
+      return await bindings.onCaptureScreenshot();
+    }
+    return captureFallbackDomCanvasScreenshot();
+  };
+
   const request = async (
     method: string,
     params?: Record<string, unknown>,
@@ -193,7 +259,7 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
         return {
           pong: true,
           appId: 'google-flow-feature-film-studio',
-          version: '2.2.0',
+          version: bindings.getDocInspect().version,
           hostMode: bindings.hostFlags.hostMode,
           chromeMode: bindings.hostFlags.chromeMode,
         };
@@ -211,10 +277,33 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
         return bindings.getDocInspect();
       case 'ui.inspect':
         return bindings.getUiInspect();
+      case 'ui.screenshot':
+        return await screenshot();
       case 'history.inspect':
         return bindings.getHistoryInspect ? bindings.getHistoryInspect() : { entries: [], cursorIndex: 0 };
+      case 'conductor.packet':
+      case 'agent.packet':
+        return bindings.onConductorPacket ? await bindings.onConductorPacket(params) : null;
+      case 'conductor.patch':
+      case 'agent.patch':
+        return bindings.onConductorPatch ? await bindings.onConductorPatch(params) : { ok: false };
+      case 'conductor.autoHeal':
+      case 'agent.autoHeal':
+        return bindings.onConductorAutoHeal ? await bindings.onConductorAutoHeal() : { ok: false };
+      case 'conductor.audit':
+      case 'agent.audit':
+        return bindings.onConductorAudit
+          ? await bindings.onConductorAudit()
+          : {
+              ok: true,
+              version: bindings.getDocInspect().version,
+              safety: bindings.getDocInspect().activeSceneSafety ?? {
+                isDisciplined: true,
+                violationCount: 0,
+                blockerCount: 0,
+              },
+            };
       case 'quit.prepare':
-        // `craft-quit` clean shutdown hook: flushes IndexedDB auto-save, history journal & session guard
         if (bindings.onPrepareQuit) {
           await bindings.onPrepareQuit();
         }
@@ -230,6 +319,7 @@ export function createFlowCraftWebApi(bindings: CraftWebBridgeBindings): FlowCra
     commands,
     docInspect: () => bindings.getDocInspect(),
     uiInspect: () => bindings.getUiInspect(),
+    screenshot,
   };
 }
 
@@ -258,8 +348,8 @@ function resolveParentTargetOrigin(explicitOrigin?: string): string | null {
 }
 
 /**
- * Attaches `window.flowcraft` and optional `?host=parent` `postMessage` listener,
- * returning an unmount cleanup function.
+ * Attaches `window.flowcraft` (and alias `window.flowStudio`) and optional `?host=parent`
+ * `postMessage` listener, returning an unmount cleanup function.
  */
 export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): () => void {
   const api = createFlowCraftWebApi(bindings);
@@ -278,7 +368,10 @@ export function mountFlowCraftWebApiOnWindow(bindings: CraftWebBridgeBindings): 
       return;
     }
 
-    const replyOrigin = resolveParentTargetOrigin(event.origin) ?? '*';
+    const replyOrigin = resolveParentTargetOrigin(event.origin);
+    if (!replyOrigin) {
+      return;
+    }
     const requestId = data.id ?? null;
     const params =
       data.params && typeof data.params === 'object'

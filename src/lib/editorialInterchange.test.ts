@@ -68,7 +68,7 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(fcpxml).toContain('<media-rep kind="original-media" src="./SC001_SH01.mp4"/>');
     expect(fcpxml).toContain('lane="1"');
     expect(fcpxml).toContain('audioRole="dialogue.vo"');
-    expect(fcpxml).toContain('music');
+    expect(fcpxml).toContain('Pure Picture + Dry Dialogue Only');
     expect(fcpxml).toContain('<marker ');
 
     // 3. ArtCraft / FilmCraft OpenTimelineIO (.otio)
@@ -88,9 +88,9 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(otio.metadata.craft.suite).toBe('ArtCraft / FilmCraft / EffectCraft');
     expect(otio.metadata.craft.library).toContain('craft-timeline');
     expect(otio.metadata.craft.library).toContain('craft-aaf');
-    expect(otio.tracks.children).toHaveLength(6);
+    expect(otio.tracks.children).toHaveLength(3);
 
-    // Every track in the OTIO Stack (V1, V2, A1, A2, A3, A4) sums to exact totalTimelineFrames
+    // Every track in the OTIO Stack (V1, V2, A1 Dialogue_Dry_Sync) sums to exact totalTimelineFrames
     for (const track of otio.tracks.children) {
       expect(sumOtioTrackFrames(track.children)).toBe(model.totalTimelineFrames);
     }
@@ -156,9 +156,9 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
 
     const entries = buildAllEditorialFormatsFileEntries(masterModel, 'TEST_MASTER');
     expect(entries.map((e) => e.filename)).toEqual([
+      'TEST_MASTER_Craft_Interchange_24fps.otio',
       'TEST_MASTER_Adobe_Premiere_24fps.xml',
       'TEST_MASTER_Apple_FinalCutPro_24fps.fcpxml',
-      'TEST_MASTER_Craft_Interchange_24fps.otio',
       'TEST_MASTER_Timeline_24fps.edl',
       'TEST_MASTER_BinMetadata.ale',
     ]);

@@ -36,13 +36,16 @@ jobs:
       - name: Audit npm dependency tree
         run: npm audit --audit-level=high
 
-      - name: Build portable static bundle (base ./)
-        run: npm run build
+      - name: Build portable static bundle (base ./) & headless CLI
+        run: |
+          npm run build
+          npm run build:cli
 
-      - name: Verify built dist entry and code-split modal chunks
+      - name: Verify built dist entry, CLI bundle, and code-split modal chunks
         run: |
           test -s dist/index.html
           test -d dist/assets
+          test -s dist-cli/headlessStudioCrunch.js
           ls -lh dist/assets/*.js
 
   verify-desktop-rust:

@@ -1,6 +1,7 @@
 node_modules/
 build/
 dist/
+dist-cli/
 dist-desktop/
 dist-electron/
 release/
@@ -16,6 +17,7 @@ Thumbs.db
 !.env.example
 .aistudio/
 .playwright-cli/
+public/assets/aistudio/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/

@@ -490,6 +490,54 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
           migrationCounter,
         );
       }
+      if (rawProj.shotTakeLedger && typeof rawProj.shotTakeLedger === 'object') {
+        baseGold.shotTakeLedger = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotTakeLedger),
+          migrationCounter,
+        );
+      }
+      if (rawProj.shotTakesByShotId && typeof rawProj.shotTakesByShotId === 'object') {
+        baseGold.shotTakesByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.shotTakesByShotId),
+          migrationCounter,
+        );
+      }
+      if (rawProj.flowVoiceLocksByGroup && typeof rawProj.flowVoiceLocksByGroup === 'object') {
+        baseGold.flowVoiceLocksByGroup = deepCloneJson(rawProj.flowVoiceLocksByGroup);
+      }
+      if (
+        rawProj.twoShotTransitionBridgesByShotId &&
+        typeof rawProj.twoShotTransitionBridgesByShotId === 'object'
+      ) {
+        baseGold.twoShotTransitionBridgesByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.twoShotTransitionBridgesByShotId),
+          migrationCounter,
+        );
+      }
+      if (rawProj.stageLocationsByKey && typeof rawProj.stageLocationsByKey === 'object') {
+        baseGold.stageLocationsByKey = deepCloneJson(rawProj.stageLocationsByKey);
+      }
+      if (
+        rawProj.lockedStageShotsByShotId &&
+        typeof rawProj.lockedStageShotsByShotId === 'object'
+      ) {
+        baseGold.lockedStageShotsByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.lockedStageShotsByShotId),
+          migrationCounter,
+        );
+      }
+      if (rawProj.environmentClustersById && typeof rawProj.environmentClustersById === 'object') {
+        baseGold.environmentClustersById = deepCloneJson(rawProj.environmentClustersById);
+      }
+      if (
+        rawProj.stageProductionSpecsByShotId &&
+        typeof rawProj.stageProductionSpecsByShotId === 'object'
+      ) {
+        baseGold.stageProductionSpecsByShotId = countAndMigrateShotMap(
+          deepCloneJson(rawProj.stageProductionSpecsByShotId),
+          migrationCounter,
+        );
+      }
       if (Array.isArray(rawProj.customTriggerProps) && rawProj.customTriggerProps.length > 0) {
         baseGold.customTriggerProps = deepCloneJson(rawProj.customTriggerProps);
       } else if (rawProj.customTriggerProps !== undefined && !Array.isArray(rawProj.customTriggerProps)) {
@@ -601,6 +649,36 @@ export function normalizeSnapshotProjectsWithReport(projects: ProjectPack[]): {
       if (clonedCustom.customBlenderPromptByShotId) {
         clonedCustom.customBlenderPromptByShotId = countAndMigrateShotMap(
           clonedCustom.customBlenderPromptByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotTakeLedger) {
+        clonedCustom.shotTakeLedger = countAndMigrateShotMap(
+          clonedCustom.shotTakeLedger,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.shotTakesByShotId) {
+        clonedCustom.shotTakesByShotId = countAndMigrateShotMap(
+          clonedCustom.shotTakesByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.twoShotTransitionBridgesByShotId) {
+        clonedCustom.twoShotTransitionBridgesByShotId = countAndMigrateShotMap(
+          clonedCustom.twoShotTransitionBridgesByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.lockedStageShotsByShotId) {
+        clonedCustom.lockedStageShotsByShotId = countAndMigrateShotMap(
+          clonedCustom.lockedStageShotsByShotId,
+          migrationCounter,
+        );
+      }
+      if (clonedCustom.stageProductionSpecsByShotId) {
+        clonedCustom.stageProductionSpecsByShotId = countAndMigrateShotMap(
+          clonedCustom.stageProductionSpecsByShotId,
           migrationCounter,
         );
       }
@@ -925,3 +1003,81 @@ export function parseImportedSaveSlotJson(rawJson: string): {
     loadReport,
   };
 }
+
+export const AUTOLOAD_WORKSPACE_JSON_URL = './autoload_workspace.carbon.json';
+
+export interface TryLoadAutoloadWorkspaceOptions {
+  readonly urlOverride?: string;
+  readonly readTextFromDisk?: () => Promise<string | null>;
+}
+
+/**
+ * Zero-click on-boot hydration probe for `00_PROJECT/autoload_workspace.carbon.json` written by
+ * `headlessStudioCrunch.ts` or `craft-mcp-server` while Carbon was closed.
+ * Never fires an HTTP `fetch` on unmounted browser startup (preventing 404 console errors);
+ * reads from `readTextFromDisk` when a local studio folder is mounted, or fetches only when an
+ * explicit `urlOverride` is supplied (or inside a native Tauri host).
+ */
+export async function tryLoadAutoloadWorkspaceJson(
+  urlOrOptions?: string | TryLoadAutoloadWorkspaceOptions,
+): Promise<StudioWorkspaceSnapshot | null> {
+  try {
+    if (typeof urlOrOptions === 'object' && urlOrOptions !== null) {
+      if (typeof urlOrOptions.readTextFromDisk === 'function') {
+        const diskText = await urlOrOptions.readTextFromDisk();
+        const trimmedDisk = (diskText ?? '').trim();
+        if (trimmedDisk.startsWith('{')) {
+          return parseImportedSaveSlotJson(trimmedDisk).snapshot;
+        }
+      }
+      if (!urlOrOptions.urlOverride) {
+        const isNativeTauri =
+          typeof window !== 'undefined' &&
+          Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+        if (!isNativeTauri) {
+          return null;
+        }
+      }
+    } else if (urlOrOptions === undefined) {
+      const isNativeTauri =
+        typeof window !== 'undefined' &&
+        Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+      if (!isNativeTauri) {
+        return null;
+      }
+    }
+
+    if (typeof fetch !== 'function') {
+      return null;
+    }
+
+    const targetUrl =
+      typeof urlOrOptions === 'string'
+        ? urlOrOptions
+        : urlOrOptions?.urlOverride ?? AUTOLOAD_WORKSPACE_JSON_URL;
+
+    const resp = await fetch(targetUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!resp.ok) {
+      return null;
+    }
+    const contentType = (resp.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      return null;
+    }
+    const rawText = await resp.text();
+    const trimmed = rawText.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    const parsed = parseImportedSaveSlotJson(trimmed);
+    return parsed.snapshot;
+  } catch {
+    return null;
+  }
+}
+
+

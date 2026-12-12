@@ -55,10 +55,10 @@ import type { StudioWorkspaceSnapshot } from '../lib/saveSlotStore';
 import { createMemoryIngredientBlobDriver } from '../lib/studioSettingsStore';
 
 describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craftSettings, craftHistoryStore & craftUpdateService)', () => {
-  it('registers all 52 dotted commands including Google Flow Workspace Setup, sidebar/rail, Blender 3D previz, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
-    expect(CRAFT_COMMAND_CATALOG.length).toBe(52);
+  it('registers all 65 dotted commands including 3D Stage & Mastering, Editorial Turnover/Facing Page, Google Flow Workspace Setup, sidebar/rail, Blender 3D previz, Stress-Test Audit & Help routing, strips browser-reserved Mod+W/N/T/Q/R chords in web mode, and enables Mod+N in native host mode', () => {
+    expect(CRAFT_COMMAND_CATALOG.length).toBe(65);
     const uniqueIds = new Set(CRAFT_COMMAND_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(52);
+    expect(uniqueIds.size).toBe(65);
 
     // Browser-reserved chords are rejected in web mode
     for (const forbidden of ['Mod+W', 'Ctrl+N', 'Cmd+T', 'Meta+Q', 'Mod+R']) {
@@ -229,7 +229,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
       },
       getDocInspect: () => ({
         appId: 'google-flow-feature-film-studio',
-        version: '2.2.0',
+        version: '2.3.0',
         projectId: 'the-me-inside-of-me',
         projectTitle: 'The Me Inside of Me',
         isBuiltInGoldStandard: true,
@@ -251,12 +251,16 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
         settingsLoadStatus: 'clean',
       }),
       getHistoryInspect: () => ({ cursorIndex: 1, totalEntries: 2 }),
+      onConductorPacket: (p) => ({ shotId: p?.shotId ?? 'SC001_SH01', pureAudio: true }),
+      onConductorPatch: () => ({ ok: true, appliedVoiceLocks: 1 }),
+      onConductorAutoHeal: () => ({ ok: true, validatedThresholdBridgeCount: 48 }),
+      onConductorAudit: () => ({ ok: true, violationCount: 0 }),
       onPrepareQuit: async () => {
         quitFlushCount += 1;
       },
     });
 
-    expect(api.commands().length).toBe(52);
+    expect(api.commands().length).toBe(65);
     expect(api.docInspect().totalScenes).toBe(135);
     expect(api.docInspect().totalFilmCuts).toBe(1914);
 
@@ -279,9 +283,34 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(badExec.ok).toBe(false);
     expect(badExec.error).toContain('Unknown craft-keymap command');
 
+    const triageAliasExec = await api.execute('stage.environmentTriage');
+    expect(triageAliasExec.ok).toBe(true);
+    expect(triageAliasExec.commandId).toBe('stage.openEnvironmentTriage');
+
     const ping = (await api.request('app.ping')) as { pong: boolean; version: string };
     expect(ping.pong).toBe(true);
-    expect(ping.version).toBe('2.2.0');
+    expect(ping.version).toBe('2.3.0');
+
+    const agentPkt = (await api.request('agent.packet', { shotId: 'SC001_SH12' })) as {
+      shotId: string;
+      pureAudio: boolean;
+    };
+    expect(agentPkt.shotId).toBe('SC001_SH12');
+    expect(agentPkt.pureAudio).toBe(true);
+    const agentPatch = (await api.request('agent.patch', {})) as { ok: boolean };
+    expect(agentPatch.ok).toBe(true);
+    const agentHeal = (await api.request('agent.autoHeal')) as {
+      ok: boolean;
+      validatedThresholdBridgeCount: number;
+    };
+    expect(agentHeal.ok).toBe(true);
+    expect(agentHeal.validatedThresholdBridgeCount).toBe(48);
+    const agentAudit = (await api.request('agent.audit')) as {
+      ok: boolean;
+      violationCount: number;
+    };
+    expect(agentAudit.ok).toBe(true);
+    expect(agentAudit.violationCount).toBe(0);
 
     const hist = (await api.request('history.inspect')) as { cursorIndex: number; totalEntries: number };
     expect(hist.cursorIndex).toBe(1);
@@ -598,6 +627,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     const driver = createMemoryCraftAtomicDriver({ portableMode: true });
 
     const first = buildDefaultCraftSettings();
+    expect(first.flow_editorial.defaultNleSuite).toBe('craft_otio');
     first.flow_editorial.defaultFlowMode = 'VEO_31_8S_EXTEND';
     first.flow_editorial.defaultNleSuite = 'apple_fcpxml';
     first.pdf_memory.pdfRenderScale = 2.0;

@@ -209,3 +209,29 @@ This document contains licensing, copyright, and attribution notices for open-so
 - **Required Attribution**: Copyright (c) Tauri Programme within The Commons Conservancy
 - **Verification Status**: Verified desktop compilation target
 - **Notes**: Provides native menus, tray, and native file system dialogs without bundling Chromium.
+
+---
+
+## 17. Three.js (`three`)
+- **Project Name**: Three.js
+- **Purpose**: Lazy-loaded WebGL 3D Storyboard & Blueprint Stage (`SceneStoryboardStageWorkspace`), hollow extruded multi-room floorplans, damped `OrbitControls`, planar `TransformControls`, and procedural 3D road/barrio/townscape/skyline worlds
+- **Source URL**: https://github.com/mrdoob/three.js
+- **License**: MIT License
+- **Bundled / Called Externally / Referenced Only**: Lazy-loaded dynamic import in client bundle (`^0.185.0`)
+- **Model-Weight Handling**: Not applicable (deterministic procedural 3D geometry and PBR materials)
+- **Required Attribution**: Copyright (c) 2010-2026 Three.js authors
+- **Verification Status**: Verified lazy-loaded production dependency
+- **Notes**: Zero initial entry-bundle overhead; includes software-WebGL (`SwiftShader`) on-demand rendering safeguards.
+
+---
+
+## 18. Code Frames (`code-frames`)
+- **Project Name**: Code Frames (Procedural Multiplane Anime Environment Reference)
+- **Purpose**: Architectural and mathematical reference for deterministic 31-parameter weather vectors, crown-envelope botanical silhouettes, layered harmonic wind sway, and painted multiplane sky/horizon/tree depth layers
+- **Source URL**: https://github.com/code-frames/code-frames
+- **License**: MIT License
+- **Bundled / Called Externally / Referenced Only**: Referenced / clean-room adapted in `src/lib/animeenv/` (zero Remotion dependencies, zero bundled weights)
+- **Model-Weight Handling**: Not applicable (100% deterministic HTML5 2D Canvas math using `mulberry32` / `splitmix32`)
+- **Required Attribution**: Copyright (c) 2026 Code Frames contributors
+- **Verification Status**: Verified deterministic clean-room adaptation
+- **Notes**: Pillow-shot clips emit pure silent `24 fps` video streams (`0` audio tracks) in compliance with post-production sound separation.

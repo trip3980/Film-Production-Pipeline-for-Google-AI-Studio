@@ -43,7 +43,7 @@ import {
 } from '../services/flowMasterSheetEngine';
 import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
 import { getPromptModeWorkspaceMeta } from '../services/promptModeViewHelpers';
-import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
+import type { ManualSlotPlateLink, PlateApplyScope, ProjectPack } from '../types/projectPack';
 import type {
   DeferredHandheldPropCue,
   DialogueDeliveryType,
@@ -95,18 +95,18 @@ export interface SelectedShotInspectorProps {
     shotId: string,
     slotNumber: 1 | 2 | 3,
     link: ManualSlotPlateLink,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => void;
   onDropFilesOnSlot: (
     shotId: string,
     slotNumber: 1 | 2 | 3,
     files: FileList | readonly File[],
-    scope?: 'shot' | 'scene',
+    scope?: PlateApplyScope,
   ) => void;
   onClearManualSlotLink: (
     shotId: string,
     slotNumber: 1 | 2 | 3,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => void;
   onInsert4sPropCutaway: (
     shotIndex: number,
@@ -133,6 +133,7 @@ export interface SelectedShotInspectorProps {
   ) => void;
   onResetAllShotEdits: (shotId: string) => void;
   onDownloadSceneBlenderPy?: () => void;
+  onOpenStageMasteringDrawer?: () => void;
 }
 
 export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
@@ -184,6 +185,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   onSaveCustomCompiledPrompt,
   onResetAllShotEdits,
   onDownloadSceneBlenderPy,
+  onOpenStageMasteringDrawer,
 }) => {
   const [openSections, setOpenSections] = useState<{
     slots: boolean;
@@ -454,6 +456,29 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   <div
                     key={`inspector-slot-${slot.slotNumber}`}
                     data-testid={`inspector-flow-slot-${slot.slotNumber}`}
+                    draggable
+                    onDragStart={(e) => {
+                      const manualPayload: ManualSlotPlateLink = {
+                        handle: slot.handle,
+                        label: slot.humanDisplayBadge,
+                        humanDisplayBadge: slot.humanDisplayBadge,
+                        masterFilename: slot.fullFileName || slot.masterFilename,
+                        lightingClock: slot.lightingClock,
+                        isVehicleOrCabinSubject: slot.isVehicleOrCabinSubject,
+                      };
+                      e.dataTransfer.setData(
+                        'application/x-flow-manual-link',
+                        JSON.stringify(manualPayload),
+                      );
+                      if (thumbUrl) {
+                        e.dataTransfer.setData('text/uri-list', thumbUrl);
+                        e.dataTransfer.setData(
+                          'DownloadURL',
+                          `image/png:${slot.fullFileName || slot.masterFilename}:${thumbUrl}`,
+                        );
+                      }
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
@@ -1101,7 +1126,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                 </div>
               )}
 
-              {/* Neutral Inspector Copy Action (#2d81ff stays exclusive to Shot Card primary copy buttons) */}
+              {/* Single Primary #2d81ff CTA in the Shot Inspector */}
               <button
                 type="button"
                 data-testid="inspector-copy-prompt-btn"
@@ -1116,16 +1141,16 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   }
                   void handleCopy('main_prompt', formattedCopyText);
                 }}
-                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[3px] border border-white/20 bg-[#171a1f] px-3 text-xs font-medium text-white hover:border-white/35 transition-colors"
+                className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-[3px] bg-[#2d81ff] px-3 text-xs font-semibold text-white hover:bg-[#3b8bff] transition-colors"
               >
                 {copiedKey === 'main_prompt' ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-emerald-200" aria-hidden="true" />
                     <span>Copied Prompt</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5 text-slate-300" aria-hidden="true" />
+                    <Copy className="h-3.5 w-3.5 text-white" aria-hidden="true" />
                     <span>{promptModeMeta.inspectorCopyLabel}</span>
                   </>
                 )}
@@ -1217,21 +1242,105 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
         </div>
       </div>
 
-      {/* Active Mode Clarity Banner */}
+      {/* Compact 3-to-1 Visual Shot Patch Strip: [Slot 1] [Slot 2] [Slot 3] -> [Frame 0 / Take] */}
       <div
         data-testid="inspector-mode-banner"
-        className="px-4 py-2 border-b border-[var(--st-border)] bg-[#121417] flex items-center justify-between gap-2 text-[11px] shrink-0"
+        className="px-4 py-2 border-b border-[var(--st-border)] bg-[#121417] space-y-1.5 text-[11px] shrink-0"
       >
-        <span
-          className={`font-mono font-medium tracking-wide whitespace-nowrap ${
-            promptMode === 'blender_3d' ? 'text-sky-200' : 'text-slate-200'
-          }`}
+        <div
+          data-testid="inspector-stagecraft-patch-strip"
+          className="flex items-center justify-between gap-2"
         >
-          {promptModeMeta.shortBadge}
-        </span>
-        <span className="truncate text-slate-400" title={promptModeMeta.inspectorNote}>
-          {promptMode === 'blender_3d' ? '3D prompt shown first' : '@Plate slots shown first'}
-        </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            {([1, 2, 3] as const).map((slotNum) => {
+              const slot = inspectorSlots.find((s) => s.slotNumber === slotNum);
+              if (!slot) {
+                return (
+                  <div
+                    key={`patch-empty-${slotNum}`}
+                    className="w-11 aspect-video rounded-[2px] border border-dashed border-white/15 bg-[#0b0c0e] flex items-center justify-center font-mono text-[9px] text-slate-500 shrink-0"
+                    title={`Empty Slot ${slotNum}`}
+                  >
+                    S{slotNum}
+                  </div>
+                );
+              }
+              const masterId = buildFlowMasterId(slot.handle, slot.lightingClock);
+              const masterKey = `${projectId}::MASTER::${masterId}`;
+              const thumbUrl =
+                slot.thumbnailDataUrl ||
+                (slot.linkedAssetId ? masterThumbUrlsByKey?.get(slot.linkedAssetId) : null) ||
+                masterThumbUrlsByKey?.get(masterKey) ||
+                masterThumbUrlsByKey?.get(slot.handle) ||
+                null;
+              const fileLeaf = slot.fullFileName || slot.masterFilename;
+              return (
+                <div
+                  key={`patch-slot-${slotNum}`}
+                  draggable
+                  onDragStart={(e) => {
+                    const manualPayload: ManualSlotPlateLink = {
+                      handle: slot.handle,
+                      label: slot.humanDisplayBadge,
+                      humanDisplayBadge: slot.humanDisplayBadge,
+                      masterFilename: fileLeaf,
+                      lightingClock: slot.lightingClock,
+                      isVehicleOrCabinSubject: slot.isVehicleOrCabinSubject,
+                    };
+                    e.dataTransfer.setData(
+                      'application/x-flow-manual-link',
+                      JSON.stringify(manualPayload),
+                    );
+                    if (thumbUrl) {
+                      e.dataTransfer.setData('text/uri-list', thumbUrl);
+                      e.dataTransfer.setData('DownloadURL', `image/png:${fileLeaf}:${thumbUrl}`);
+                    }
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  title={`Slot ${slotNum}: ${slot.humanDisplayBadge} (${fileLeaf}) — Drag to Flow`}
+                  className="w-11 aspect-video rounded-[2px] border border-white/20 bg-[#FAF5E8] overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
+                >
+                  {thumbUrl ? (
+                    <img
+                      src={thumbUrl}
+                      alt={slot.humanDisplayBadge}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <span className="font-mono text-[8.5px] font-semibold text-stone-700 truncate px-0.5">
+                      {slot.handle.replace(/^@/, '').slice(0, 5)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <span aria-hidden="true" className="font-mono text-xs text-slate-500 shrink-0">
+            →
+          </span>
+
+          <div className="min-w-0 flex-1 rounded-[3px] border border-white/15 bg-[#0b0c0e] px-2 py-1 font-mono text-[10px] leading-tight text-slate-200 truncate">
+            <div className="truncate">
+              {shot.stageFrameTier === 'approved_2d_keyframe'
+                ? '★ Frame 0'
+                : shot.stageFrameTier === 'threejs_3d_blockout'
+                  ? '◐ 3D Stage'
+                  : '○ Unbaked'}
+              {shot.flowInputMode === 'FRAMES_TWO_SHOT_TRANSITION_BRIDGE' && shot.transitionBridge
+                ? ` · ⇄ ${shot.transitionBridge.arrivalShotId.split('_')[1] ?? shot.transitionBridge.arrivalShotId}`
+                : ''}
+            </div>
+            <div className="truncate text-[9.5px] text-slate-400">
+              {shot.flowVoiceCarryoverHandles && shot.flowVoiceCarryoverHandles.length > 0
+                ? `Voice: ${shot.assignedFlowVoicePresetName || shot.flowVoiceCarryoverHandles[0]}`
+                : promptMode === 'blender_3d'
+                  ? '3D Previz View'
+                  : 'Single-Shot Frame 0'}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Scrollable 3-Section Progressive-Disclosure Body (Ordered by Active Mode) */}
@@ -1239,6 +1348,22 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
         {promptMode === 'blender_3d'
           ? [promptSectionNode, directionSectionNode, slotsSectionNode]
           : [slotsSectionNode, directionSectionNode, promptSectionNode]}
+
+        {onOpenStageMasteringDrawer && (
+          <div className="p-3 bg-[#14161b]">
+            <button
+              type="button"
+              data-testid="inspector-open-stage-4k-tools-btn"
+              onClick={onOpenStageMasteringDrawer}
+              className="flex h-7 w-full items-center justify-between rounded-[3px] border border-white/15 bg-[#0d0e11] px-2.5 text-[11px] font-medium text-slate-300 hover:border-white/30 hover:text-white transition-colors"
+            >
+              <span>Stage &amp; 4K Tools…</span>
+              <span className="font-mono text-[10px] text-slate-400">
+                Frame-0 .zip · Bridges · Dry Stems
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       <SlotPlateLinkPopover

@@ -51,6 +51,7 @@ import type {
   ReferenceSubjectType,
 } from '../types/projectPack';
 import type { PromptBubble } from '../types/promptBubbles';
+import { buildEnvironmentLineageGraph } from '../lib/stagecraft/craftStageProductionEngine';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
 import { SceneRangeBubblePicker } from './SceneRangeBubblePicker';
 
@@ -258,13 +259,43 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
     return null;
   }, [isOpen, mode, project, charDraft, sceneDraft]);
 
-  const activePackage =
-    enrichedOverride &&
-    basePackage &&
-    enrichedOverride.kind === basePackage.kind &&
-    enrichedOverride.targetKey === basePackage.targetKey
-      ? enrichedOverride
-      : basePackage;
+  const environmentLineageGraph = useMemo(
+    () =>
+      buildEnvironmentLineageGraph(
+        locationTargets.map((l) => ({
+          locationKey: l.locationKey,
+          locationName: l.locationName,
+        })),
+      ),
+    [locationTargets],
+  );
+
+  const activeSceneLineageNode =
+    mode === 'scene' && sceneDraft
+      ? environmentLineageGraph[sceneDraft.locationKey] ?? null
+      : null;
+
+  const activePackage = useMemo(() => {
+    const raw =
+      enrichedOverride &&
+      basePackage &&
+      enrichedOverride.kind === basePackage.kind &&
+      enrichedOverride.targetKey === basePackage.targetKey
+        ? enrichedOverride
+        : basePackage;
+    if (!raw || !activeSceneLineageNode?.addToPromptLineageDirective) {
+      return raw;
+    }
+    const directive = activeSceneLineageNode.addToPromptLineageDirective;
+    if (raw.dynamicPromptHalf.includes(directive)) {
+      return raw;
+    }
+    return {
+      ...raw,
+      dynamicPromptHalf: `${directive}\n\n${raw.dynamicPromptHalf}`,
+      combinedCopyForChatText: `${directive}\n\n${raw.combinedCopyForChatText}`,
+    };
+  }, [enrichedOverride, basePackage, activeSceneLineageNode]);
 
   if (!isOpen || !activePackage) return null;
 
@@ -1063,6 +1094,28 @@ export const ReferenceSheetPromptModal: React.FC<ReferenceSheetPromptModalProps>
             </button>
           </div>
         </div>
+
+        {/* Compound Environment `relatedTo` Lineage Anchor Banner ("Add to prompt" Reference 1) */}
+        {mode === 'scene' && activeSceneLineageNode?.addToPromptLineageDirective && (
+          <div
+            data-testid="scene-lineage-anchor-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2940] bg-[#0b0f18] px-5 py-2 text-xs text-slate-200"
+          >
+            <div className="min-w-0">
+              <span className="font-mono text-[11px] font-semibold text-sky-300">
+                COMPOUND LINEAGE LOCK (ADD TO PROMPT — REFERENCE 1):
+              </span>{' '}
+              <span className="text-slate-200">
+                Attach approved parent anchor{' '}
+                <span className="font-mono text-amber-200 break-all">
+                  {activeSceneLineageNode.canonicalAnchorPlateFilename}
+                </span>{' '}
+                ({activeSceneLineageNode.relatedToLocationName}) so wall plaster, oak doorway trim, and lighting stay locked across{' '}
+                {activeSceneLineageNode.compoundFamilyName}.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Controls Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1d2940] bg-[#090e18] px-5 py-2.5">

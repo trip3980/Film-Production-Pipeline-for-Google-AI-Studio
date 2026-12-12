@@ -9,7 +9,7 @@
  * and optional GitHub Releases API live version checks when a repository slug is configured.
  */
 
-export const STUDIO_CURRENT_VERSION = '2.2.0' as const;
+export const STUDIO_CURRENT_VERSION = '2.3.0' as const;
 
 export type DesktopOsPlatform = 'macos' | 'windows' | 'linux';
 
@@ -253,8 +253,8 @@ export function buildPortableLauncherScriptContent(
         '',
         'where npx >nul 2>nul',
         'if %ERRORLEVEL% equ 0 (',
-        '  echo Launching Google Flow Feature-Film Studio at http://localhost:4173 ...',
-        '  start "" "http://localhost:4173"',
+        '  echo Launching Google Flow Feature-Film Studio at http://127.0.0.1:4173 ...',
+        '  start "" "http://127.0.0.1:4173"',
         '  call npx vite preview --port 4173 --host 127.0.0.1',
         ') else (',
         '  start "" "dist\\index.html"',
@@ -415,6 +415,19 @@ export async function checkForStudioUpdates(options?: {
           },
         };
 
+        const validatedHtmlUrl = (() => {
+          if (typeof ghData.html_url !== 'string') return releasePageUrl;
+          try {
+            const parsed = new URL(ghData.html_url);
+            if (parsed.protocol === 'https:' && parsed.hostname === 'github.com') {
+              return parsed.toString();
+            }
+          } catch {
+            // Ignore malformed URLs
+          }
+          return releasePageUrl;
+        })();
+
         return {
           status: cmp < 0 ? 'update_available' : 'up_to_date',
           currentVersion,
@@ -422,7 +435,7 @@ export async function checkForStudioUpdates(options?: {
           latestTag: remoteTag,
           checkedAtIso,
           sourceLabel: `GitHub Releases (${repoSlug})`,
-          releasePageUrl: ghData.html_url ?? releasePageUrl,
+          releasePageUrl: validatedHtmlUrl,
           notes: remoteManifest.notes,
           platforms: buildPlatformReleaseDescriptors(remoteManifest, repoSlug),
         };
@@ -461,7 +474,7 @@ export async function checkForStudioUpdates(options?: {
     latestVersion: manifest.version,
     latestTag: manifest.tag,
     checkedAtIso,
-    sourceLabel: 'Local Release Manifest (v2.2.0)',
+    sourceLabel: `Local Release Manifest (v${manifest.version})`,
     releasePageUrl: null,
     notes: manifest.notes,
     platforms: buildPlatformReleaseDescriptors(manifest, null),

@@ -7,6 +7,7 @@ import type {
   LinkedPlateAssetType,
   LinkedReferencePlateRecord,
   ManualSlotPlateLink,
+  PlateApplyScope,
   ProjectPack,
 } from '../types/projectPack';
 import type {
@@ -16,6 +17,61 @@ import type {
   PropRoutingBucket,
 } from '../types/promptBubbles';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
+
+export interface ParsedShotStageFrameFilename {
+  cleanFilename: string;
+  sceneNumber: number;
+  shotNumber: number;
+  shotId: string;
+  variant: 'start' | 'end' | 'director_arrows';
+}
+
+/**
+ * Deterministically detects shot-level stage frames (`SC001_SH01_StageRef.png`,
+ * `SC001_SH12_EndStageRef.png`, `SC001_SH01_StageRef_DirectorArrows.png`, `SC001_SH01_Frame0.png`,
+ * or bare `SC001_SH01.png`) using `(?=$|[^0-9])` (NEVER `\b` before `_StageRef`, since `_` is `\w`!)
+ * while never hijacking `CH_*`, `LOC_*`, `PROP_*`, `PET_*`, `ENV_*`, `*_Master.png`, or `*_8ViewTurnaround.png`.
+ */
+export function parseShotStageFrameFilename(
+  rawPathOrFilename: string,
+): ParsedShotStageFrameFilename | null {
+  const baseName = rawPathOrFilename.split(/[/\\]/).pop()?.trim() || '';
+  if (!baseName) return null;
+  const stem = baseName.replace(/\.(?:png|jpe?g|webp)$/i, '');
+  if (/^(?:CH|LOC|PROP|PET|ENV|SCENE|ROOM)[_-]/i.test(stem)) {
+    return null;
+  }
+  if (/(?:^|[_-])(?:Master|8ViewTurnaround|Outfit|Props)(?:$|[_-])/i.test(stem)) {
+    return null;
+  }
+  const match =
+    /^SC(\d{1,4})_(?:SH|SHOT)(\d{1,3})(?:_(StageRef_DirectorArrows|EndStageRef|StageRef|Frame0))?(?=$|[^0-9])/i.exec(
+      stem,
+    );
+  if (!match) {
+    return null;
+  }
+  const sceneNumber = Number.parseInt(match[1]!, 10);
+  const shotNumber = Number.parseInt(match[2]!, 10);
+  if (!Number.isFinite(sceneNumber) || sceneNumber < 1 || !Number.isFinite(shotNumber) || shotNumber < 1) {
+    return null;
+  }
+  const rawVariant = (match[3] ?? 'StageRef').toLowerCase();
+  const variant: 'start' | 'end' | 'director_arrows' =
+    rawVariant === 'endstageref'
+      ? 'end'
+      : rawVariant === 'stageref_directorarrows'
+        ? 'director_arrows'
+        : 'start';
+  const shotId = `SC${String(sceneNumber).padStart(3, '0')}_SH${String(shotNumber).padStart(2, '0')}`;
+  return {
+    cleanFilename: baseName,
+    sceneNumber,
+    shotNumber,
+    shotId,
+    variant,
+  };
+}
 
 export interface ParsedPlateFilenameInfo {
   cleanFilename: string;
@@ -174,6 +230,34 @@ export function parseSceneRangesFromToken(rawFilenameOrStem: string): {
 export function parseReferencePlateFilename(rawPathOrFilename: string): ParsedPlateFilenameInfo {
   const baseName = rawPathOrFilename.split(/[/\\]/).pop()?.trim() || 'Reference_Master.png';
   const stem = baseName.replace(/\.(?:png|jpe?g|webp)$/i, '');
+
+  const stageHit = parseShotStageFrameFilename(baseName);
+  if (stageHit) {
+    return {
+      cleanFilename: baseName,
+      stem,
+      assetType: 'stage_frame',
+      subjectName: stageHit.shotId,
+      sceneNumbers: [stageHit.sceneNumber],
+      lightingClock: 'DAY',
+      shortLookLabel: stageHit.variant === 'end' ? 'End StageRef' : 'StageRef Frame 0',
+      humanBadgeLabel: `Stage Frame · ${stageHit.shotId}`,
+    };
+  }
+
+  if (/^ENV[_-]/i.test(stem)) {
+    const cleanEnv = toTitleWords(stem.replace(/^ENV[_-]/i, ''));
+    return {
+      cleanFilename: baseName,
+      stem,
+      assetType: 'environment_layer',
+      subjectName: cleanEnv || 'Environment Layer',
+      sceneNumbers: [],
+      lightingClock: /night/i.test(stem) ? 'NIGHT' : /dusk|sunset/i.test(stem) ? 'DUSK' : 'DAY',
+      shortLookLabel: 'Multiplane Layer',
+      humanBadgeLabel: `Environment · ${cleanEnv || stem}`,
+    };
+  }
 
   const { sceneNumbers, strippedRest } = parseSceneRangesFromToken(stem);
 
@@ -1202,3 +1286,98 @@ export function build4sPropCutawayInsertSpec(params: {
     slot3ManualLink,
   };
 }
+
+function extractCoreLocationStemFromSlugline(slugline: string): string {
+  return slugline
+    .replace(/^(?:INT\.\s*\/\s*EXT\.|EXT\.\s*\/\s*INT\.|I\/E\.|INT\.|EXT\.)\s*/i, '')
+    .split(/\s+[—–-]\s+/)[0]!
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Pure helper applying or clearing a `ManualSlotPlateLink` across `'shot'`, `'scene'`,
+ * or `'scene_onward'` (`[sceneNumber..End]`) without overwriting explicit per-shot overrides
+ * on downstream shots.
+ */
+export function applyManualPlateLinkWithScope(params: {
+  existingMap?: Record<string, ManualSlotPlateLink>;
+  project: Pick<ProjectPack, 'scenes' | 'characterManifest'>;
+  sceneNumber: number;
+  shotId: string;
+  slotNumber: 1 | 2 | 3;
+  link: ManualSlotPlateLink | null;
+  scope: PlateApplyScope;
+}): Record<string, ManualSlotPlateLink> {
+  const next: Record<string, ManualSlotPlateLink> = {
+    ...(params.existingMap ?? {}),
+  };
+  const shotKey = `${params.shotId}::${params.slotNumber}`;
+  const sceneKey = `SCENE_${params.sceneNumber}::${params.slotNumber}`;
+
+  if (params.scope === 'shot') {
+    if (params.link) {
+      next[shotKey] = { ...params.link, appliedScope: 'shot' };
+    } else {
+      delete next[shotKey];
+    }
+    return next;
+  }
+
+  if (params.scope === 'scene') {
+    if (params.link) {
+      next[sceneKey] = { ...params.link, appliedScope: 'scene' };
+      delete next[shotKey];
+    } else {
+      delete next[sceneKey];
+      delete next[shotKey];
+    }
+    return next;
+  }
+
+  // 'scene_onward': propagate across scenes [sceneNumber..End] sharing location (slot 1) or cast/subject (slots 2/3)
+  const originScene = params.project.scenes.find((s) => s.sceneNumber === params.sceneNumber);
+  const originLocationStem = originScene
+    ? extractCoreLocationStemFromSlugline(originScene.slugline)
+    : '';
+  const handleAliasGroup = params.link
+    ? findCanonicalCharacterGroup(normalizeTokenKey(`${params.link.handle} ${params.link.label}`))
+    : null;
+
+  const matchingScenes = params.project.scenes.filter((sc) => {
+    if (sc.sceneNumber < params.sceneNumber) return false;
+    if (sc.sceneNumber === params.sceneNumber) return true;
+    if (params.slotNumber === 1 && originLocationStem) {
+      return extractCoreLocationStemFromSlugline(sc.slugline) === originLocationStem;
+    }
+    if (handleAliasGroup) {
+      const charsJoined = sc.characterKeys.join(' ').toLowerCase();
+      return charsJoined.includes(handleAliasGroup);
+    }
+    return true;
+  });
+
+  if (matchingScenes.length === 0) {
+    if (params.link) {
+      next[sceneKey] = { ...params.link, appliedScope: 'scene_onward' };
+    } else {
+      delete next[sceneKey];
+    }
+    return next;
+  }
+
+  for (const sc of matchingScenes) {
+    const k = `SCENE_${sc.sceneNumber}::${params.slotNumber}`;
+    if (params.link) {
+      next[k] = { ...params.link, appliedScope: 'scene_onward' };
+    } else {
+      delete next[k];
+    }
+  }
+  if (!params.link) {
+    delete next[shotKey];
+  }
+  return next;
+}
+

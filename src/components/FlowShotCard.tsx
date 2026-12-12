@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, Plus, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Clipboard, Copy, Plus, RotateCcw } from 'lucide-react';
 import {
   type CompiledFlowShot,
   formatShotPromptForCopy,
@@ -12,8 +12,9 @@ import {
   getPromptModeWorkspaceMeta,
   summarizeBlenderPrevizSections,
 } from '../services/promptModeViewHelpers';
-import type { ManualSlotPlateLink, ProjectPack } from '../types/projectPack';
+import type { ManualSlotPlateLink, PlateApplyScope, ProjectPack } from '../types/projectPack';
 import type { DeferredHandheldPropCue, StudioPromptMode } from '../types/promptBubbles';
+import type { ShotTakeEntry } from '../lib/craftNaming';
 import { copyTextSafe, parseJsonSafe } from '../utils/exportSafe';
 import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
 
@@ -28,6 +29,7 @@ export interface FlowShotCardProps {
   isSelected: boolean;
   isCompleted: boolean;
   masterThumbUrlsByKey?: ReadonlyMap<string, string>;
+  takes?: readonly ShotTakeEntry[];
   onSelectShot: (shotId: string) => void;
   onToggleComplete: (shotId: string) => void;
   onResetAllShotEdits?: (shotId: string) => void;
@@ -40,19 +42,22 @@ export interface FlowShotCardProps {
     shotId: string,
     slotNumber: 1 | 2 | 3,
     link: ManualSlotPlateLink,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => void;
   onDropFilesOnSlot: (
     shotId: string,
     slotNumber: 1 | 2 | 3,
     files: FileList | readonly File[],
-    scope?: 'shot' | 'scene',
+    scope?: PlateApplyScope,
   ) => void;
   onClearManualSlotLink: (
     shotId: string,
     slotNumber: 1 | 2 | 3,
-    scope: 'shot' | 'scene',
+    scope: PlateApplyScope,
   ) => void;
+  onIngestFootageDrop?: (shotId: string, file: File) => void | Promise<void>;
+  onSwitchCircledTake?: (shotId: string, takeNumber: number) => void;
+  onCopyPlatePng?: (fullFileName: string) => void | Promise<void>;
 }
 
 function formatPlainAudioLabel(shot: CompiledFlowShot): string {
@@ -90,6 +95,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   isSelected,
   isCompleted,
   masterThumbUrlsByKey,
+  takes,
   onSelectShot,
   onToggleComplete,
   onResetAllShotEdits,
@@ -98,6 +104,9 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   onLinkSlotPlate,
   onDropFilesOnSlot,
   onClearManualSlotLink,
+  onIngestFootageDrop,
+  onSwitchCircledTake,
+  onCopyPlatePng,
 }) => {
   const [copiedState, setCopiedState] = useState<
     | 'primary'
@@ -111,8 +120,10 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     | 'code_3'
     | null
   >(null);
+  const [copiedPngSlot, setCopiedPngSlot] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [dragOverSlot, setDragOverSlot] = useState<1 | 2 | 3 | null>(null);
+  const [isCardFootageDragOver, setIsCardFootageDragOver] = useState<boolean>(false);
   const [activePopoverSlot, setActivePopoverSlot] = useState<{
     slotNumber: 1 | 2 | 3;
     rect: DOMRect;
@@ -252,12 +263,38 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
       data-testid={`shot-card-${shot.shotId}`}
       aria-label={`${shot.shotId} — ${framingLabel}`}
       onClick={() => onSelectShot(shot.shotId)}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files') && !dragOverSlot) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!isCardFootageDragOver) setIsCardFootageDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setIsCardFootageDragOver(false);
+      }}
+      onDrop={(e) => {
+        setIsCardFootageDragOver(false);
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          const file = Array.from(e.dataTransfer.files).find((f) =>
+            f.type.startsWith('video/') || /\.(mp4|mov|mxf|webm|mkv)$/i.test(f.name),
+          );
+          if (file && onIngestFootageDrop) {
+            e.preventDefault();
+            e.stopPropagation();
+            void onIngestFootageDrop(shot.shotId, file);
+          }
+        }
+      }}
       className={`rounded-[3px] border p-4 transition-colors cursor-pointer ${
-        isSelected
-          ? 'border-white/35 bg-[#171a1f]'
-          : isCompleted
-            ? 'border-emerald-500/30 bg-[#121417]/90 hover:border-white/25'
-            : 'border-[var(--st-border)] bg-[#121417] hover:border-white/25'
+        isCardFootageDragOver
+          ? 'border-[#2d81ff] ring-1 ring-[#2d81ff] bg-[#1a1f28]'
+          : isSelected
+            ? 'border-white/35 bg-[#171a1f]'
+            : isCompleted
+              ? 'border-emerald-500/30 bg-[#121417]/90 hover:border-white/25'
+              : 'border-[var(--st-border)] bg-[#121417] hover:border-white/25'
       }`}
     >
       {/* Section 1: Header Row + Single Primary [Copy Shot ▾] Split Button */}
@@ -306,6 +343,92 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
               <span className="text-emerald-300">Rendered</span>
             </>
           )}
+          {promptMode === 'flow_2d' && (
+            <>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span
+                data-testid={`shot-frame0-tier-${shot.shotId}`}
+                className="font-mono text-[10px] text-slate-300"
+              >
+                {shot.stageFrameTier === 'approved_2d_keyframe'
+                  ? '★ Frame 0'
+                  : shot.stageFrameTier === 'threejs_3d_blockout'
+                    ? '◐ 3D Stage'
+                    : '○ Unbaked'}
+              </span>
+              {shot.flowInputMode === 'FRAMES_TWO_SHOT_TRANSITION_BRIDGE' &&
+                shot.transitionBridge && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span
+                      data-testid={`shot-bridge-tag-${shot.shotId}`}
+                      title={`${shot.transitionBridge.departureShotId} → ${shot.transitionBridge.arrivalShotId} (${shot.transitionBridge.naturalThresholdPortalLabel})`}
+                      className="font-mono text-[10px] text-slate-200"
+                    >
+                      ⇄ Bridge →{' '}
+                      {shot.transitionBridge.arrivalShotId.split('_')[1] ??
+                        shot.transitionBridge.arrivalShotId}
+                    </span>
+                  </>
+                )}
+            </>
+          )}
+          {takes && takes.length > 0 && (() => {
+            const circled = takes.find((t) => t.circled) ?? takes[takes.length - 1]!;
+            const takeStr = `T${String(circled.take).padStart(2, '0')}`;
+            const isMezzanine = Boolean(circled.mezzanineRelPath);
+            const isQueued = circled.queuedForTranscode && !isMezzanine;
+            const ext = (circled.ocfRelPath.split('.').pop() || 'mp4').toUpperCase();
+
+            return (
+              <>
+                <span aria-hidden="true" className="text-slate-600">
+                  ·
+                </span>
+                <span
+                  title={
+                    isMezzanine
+                      ? `Mezzanine ready: ${circled.mezzanineRelPath}`
+                      : isQueued
+                        ? 'Queued for Adobe Media Encoder transcode'
+                        : `OCF Daily take: ${circled.ocfRelPath}`
+                  }
+                  className={`font-mono text-[10px] px-1.5 py-0.5 rounded-[3px] border font-semibold inline-flex items-center gap-1 ${
+                    isMezzanine
+                      ? 'bg-cyan-500/15 border-cyan-500/35 text-cyan-300'
+                      : isQueued
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                        : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                  }`}
+                >
+                  ★ {takeStr} · {isMezzanine ? 'MEZZANINE' : isQueued ? 'QUEUED AME' : `OCF ${ext}`}
+                </span>
+
+                {takes.length > 1 && (
+                  <select
+                    title="Switch active ★ Circle Take"
+                    value={circled.take}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      onSwitchCircledTake?.(shot.shotId, Number.parseInt(e.target.value, 10));
+                    }}
+                    className="text-[10px] font-mono bg-[#171a1f] border border-white/20 text-slate-300 rounded-[2px] px-1 py-0.5 cursor-pointer"
+                  >
+                    {takes.map((t) => (
+                      <option key={t.take} value={t.take}>
+                        {t.circled ? '★ ' : ''}Take {t.take}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            );
+          })()}
         </div>
 
         <div
@@ -737,8 +860,37 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                             </div>
                           </div>
 
-                          {/* Actions: [Copy] and [Link / Swap] */}
+                          {/* Actions: [Copy PNG], [Copy Filename] and [Link / Swap] */}
                           <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                            {onCopyPlatePng && (
+                              <button
+                                type="button"
+                                data-testid={`shot-slot-copy-png-${shot.shotId}-${slotNum}`}
+                                title={`Copy binary PNG to clipboard (${fullFilename})`}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  await onCopyPlatePng(fullFilename);
+                                  setCopiedPngSlot(slotNum);
+                                  window.setTimeout(() => {
+                                    setCopiedPngSlot((cur) => (cur === slotNum ? null : cur));
+                                  }, 1500);
+                                }}
+                                className="inline-flex h-6 items-center gap-1 rounded-[3px] border border-white/15 bg-[#171a1f] px-2 text-[11px] font-medium text-slate-200 hover:border-white/30 hover:text-white transition-colors"
+                              >
+                                {copiedPngSlot === slotNum ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                                    <span>PNG Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Clipboard className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                                    <span>Copy PNG</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               data-testid={`shot-slot-copy-${shot.shotId}-${slotNum}`}

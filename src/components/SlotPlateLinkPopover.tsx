@@ -10,6 +10,7 @@ import {
 import type {
   LinkedReferencePlateRecord,
   ManualSlotPlateLink,
+  PlateApplyScope,
   ProjectPack,
 } from '../types/projectPack';
 
@@ -21,9 +22,9 @@ export interface SlotPlateLinkPopoverProps {
   project: ProjectPack;
   hasManualLink?: boolean;
   onClose: () => void;
-  onLinkOption: (link: ManualSlotPlateLink, scope: 'shot' | 'scene') => void;
-  onPickDesktopFile: (file: File, scope: 'shot' | 'scene') => void;
-  onClearManualLink?: (scope: 'shot' | 'scene') => void;
+  onLinkOption: (link: ManualSlotPlateLink, scope: PlateApplyScope) => void;
+  onPickDesktopFile: (file: File, scope: PlateApplyScope) => void;
+  onClearManualLink?: (scope: PlateApplyScope) => void;
 }
 
 interface SearchablePlateCandidate {
@@ -48,7 +49,7 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
   onClearManualLink,
 }) => {
   const [query, setQuery] = useState<string>('');
-  const [applyScope, setApplyScope] = useState<'shot' | 'scene'>('shot');
+  const [applyScope, setApplyScope] = useState<PlateApplyScope>('shot');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
@@ -80,6 +81,7 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
     );
 
     for (const plate of linkedList) {
+      if (plate.assetType === 'stage_frame') continue;
       const link = linkedPlateToManualSlotLink(plate);
       const inCurrentScene = plate.sceneNumbers.includes(sceneNumber);
       list.push({
@@ -171,8 +173,8 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
     return null;
   }
 
-  const widthPx = 324;
-  const maxHeightPx = 380;
+  const widthPx = 340;
+  const maxHeightPx = 390;
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
   const left = Math.max(12, Math.min(anchorRect.left, vw - widthPx - 12));
@@ -189,9 +191,9 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
       data-testid={`slot-link-popover-${slotNumber}`}
       onClick={(e) => e.stopPropagation()}
       style={{ top, left, width: widthPx, maxHeight: maxHeightPx }}
-      className="fixed z-[9200] flex flex-col rounded-[4px] border border-[var(--st-border)] bg-[#1e1f22] text-slate-100 shadow-2xl overflow-hidden"
+      className="fixed z-[9200] flex flex-col rounded-[3px] border border-white/15 bg-[#121417] text-slate-100 shadow-2xl overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--st-border)] px-3 py-2 bg-[#14161b]">
+      <div className="flex items-center justify-between gap-2 border-b border-white/15 px-3 py-2 bg-[#0b0c0e]">
         <span className="text-xs font-semibold text-white">
           Link Plate · Slot {slotNumber}
         </span>
@@ -205,15 +207,15 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
         </button>
       </div>
 
-      {/* Scope selector: This Shot vs Whole Scene */}
-      <div className="px-3 pt-2 pb-1.5 flex items-center justify-between gap-2 border-b border-white/[0.06] text-[11px]">
-        <span className="text-slate-400">Apply to:</span>
-        <div className="grid grid-cols-2 gap-1 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] p-0.5">
+      {/* Scope selector: This Shot vs Scene N vs Scene N Onward */}
+      <div className="px-3 pt-2 pb-1.5 flex items-center justify-between gap-2 border-b border-white/10 text-[11px]">
+        <span className="text-slate-400 shrink-0">Apply:</span>
+        <div className="grid grid-cols-3 gap-1 rounded-[3px] border border-white/15 bg-[#0b0c0e] p-0.5 flex-1">
           <button
             type="button"
             onClick={() => setApplyScope('shot')}
-            className={`px-2 py-0.5 rounded-[2px] font-medium ${
-              applyScope === 'shot' ? 'bg-[#222631] text-white' : 'text-slate-400 hover:text-slate-200'
+            className={`px-1.5 py-0.5 rounded-[2px] font-medium whitespace-nowrap ${
+              applyScope === 'shot' ? 'bg-[#171a1f] text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             This Shot
@@ -221,17 +223,29 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
           <button
             type="button"
             onClick={() => setApplyScope('scene')}
-            className={`px-2 py-0.5 rounded-[2px] font-medium ${
-              applyScope === 'scene' ? 'bg-[#222631] text-white' : 'text-slate-400 hover:text-slate-200'
+            className={`px-1.5 py-0.5 rounded-[2px] font-medium whitespace-nowrap tabular-nums ${
+              applyScope === 'scene' ? 'bg-[#171a1f] text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
             Scene {sceneNumber}
+          </button>
+          <button
+            type="button"
+            onClick={() => setApplyScope('scene_onward')}
+            title={`Propagate across Scene ${sceneNumber} onward`}
+            className={`px-1.5 py-0.5 rounded-[2px] font-medium whitespace-nowrap tabular-nums ${
+              applyScope === 'scene_onward'
+                ? 'bg-[#2d81ff] text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Sc {sceneNumber}+
           </button>
         </div>
       </div>
 
       {/* Search bar + Desktop file chooser */}
-      <div className="p-2.5 space-y-2 border-b border-white/[0.06]">
+      <div className="p-2.5 space-y-2 border-b border-white/10">
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-slate-400"
@@ -243,7 +257,7 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search character, vehicle, room, or prop…"
-            className="h-7 w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] pl-7 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+            className="h-7 w-full rounded-[3px] border border-white/15 bg-[#0b0c0e] pl-7 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
           />
         </div>
 
@@ -265,7 +279,7 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[3px] border border-[var(--st-border)] bg-[#14161b] px-2.5 text-xs font-medium text-slate-100 hover:bg-white/10"
+            className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[3px] border border-white/15 bg-[#171a1f] px-2.5 text-xs font-medium text-slate-100 hover:bg-white/10"
           >
             <FileUp className="h-3.5 w-3.5 text-[#60a5fa]" aria-hidden="true" />
             <span>Choose Image File…</span>
@@ -278,7 +292,7 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
                 onClearManualLink(applyScope);
                 onClose();
               }}
-              className="h-7 rounded-[3px] border border-[var(--st-border)] bg-[#14161b] px-2.5 text-xs text-amber-200 hover:bg-white/10"
+              className="h-7 rounded-[3px] border border-white/15 bg-[#171a1f] px-2.5 text-xs text-amber-200 hover:bg-white/10"
             >
               Reset Auto
             </button>
@@ -311,8 +325,12 @@ export const SlotPlateLinkPopover: React.FC<SlotPlateLinkPopoverProps> = ({
                   {cand.groupLabel} · {cand.sceneHint}
                 </div>
               </div>
-              <span className="text-[10.5px] text-[#60a5fa] whitespace-nowrap shrink-0">
-                {applyScope === 'scene' ? `Apply Sc${sceneNumber}` : 'Link'}
+              <span className="text-[10.5px] text-[#60a5fa] whitespace-nowrap shrink-0 tabular-nums">
+                {applyScope === 'scene_onward'
+                  ? `Sc${sceneNumber}+`
+                  : applyScope === 'scene'
+                    ? `Sc${sceneNumber}`
+                    : 'Link'}
               </span>
             </button>
           ))

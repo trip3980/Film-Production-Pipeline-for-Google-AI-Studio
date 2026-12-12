@@ -180,9 +180,16 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     const basePack = buildDefaultGoldStandardProjectPack();
 
     const nlePkg = compileProjectSceneFlowPackage(basePack, 1);
-    const silentShot = nlePkg.shots.find((s) => s.deliveryType === 'silent');
+    const silentShot = nlePkg.shots.find(
+      (s) => s.deliveryType === 'silent' && s.characterIngredient !== null,
+    );
     const onscreenShot = nlePkg.shots.find((s) => s.deliveryType === 'onscreen');
-    const voNleShot = nlePkg.shots.find((s) => s.deliveryType === 'voiceover_vo');
+    const voPopulatedNleShot = nlePkg.shots.find(
+      (s) => s.deliveryType === 'voiceover_vo' && s.characterIngredient !== null,
+    );
+    const voEmptyNleShot = nlePkg.shots.find(
+      (s) => s.deliveryType === 'voiceover_vo' && s.characterIngredient === null,
+    );
 
     expect(silentShot).toBeDefined();
     expect(silentShot!.compiledFlowPrompt).toContain('natural closed silent lips');
@@ -193,11 +200,21 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     expect(/["']/.test(onscreenShot!.slots.audioLine)).toBe(false);
     expect(onscreenShot!.compiledFlowPrompt).toContain('no background music');
 
-    expect(voNleShot).toBeDefined();
-    expect(voNleShot!.compiledFlowPrompt).toContain('Natural closed silent lips');
-    expect(voNleShot!.compiledFlowPrompt).toContain('zero onscreen lip-sync');
-    expect(voNleShot!.compiledFlowPrompt).toContain('NLE V.O. GUIDE TRACK');
-    expect(/[{}\[\]`]/.test(voNleShot!.compiledFlowPrompt)).toBe(false);
+    expect(voPopulatedNleShot).toBeDefined();
+    expect(voPopulatedNleShot!.compiledFlowPrompt).toContain('Natural closed silent lips');
+    expect(voPopulatedNleShot!.compiledFlowPrompt).toContain('zero onscreen lip-sync');
+    expect(voPopulatedNleShot!.compiledFlowPrompt).toContain('NLE V.O. GUIDE TRACK');
+    expect(/[{}\[\]`]/.test(voPopulatedNleShot!.compiledFlowPrompt)).toBe(false);
+
+    // Rule A anti-ghost lock: 0-person V.O. shot must strip lips/mouths/visible character
+    expect(voEmptyNleShot).toBeDefined();
+    expect(voEmptyNleShot!.compiledFlowPrompt).toMatch(
+      /completely unpopulated frame with zero human presence onscreen/i,
+    );
+    expect(voEmptyNleShot!.compiledFlowPrompt).toContain('NLE V.O. GUIDE TRACK');
+    expect(/\b(?:visible\s+character|lips|mouths?)\b/i.test(voEmptyNleShot!.compiledFlowPrompt)).toBe(
+      false,
+    );
 
     const compModel = buildSceneCompositionModel(nlePkg, basePack.projectTitle);
     const premiereXml = exportCompositionToAdobePremiereXml(compModel);
@@ -209,7 +226,9 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
 
     const scratchPack = { ...basePack, voFlowMode: 'scratch_flow' as const };
     const scratchPkg = compileProjectSceneFlowPackage(scratchPack, 1);
-    const voScratchShot = scratchPkg.shots.find((s) => s.deliveryType === 'voiceover_vo');
+    const voScratchShot = scratchPkg.shots.find(
+      (s) => s.deliveryType === 'voiceover_vo' && s.characterIngredient !== null,
+    );
     expect(voScratchShot).toBeDefined();
     expect(voScratchShot!.compiledFlowPrompt).toContain('Unseen off-camera narrator voiceover');
     expect(voScratchShot!.compiledFlowPrompt).toContain('closed silent lips');

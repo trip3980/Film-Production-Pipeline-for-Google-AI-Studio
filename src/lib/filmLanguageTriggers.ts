@@ -1041,7 +1041,9 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
       propRefHint,
       settleBeat0to2s: sanitizeScreenplayTextForLocked2D(tb0),
       coreActionBeat2to13s: isVo
-        ? `${sanitizeScreenplayTextForLocked2D(tb1)} Any visible character keeps lips relaxed and closed while inner voiceover plays on Premiere A2.`
+        ? includeCharacterInFrame && primarySpeakerId !== 'cat'
+          ? `${sanitizeScreenplayTextForLocked2D(tb1)} Visible character keeps lips relaxed and closed while inner voiceover plays on Premiere A2.`
+          : `${sanitizeScreenplayTextForLocked2D(tb1)} Completely unpopulated frame with zero human presence onscreen.`
         : sanitizeScreenplayTextForLocked2D(tb1),
       landingHold13to15s: sanitizeScreenplayTextForLocked2D(tb2),
       spokenLine: cut.spokenLine,
@@ -1818,9 +1820,15 @@ export function decomposeSceneWith12Triggers(
           isDrawingOrHandInsert: false,
           roomRefOverride: null,
           propRefHint: params.propHint,
-          settleBeat0to2s: `Silent physical posture settles inside ${locName} with lips completely closed.`,
-          coreActionBeat2to13s: `${visualBeat} Any visible character keeps mouth completely closed in non-speaking physical action while inner narration is reserved for Premiere A2.`,
-          landingHold13to15s: `Unbroken closed-mouth observational hold through frame 360.`,
+          settleBeat0to2s: hasHumanCast
+            ? `Silent physical posture settles inside ${locName} with lips completely closed.`
+            : `Still unpopulated frame settles inside ${locName} with zero human presence onscreen.`,
+          coreActionBeat2to13s: hasHumanCast
+            ? `${visualBeat} Visible character keeps mouth completely closed in non-speaking physical action while inner narration is reserved for Premiere A2.`
+            : `${visualBeat} Completely unpopulated frame with zero human presence onscreen while inner narration is reserved for Premiere A2.`,
+          landingHold13to15s: hasHumanCast
+            ? `Unbroken closed-mouth observational hold through frame 360.`
+            : `Unbroken unpopulated environmental hold through frame 360.`,
           spokenLine: voClause,
           speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
           deliveryType: 'voiceover_vo',
@@ -2144,7 +2152,10 @@ export function decomposeSceneWith12Triggers(
               (!isCustomProject && n === 14 ? 'look-aviator-snoopy-cabin-02' : null),
             settleBeat0to2s: `Locked ${SHOT_SCALE_LENS[scale]} plane settles inside ${locName}.`,
             coreActionBeat2to13s: sent,
-            landingHold13to15s: `Physical movement completes cleanly with resting stillness and closed mouth.`,
+            landingHold13to15s:
+              Boolean(spk) && !(isMotif && !isFloresHouse) && !isPropTouch
+                ? `Physical movement completes cleanly with resting stillness and closed mouth.`
+                : `Architectural frame settles cleanly in resting stillness.`,
             spokenLine: null,
             speechMode: SpeechMode.NONE,
             screenplayBeatRef: sent,
@@ -2318,9 +2329,13 @@ export function decomposeSceneWith12Triggers(
         isDrawingOrHandInsert: false,
         roomRefOverride: null,
         propRefHint: null,
-        settleBeat0to2s: `Subject anchors ${sIdx % 2 === 0 ? '35mm' : '50mm'} plane inside ${locName}.`,
+        settleBeat0to2s: Boolean(spk)
+          ? `Subject anchors ${sIdx % 2 === 0 ? '35mm' : '50mm'} plane inside ${locName}.`
+          : `Locked ${sIdx % 2 === 0 ? '35mm' : '50mm'} architectural plane settles inside ${locName}.`,
         coreActionBeat2to13s: sent,
-        landingHold13to15s: `Physical gesture lands cleanly with natural weight and closed mouth.`,
+        landingHold13to15s: Boolean(spk)
+          ? `Physical gesture lands cleanly with natural weight and closed mouth.`
+          : `Architectural stillness holds cleanly across the frame.`,
         spokenLine: null,
         speechMode: SpeechMode.NONE,
         screenplayBeatRef: sent,
@@ -2374,6 +2389,8 @@ export function decomposeSceneWith12Triggers(
   // 5. STANDARD TRIGGER 6: ARTIST'S EYE-TO-PAPER 4-SHOT TRIAD & MIRROR PAIR
   // ==========================================================================
   if (state.isArtistOrStudioScene && hasHumanCast) {
+    const artistSpeaker = castSpeakers.includes('freddie') ? 'freddie' : leadSpeaker;
+    const isFreddieArtist = artistSpeaker === 'freddie';
     const artProp =
       canonicalProps.find((p) =>
         /\b(?:charcoal|canvas|palette|portfolio|pasteup)\b/i.test(p),
@@ -2382,7 +2399,7 @@ export function decomposeSceneWith12Triggers(
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'ART-01',
-      title: `${scene.title} — Artist Observant Eyeline (50mm MCU)`,
+      title: `${scene.title} — ${isFreddieArtist ? 'Artist Observant Eyeline' : 'Artwork Study Eyeline'} (50mm MCU)`,
       role: 'CHARACTER_ACTION',
       trackRole: 'V1_PRIMARY',
       shotSize: ShotScale.MEDIUM_CLOSE,
@@ -2391,14 +2408,18 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(3.25),
-      primarySpeakerId: 'freddie',
+      primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: artProp,
-      settleBeat0to2s: `Artist locks observant dark eyes on the subject plane inside ${locName}.`,
-      coreActionBeat2to13s: `Sighting proportion calmly with closed lips before committing a single mark.`,
+      settleBeat0to2s: isFreddieArtist
+        ? `Artist locks observant dark eyes on the subject plane inside ${locName}.`
+        : `Subject locks observant eyes on the charcoal artwork inside ${locName}.`,
+      coreActionBeat2to13s: isFreddieArtist
+        ? `Sighting proportion calmly with closed lips before committing a single mark.`
+        : `Studying the charcoal linework calmly with closed lips in quiet focus.`,
       landingHold13to15s: `Eyes drop decisively toward the working surface.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
@@ -2410,14 +2431,14 @@ export function decomposeSceneWith12Triggers(
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
       eyelineLock: 'looking screen-right',
-      characterHandleOverride: wardrobeHandleAtStage('freddie', 'mid'),
+      characterHandleOverride: wardrobeHandleAtStage(artistSpeaker, 'mid'),
       transitionLockNote: null,
     });
 
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'ART-02',
-      title: `${scene.title} — Single Micro-Stroke Tool Contact (85mm Insert)`,
+      title: `${scene.title} — ${isFreddieArtist ? 'Single Micro-Stroke Tool Contact' : 'Charcoal Page Handling Detail'} (85mm Insert)`,
       role: 'TACTILE_PROP_INSERT',
       trackRole: 'V1_PRIMARY',
       shotSize: ShotScale.EXTREME_CLOSE,
@@ -2426,15 +2447,21 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(3.0),
-      primarySpeakerId: 'freddie',
+      primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
       isDrawingOrHandInsert: true,
       roomRefOverride: null,
       propRefHint: artProp,
-      settleBeat0to2s: `85mm macro plane locks on drawing/painting tool tip above textured surface.`,
-      coreActionBeat2to13s: `Fingers pull one deliberate real-time tonal contour stroke across the surface with zero readable lettering and zero frantic scribbling.`,
-      landingHold13to15s: `Tool tip lifts cleanly to rest.`,
+      settleBeat0to2s: isFreddieArtist
+        ? `85mm macro plane locks on drawing/painting tool tip above textured surface.`
+        : `85mm macro plane locks on textured charcoal artwork surface.`,
+      coreActionBeat2to13s: isFreddieArtist
+        ? `Fingers pull one deliberate real-time tonal contour stroke across the surface with zero readable lettering and zero frantic scribbling.`
+        : `Fingers steady the paper margin cleanly across the charcoal sheet with zero readable lettering.`,
+      landingHold13to15s: isFreddieArtist
+        ? `Tool tip lifts cleanly to rest.`
+        : `Fingers settle lightly beside the paper edge.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
       screenplayBeatRef: scene.insertPropDetail,
@@ -2445,12 +2472,12 @@ export function decomposeSceneWith12Triggers(
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: true,
       eyelineLock: null,
-      characterHandleOverride: wardrobeHandleAtStage('freddie', 'mid'),
+      characterHandleOverride: wardrobeHandleAtStage(artistSpeaker, 'mid'),
       transitionLockNote: null,
     });
 
     const art03Action = sanitizeScreenplayTextForLocked2D(scene.insertPropDetail);
-    const art03Fallback = counterSpeaker !== 'freddie' ? counterSpeaker : null;
+    const art03Fallback = counterSpeaker !== artistSpeaker ? counterSpeaker : null;
     const art03Speaker = resolveSpeakerMentionedInBeat(art03Action, art03Fallback);
 
     pushDraft({
@@ -2471,7 +2498,7 @@ export function decomposeSceneWith12Triggers(
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: artProp,
-      settleBeat0to2s: `Subjective artist sightline isolates light and shadow across the observed form.`,
+      settleBeat0to2s: `Subjective sightline isolates light and shadow across the observed form.`,
       coreActionBeat2to13s: art03Action,
       landingHold13to15s: `Form holds sculptural stillness in north light.`,
       spokenLine: null,
@@ -2491,7 +2518,7 @@ export function decomposeSceneWith12Triggers(
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'ART-04',
-      title: `${scene.title} — Artist Assessment Reaction (50mm MCU)`,
+      title: `${scene.title} — ${isFreddieArtist ? 'Artist Assessment Reaction' : 'Artwork Assessment Reaction'} (50mm MCU)`,
       role: 'LISTENER_REACTION',
       trackRole: 'V1_PRIMARY',
       shotSize: ShotScale.MEDIUM_CLOSE,
@@ -2500,15 +2527,19 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(3.25),
-      primarySpeakerId: 'freddie',
+      primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: null,
-      settleBeat0to2s: `50mm single catches the artist exhaling quietly through the nose.`,
-      coreActionBeat2to13s: `Observant eyes weigh the honesty of the line just placed with mouth closed.`,
-      landingHold13to15s: `Steady self-possessed artist stillness.`,
+      settleBeat0to2s: isFreddieArtist
+        ? `50mm single catches the artist exhaling quietly through the nose.`
+        : `50mm single catches a quiet breath through the nose while absorbing the artwork.`,
+      coreActionBeat2to13s: isFreddieArtist
+        ? `Observant eyes weigh the honesty of the line just placed with mouth closed.`
+        : `Observant eyes weigh the honesty of the charcoal work with mouth closed.`,
+      landingHold13to15s: `Steady self-possessed stillness.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
       screenplayBeatRef: scene.stagingActionBeat,
@@ -2519,7 +2550,7 @@ export function decomposeSceneWith12Triggers(
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
       eyelineLock: 'looking screen-right',
-      characterHandleOverride: wardrobeHandleAtStage('freddie', 'late'),
+      characterHandleOverride: wardrobeHandleAtStage(artistSpeaker, 'late'),
       transitionLockNote: null,
     });
   }

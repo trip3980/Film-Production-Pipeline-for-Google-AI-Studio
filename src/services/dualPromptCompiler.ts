@@ -38,6 +38,16 @@ import {
 import { buildMasterSheetViewSelectionClause } from './flowMasterSheetEngine';
 import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
+  buildPopulationLockClause,
+  buildTurnaroundAntiCloningClause,
+  isPetCharacter,
+  prefixCharacterNamesWithGenderAge,
+  resolveCharacterGenderAgeProfile,
+  resolveShotVisiblePopulation,
+  rewriteBareHandInsertMentions,
+  stripZeroPersonLipAndVisibleCharPhrases,
+} from '../lib/characterIdentityRegistry';
+import {
   pyLiteral,
   sanitizeBlenderIdent,
   sanitizePyDocComment,
@@ -67,7 +77,14 @@ export interface DualCompileShotInput {
   trackRole?: 'V1_PRIMARY' | 'V2_CUTAWAY';
   characterHandle?: `@${string}` | null;
   characterLabel?: string | null;
+  characterKey?: string | null;
   characterVisualDescriptor?: string | null;
+  isDrawingOrHandInsert?: boolean;
+  fallbackHandOwner?: {
+    handle?: `@${string}` | null;
+    label?: string | null;
+    characterKey?: string | null;
+  } | null;
   sceneHandles?: `@${string}`[];
   sceneLabels?: string[];
   ensembleCastLabels?: string[];
@@ -162,6 +179,7 @@ export function stripPlateFilenamesAndHandlesFromProse(raw: string): string {
         .replace(/(?:[A-Za-z0-9_.-]+[/\\])+[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)\b/gi, '')
         .replace(/\b[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|pdf)\b/gi, '')
         .replace(/@[A-Za-z0-9_]+/g, '')
+        .replace(/\bUse\s+(?:and\s+)*strictly\s+for\s+single-character\s+identity/gi, 'Use the attached character reference sheet strictly for single-character identity')
         .replace(/\(\s*,+\s*\)/g, '')
         .replace(/\(\s*\)/g, '')
         .replace(/\s+,/g, ',')
@@ -806,10 +824,126 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     return true;
   });
 
-  const lockedBubbles = filteredResolvedBubbles.filter(
+  const primaryLine = rawInput.dialogueLines?.[0];
+  const effectiveDelivery: DialogueDeliveryType =
+    rawInput.deliveryType ??
+    primaryLine?.deliveryType ??
+    (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover'
+      ? 'voiceover_vo'
+      : rawInput.speechMode === 'onscreen_lip_sync' && rawInput.spokenDialogue?.trim()
+        ? 'onscreen'
+        : 'silent');
+
+  const combinedLineText =
+    rawInput.dialogueLines && rawInput.dialogueLines.length > 0
+      ? rawInput.dialogueLines.map((l) => l.text).join(' ')
+      : '';
+  const rawSpokenCandidate =
+    effectiveDelivery === 'voiceover_vo'
+      ? (rawInput.voiceoverEditorialLine || combinedLineText || rawInput.spokenDialogue || '')
+      : (combinedLineText || rawInput.spokenDialogue || '');
+
+  const rawCombinedVisualAction = `${rawInput.settleBeat0to2s} ${rawInput.coreActionBeat2to13s} ${rawInput.landingHold13to15s}`;
+
+  // Rule B: Never attach off-screen (O.S.) or (V.O.) human @Character plates when the frame is
+  // unpopulated/pet-only/empty or when a slot belongs strictly to an off-screen speaker not visible in frame.
+  const isEmptyOrPovComp =
+    /\b(?:empty\s+architectural|subjective\s+eyeline|pov|distant\s+landscape)\b/i.test(
+      rawInput.compositionLabel,
+    );
+  const offscreenSpeakerNameLower = (
+    effectiveDelivery === 'offscreen_os' || effectiveDelivery === 'voiceover_vo'
+      ? primaryLine?.speaker ||
+        rawInput.voiceoverSpeakerName ||
+        rawInput.speakerDisplayName ||
+        ''
+      : ''
+  )
+    .trim()
+    .toLowerCase();
+  const offscreenSpeakerFirst = offscreenSpeakerNameLower.split(/\s+/)[0] ?? '';
+
+  const isOffscreenOnlyHuman = (handle?: string | null, label?: string | null): boolean => {
+    if (!handle) return false;
+    if (isPetCharacter({ handle, label })) return false;
+    if (effectiveDelivery !== 'offscreen_os' && effectiveDelivery !== 'voiceover_vo') {
+      return false;
+    }
+    const hasPetInSlotsOrAction =
+      (rawInput.flowReferenceSlots ?? []).some((s) =>
+        isPetCharacter({ handle: s.handle, label: s.label }),
+      ) || /\b(?:calico|housecat|tabby|cat\s+pads|cat\s+walks|cat\s+turns)\b/i.test(rawCombinedVisualAction);
+    const strippedVisual = rawCombinedVisualAction
+      .replace(
+        /\b(?:reacts?\s+to|hearing|listens?\s+to)[^.;,]*(?:off-?screen|\(o\.s\.\)|\(v\.o\.\))[^.;,]*/gi,
+        '',
+      )
+      .toLowerCase();
+    const labelFirst = (label ?? handle.replace(/^@/, '').replace(/_/g, ' '))
+      .split(/[\s—-]+/)[0]
+      ?.toLowerCase();
+    const matchesOffscreenSpeaker =
+      Boolean(offscreenSpeakerFirst && offscreenSpeakerFirst.length >= 3) &&
+      ((labelFirst && labelFirst === offscreenSpeakerFirst) ||
+        handle.toLowerCase().includes(offscreenSpeakerFirst) ||
+        (label ?? '').toLowerCase().includes(offscreenSpeakerFirst));
+    if (hasPetInSlotsOrAction && matchesOffscreenSpeaker) {
+      return true;
+    }
+    if (
+      isEmptyOrPovComp &&
+      matchesOffscreenSpeaker &&
+      (!labelFirst ||
+        !new RegExp(`\\b${labelFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(
+          strippedVisual,
+        ))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const filteredBoundSlots = (rawInput.flowReferenceSlots ?? []).filter(
+    (s) =>
+      !(
+        (s.slotRole === 'character_primary_master' ||
+          s.slotRole === 'character_secondary_master') &&
+        isOffscreenOnlyHuman(s.handle, s.label)
+      ),
+  );
+  const effectiveCharacterHandle: `@${string}` | null =
+    rawInput.characterHandle &&
+    isOffscreenOnlyHuman(rawInput.characterHandle, rawInput.characterLabel)
+      ? null
+      : (rawInput.characterHandle ?? null);
+
+  // Compute exact visible human/pet population before building INGREDIENTS, ACTION, STYLE, and AUDIO
+  const population = resolveShotVisiblePopulation({
+    title: rawInput.title,
+    shotScaleLabel: rawInput.shotScaleLabel,
+    compositionLabel: rawInput.compositionLabel,
+    actionText: rawCombinedVisualAction,
+    isDrawingOrHandInsert: rawInput.isDrawingOrHandInsert,
+    hasSpokenOnscreen: effectiveDelivery === 'onscreen' && Boolean(rawSpokenCandidate.trim()),
+    boundSlots: filteredBoundSlots,
+    characterHandle: effectiveCharacterHandle,
+    characterLabel: rawInput.characterLabel,
+    characterKey: rawInput.characterKey,
+    sceneHandles: rawInput.sceneHandles,
+    ensembleCastLabels: rawInput.ensembleCastLabels,
+    fallbackHandOwner: rawInput.fallbackHandOwner,
+  });
+
+  // Rule A: Never keep closed-lips V.O. bubble on 0-person or hand-only insert shots
+  const populationSafeBubbles =
+    population.visibleHumanCount === 0 || population.isHandOnlyInsert
+      ? filteredResolvedBubbles.filter((b) => b.id !== 'audio_vo_closed_lip_repose')
+      : filteredResolvedBubbles;
+
+  const lockedBubbles = populationSafeBubbles.filter(
     (b) => b.authorityMode === 'lock_exact_prompt',
   );
-  const flexibleBubbles = filteredResolvedBubbles.filter(
+  const flexibleBubbles = populationSafeBubbles.filter(
     (b) => b.authorityMode !== 'lock_exact_prompt',
   );
 
@@ -822,16 +956,20 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   };
   // Prioritize the shot's resolved Reference Sheet slots first so INGREDIENTS: and @Handles
   // match the Reference Sheet cards 1:1 (including manual Slot 1/2/3 plate overrides).
-  const boundSlots = rawInput.flowReferenceSlots ?? [];
-  if (boundSlots.length > 0) {
-    for (const sl of boundSlots) pushHandle(sl.handle);
+  if (filteredBoundSlots.length > 0) {
+    for (const sl of filteredBoundSlots) pushHandle(sl.handle);
   }
-  pushHandle(rawInput.characterHandle);
-  for (const sh of rawInput.sceneHandles ?? []) pushHandle(sh);
-  for (const b of filteredResolvedBubbles) {
-    if (b.handleRef) pushHandle(b.handleRef);
+  pushHandle(effectiveCharacterHandle);
+  for (const sh of rawInput.sceneHandles ?? []) {
+    if (isOffscreenOnlyHuman(sh, null)) continue;
+    pushHandle(sh);
+  }
+  for (const b of populationSafeBubbles) {
+    if (b.handleRef && !isOffscreenOnlyHuman(b.handleRef, b.label)) pushHandle(b.handleRef);
     const inlineMatches = b.promptClause.match(/@[A-Za-z0-9_]+/g) ?? [];
-    for (const m of inlineMatches) pushHandle(m);
+    for (const m of inlineMatches) {
+      if (!isOffscreenOnlyHuman(m, null)) pushHandle(m);
+    }
   }
   const activeHandles = rawHandles.slice(0, 3) as `@${string}`[];
   const droppedHandles = rawHandles.slice(3);
@@ -843,25 +981,24 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       overflowPlainDescriptions.push(plain);
     }
   }
-  const hasAnyCharInSlotsOrInput =
-    Boolean(rawInput.characterHandle) ||
-    boundSlots.some(
-      (s) =>
-        s.slotRole === 'character_primary_master' ||
-        s.slotRole === 'character_secondary_master',
-    );
+  const hasAnyHumanInSlotsOrInput = population.visibleHumanCount > 0 && !population.isHandOnlyInsert;
   const boundCharacterTextLower = [
     rawInput.characterLabel ?? '',
-    ...boundSlots.map((s) => `${s.handle} ${s.label}`),
+    ...filteredBoundSlots.map((s) => `${s.handle} ${s.label}`),
   ]
     .join(' ')
     .toLowerCase();
-  if (hasAnyCharInSlotsOrInput) {
+  if (hasAnyHumanInSlotsOrInput) {
     for (const castLabel of rawInput.ensembleCastLabels ?? []) {
       const trimmed = castLabel.replace(/@/g, '').trim();
       if (!trimmed) continue;
       const firstWord = trimmed.split(/[\s—-]+/)[0]?.toLowerCase() ?? '';
-      if (boundCharacterTextLower && firstWord && firstWord.length >= 3 && boundCharacterTextLower.includes(firstWord)) {
+      if (
+        boundCharacterTextLower &&
+        firstWord &&
+        firstWord.length >= 3 &&
+        boundCharacterTextLower.includes(firstWord)
+      ) {
         continue;
       }
       if (!overflowPlainDescriptions.includes(trimmed)) {
@@ -921,7 +1058,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   // Extract category-specific guidance
   const styleBubble =
     flexibleBubbles.find((b) => b.category === 'visual_style') ??
-    resolvedBubbles.find((b) => b.category === 'visual_style');
+    populationSafeBubbles.find((b) => b.category === 'visual_style');
   const camBubble = flexibleBubbles.find((b) => b.category === 'camera_motion');
   const filmBubbles = flexibleBubbles.filter((b) => b.category === 'film_discipline');
   const rhythmBubble = flexibleBubbles.find((b) => b.category === 'cutting_rhythm');
@@ -956,18 +1093,28 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     : 'on a locked 2D multiplane animation stand with level horizon and fixed focal length';
   const cameraLine = `CAMERA: Locked ${rawInput.lensMm} ${scaleShort} (${rawInput.compositionLabel}${eyelineText}) ${camBase}.`;
 
-  // 2. INGREDIENTS slot
-  const charHandle = rawInput.characterHandle;
+  // 2. INGREDIENTS slot (with explicit gender/age prefix on every human @Handle)
+  const charHandle = effectiveCharacterHandle;
+  const charProfile = charHandle
+    ? resolveCharacterGenderAgeProfile({
+        characterKey: rawInput.characterKey,
+        handle: charHandle,
+        label: rawInput.characterLabel,
+      })
+    : null;
+  const charGenderPrefix =
+    charProfile && !charProfile.isPet ? `${charProfile.genderAgeTag} ` : '';
   const charBrief = rawInput.characterVisualDescriptor
     ? trimSentenceToWords(cleanFlexibleText(rawInput.characterVisualDescriptor), 9)
     : '';
-  const roomHandle = activeHandles.find((h) => h !== charHandle) ?? activeHandles[0] ?? '@Scene_Plate_01';
+  const roomHandle =
+    activeHandles.find((h) => h !== charHandle) ?? activeHandles[0] ?? '@Scene_Plate_01';
   const propHandle = activeHandles.find((h) => h !== charHandle && h !== roomHandle);
   const ensembleSuffix =
     overflowPlainDescriptions.length > 0
       ? ` with additional ${overflowPlainDescriptions.slice(0, 3).join(', ')} softly visible in background depth`
       : '';
-  const keptMasterSlots = (rawInput.flowReferenceSlots ?? [])
+  const keptMasterSlots = filteredBoundSlots
     .filter((s) => activeHandles.includes(s.handle))
     .slice(0, 3);
   const buildIngLine = (withBrief: boolean): string => {
@@ -975,7 +1122,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       const masterClause = buildMasterSheetViewSelectionClause(keptMasterSlots, !withBrief);
       const briefTail =
         withBrief && charHandle && charBrief
-          ? ` ${charHandle} (${charBrief})${ensembleSuffix}.`
+          ? ` ${charGenderPrefix}${charHandle} (${charBrief})${ensembleSuffix}.`
           : ensembleSuffix
             ? ` Stage${ensembleSuffix}.`
             : '';
@@ -989,11 +1136,14 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     const briefStr = withBrief && charBrief ? ` (${charBrief})` : '';
     let ingBody = '';
     if (charHandle && propHandle) {
-      ingBody = `${charHandle}${briefStr} staged inside ${roomHandle} with ${propHandle}${ensembleSuffix}.`;
+      ingBody = `${charGenderPrefix}${charHandle}${briefStr} staged inside ${roomHandle} with ${propHandle}${ensembleSuffix}.`;
     } else if (charHandle) {
-      ingBody = `${charHandle}${briefStr} staged inside ${roomHandle}${ensembleSuffix}.`;
+      ingBody = `${charGenderPrefix}${charHandle}${briefStr} staged inside ${roomHandle}${ensembleSuffix}.`;
     } else if (propHandle) {
-      ingBody = `Empty architectural plate inside ${roomHandle} spotlighting tactile ${propHandle}${ensembleSuffix}.`;
+      ingBody =
+        population.isHandOnlyInsert && population.handOwner
+          ? `Hand-insert close-up (${population.handOwner.profile.handAnatomyTag}) inside ${roomHandle} spotlighting tactile ${propHandle}${ensembleSuffix}.`
+          : `Empty architectural plate inside ${roomHandle} spotlighting tactile ${propHandle}${ensembleSuffix}.`;
     } else {
       ingBody = `Architectural environment plate ${roomHandle} in clear natural light${ensembleSuffix}.`;
     }
@@ -1001,17 +1151,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   };
   const ingredientsLine = buildIngLine(true);
 
-  const primaryLine = rawInput.dialogueLines?.[0];
-  const effectiveDelivery: DialogueDeliveryType =
-    rawInput.deliveryType ??
-    primaryLine?.deliveryType ??
-    (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover'
-      ? 'voiceover_vo'
-      : rawInput.speechMode === 'onscreen_lip_sync' && rawInput.spokenDialogue?.trim()
-        ? 'onscreen'
-        : 'silent');
-
-  // 3. ACTION slot (single continuous 1.0x real-time arc)
+  // 3. ACTION slot (single continuous 1.0x real-time arc + Explicit Gender/Age & Hand Tags + Rule A)
   const isSilentOrVo =
     effectiveDelivery === 'silent' ||
     effectiveDelivery === 'voiceover_vo' ||
@@ -1020,12 +1160,22 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     rawInput.speechMode === 'offscreen_voiceover' ||
     rawInput.speechMode === 'none';
 
+  let rawSettle = rawInput.settleBeat0to2s;
   let rawCore = rawInput.coreActionBeat2to13s;
-  if (isSilentOrVo && CLOSED_LIP_CONFLICT_REGEX.test(rawCore)) {
+  let rawHold = rawInput.landingHold13to15s;
+
+  if (population.visibleHumanCount === 0) {
+    // Rule A: Strip any accidental "visible character", "lips", or "mouths" wording from 0-person action beats
+    rawSettle = stripZeroPersonLipAndVisibleCharPhrases(rawSettle);
+    rawCore = stripZeroPersonLipAndVisibleCharPhrases(rawCore);
+    rawHold = stripZeroPersonLipAndVisibleCharPhrases(rawHold);
+  } else if (isSilentOrVo && CLOSED_LIP_CONFLICT_REGEX.test(rawCore)) {
     CLOSED_LIP_CONFLICT_REGEX.lastIndex = 0;
     rawCore = rawCore.replace(
       CLOSED_LIP_CONFLICT_REGEX,
-      'lips stay relaxed and gently closed',
+      population.isHandOnlyInsert
+        ? 'steady silent hand motion'
+        : 'lips stay relaxed and gently closed',
     );
     registerFix(
       'CLOSED_LIP_VO_VIOLATION',
@@ -1033,12 +1183,64 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     );
   }
 
-  const settleCleaned = trimSentenceToWords(cleanFlexibleText(rawInput.settleBeat0to2s), 11);
-  const coreCleaned = trimSentenceToWords(cleanFlexibleText(rawCore), 20);
-  const holdCleaned = trimSentenceToWords(cleanFlexibleText(rawInput.landingHold13to15s), 10);
-  const closedMouthActionNote = isSilentOrVo
-    ? ' Visible character keeps lips comfortably closed in silent repose.'
-    : '';
+  let settleCleaned = trimSentenceToWords(cleanFlexibleText(rawSettle), 18);
+  let coreCleaned = trimSentenceToWords(cleanFlexibleText(rawCore), 28);
+  let holdCleaned = trimSentenceToWords(cleanFlexibleText(rawHold), 14);
+
+  // Prefix character names & disembodied hand inserts with explicit gender/age/hand anatomy tags
+  if (population.isHandOnlyInsert && population.handOwner) {
+    const handTag = population.handOwner.profile.handAnatomyTag;
+    const ownerName = population.handOwner.displayName;
+    settleCleaned = stripZeroPersonLipAndVisibleCharPhrases(
+      rewriteBareHandInsertMentions(settleCleaned, handTag, ownerName),
+    );
+    coreCleaned = stripZeroPersonLipAndVisibleCharPhrases(
+      rewriteBareHandInsertMentions(coreCleaned, handTag, ownerName),
+    );
+    holdCleaned = stripZeroPersonLipAndVisibleCharPhrases(
+      rewriteBareHandInsertMentions(holdCleaned, handTag, ownerName),
+    );
+  } else if (population.visibleHumanCount >= 1) {
+    settleCleaned = prefixCharacterNamesWithGenderAge(settleCleaned, population.visibleHumans);
+    coreCleaned = prefixCharacterNamesWithGenderAge(coreCleaned, population.visibleHumans);
+    holdCleaned = prefixCharacterNamesWithGenderAge(holdCleaned, population.visibleHumans);
+    const primaryHuman = population.visibleHumans[0];
+    if (primaryHuman && !primaryHuman.profile.isPet) {
+      settleCleaned = rewriteBareHandInsertMentions(
+        settleCleaned,
+        primaryHuman.profile.handAnatomyTag,
+        primaryHuman.displayName,
+      );
+      coreCleaned = rewriteBareHandInsertMentions(
+        coreCleaned,
+        primaryHuman.profile.handAnatomyTag,
+        primaryHuman.displayName,
+      );
+      holdCleaned = rewriteBareHandInsertMentions(
+        holdCleaned,
+        primaryHuman.profile.handAnatomyTag,
+        primaryHuman.displayName,
+      );
+    }
+  }
+
+  // Rule A: Closed-lips repose ONLY on populated face/body shots (NEVER on 0-person or hand-only inserts)
+  const coreAlreadyUnpopulated = /\bcompletely\s+(?:unpopulated|free\s+of\s+human)/i.test(
+    coreCleaned,
+  );
+  const closedMouthActionNote =
+    population.visibleHumanCount === 0
+      ? coreAlreadyUnpopulated
+        ? ''
+        : population.isPetOnlyShot
+          ? ' Completely free of human presence onscreen.'
+          : ' Completely unpopulated frame with zero human presence onscreen.'
+      : population.isHandOnlyInsert
+        ? ''
+        : isSilentOrVo
+          ? ' Visible character keeps lips comfortably closed in silent repose.'
+          : '';
+
   const rhythmClause = rhythmBubble
     ? ` ${trimSentenceToWords(cleanFlexibleText(rhythmBubble.promptClause), 10)}`
     : '';
@@ -1049,7 +1251,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     flowMode === 'VEO_31_8S_EXTEND' ? '' : ` From 13.0s to 15.0s: ${holdCleaned}`;
   const actionLine = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${settleCleaned} From ${midWindow}: ${coreCleaned}${closedMouthActionNote}${endClause}${rhythmClause}`;
 
-  // 4. STYLE & CONTINUITY LOCK slot (includes 24-film translation, era light, watch state, locked exact bubbles)
+  // 4. STYLE & CONTINUITY LOCK slot (includes Rule C POPULATION LOCK + Rule D Turnaround Anti-Cloning Guard)
   const styleCore = styleBubble
     ? trimSentenceToWords(cleanFlexibleText(resolveBubbleContributionForFlow(styleBubble)), 16)
     : '1980s hand-drawn 2D cel animation over poster-color gouache backgrounds';
@@ -1060,14 +1262,32 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   const locClause = locLightBubble
     ? trimSentenceToWords(cleanFlexibleText(locLightBubble.promptClause), 12)
     : `${eraYear} period practical daylight`;
+  const hasFreddieVisiblyInShot =
+    Boolean(rawInput.hasFreddieInShot) &&
+    population.visibleHumans.some((h) =>
+      Boolean(
+        h.characterKey?.startsWith('freddie_') ||
+          /\bfreddie\b/i.test(`${h.handle ?? ''} ${h.displayName}`),
+      ),
+    );
+  const activeCharLookBubble =
+    population.visibleHumanCount > 0
+      ? charLookBubbles.find((b) => {
+          const clause = b.promptClause || '';
+          if (/\bfreddie\b/i.test(clause) && !hasFreddieVisiblyInShot) return false;
+          return true;
+        })
+      : undefined;
   const charStateClause =
-    charLookBubbles.length > 0
-      ? trimSentenceToWords(cleanFlexibleText(charLookBubbles[0].promptClause), 12)
-      : rawInput.hasFreddieInShot
-        ? rawInput.freddieWatchAllowed
-          ? 'Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist.'
-          : 'Freddie has a bare watchless left wrist.'
-        : '';
+    population.visibleHumanCount === 0
+      ? ''
+      : activeCharLookBubble
+        ? trimSentenceToWords(cleanFlexibleText(activeCharLookBubble.promptClause), 12)
+        : hasFreddieVisiblyInShot
+          ? rawInput.freddieWatchAllowed
+            ? '17-year-old teenage male boy Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist.'
+            : '17-year-old teenage male boy Freddie has a bare watchless left wrist.'
+          : '';
   const printStateClause =
     rawInput.painterlyNonGibberishPrintLock || propLockBubbles.length > 0
       ? 'Paper, folders, and signs stay painterly and blank.'
@@ -1077,7 +1297,10 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     : '';
   const storyBeatClause =
     storyBeatBubbles.length > 0
-      ? trimSentenceToWords(cleanFlexibleText(resolveBubbleContributionForFlow(storyBeatBubbles[0])), 12)
+      ? trimSentenceToWords(
+          cleanFlexibleText(resolveBubbleContributionForFlow(storyBeatBubbles[0])),
+          12,
+        )
       : '';
   const wildcardClause =
     wildcardFlexible.length > 0
@@ -1093,6 +1316,12 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     lb.promptClause.replace(/[{}\[\]`]/g, '').trim(),
   );
 
+  // Rule C & Rule D clauses are ALWAYS preserved verbatim (never passed through negative rewriter or compaction!)
+  const populationLockClause = buildPopulationLockClause(population);
+  const turnaroundGuardClause = buildTurnaroundAntiCloningClause(
+    population.attachedHumanTurnaroundHandles,
+  );
+
   const styleParts = [
     styleCore,
     filmClause,
@@ -1103,26 +1332,19 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     customNotesClause,
     wildcardClause,
     ...lockedExactParts,
+    populationLockClause,
+    turnaroundGuardClause,
   ]
     .map((p) => p.trim())
     .filter(Boolean);
 
   const styleLine = `STYLE & CONTINUITY LOCK: ${styleParts.join(' ')}`;
 
-  // 5. AUDIO slot (4 distinct delivery states: onscreen, offscreen_os, voiceover_vo, silent)
+  // 5. AUDIO slot (4 distinct delivery states + Rule A zero-person hygiene + explicit gender/age onscreen speaker tag)
   let audioLine: string;
   let spokenWordCount = 0;
   let needsMultiClipSplit = false;
   let splitSegments: string[] = [];
-
-  const combinedLineText =
-    rawInput.dialogueLines && rawInput.dialogueLines.length > 0
-      ? rawInput.dialogueLines.map((l) => l.text).join(' ')
-      : '';
-  const rawSpokenCandidate =
-    effectiveDelivery === 'voiceover_vo'
-      ? (rawInput.voiceoverEditorialLine || combinedLineText || rawInput.spokenDialogue || '')
-      : (combinedLineText || rawInput.spokenDialogue || '');
 
   if (
     (effectiveDelivery === 'onscreen' || effectiveDelivery === 'offscreen_os') &&
@@ -1156,11 +1378,20 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     const candidateHandle =
       primaryLine?.speakerHandle ??
       rawInput.speakerHandle ??
-      (effectiveDelivery === 'onscreen' ? rawInput.characterHandle : null);
+      (effectiveDelivery === 'onscreen' ? effectiveCharacterHandle : null);
+    const speakerProfile = resolveCharacterGenderAgeProfile({
+      handle: candidateHandle,
+      name: speaker,
+      characterKey:
+        candidateHandle === effectiveCharacterHandle ? rawInput.characterKey : undefined,
+    });
+    const speakerGenderPrefix = !speakerProfile.isPet
+      ? `${speakerProfile.audioSafeGenderAgeTag} `
+      : '';
     const speakerWithHandle =
       candidateHandle && activeHandles.includes(candidateHandle)
-        ? `${candidateHandle} ${speaker}`
-        : speaker;
+        ? `${speakerGenderPrefix}${candidateHandle} ${speaker}`
+        : `${speakerGenderPrefix}${speaker}`;
     const spokenForClip = needsMultiClipSplit ? splitSegments[0] : cleanDialogueSafe;
 
     if (effectiveDelivery === 'offscreen_os') {
@@ -1178,7 +1409,10 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       const osGuide = spokenForClip
         ? ` NLE O.S. DIALOGUE TRACK — ${speaker.toUpperCase()} (O.S.): ${spokenForClip}`
         : '';
-      audioLine = `AUDIO: Pure silent video output only, closed silent lips (zero onscreen lip-sync).${osCallout} Zero sound effects, zero ambient foley, no background music.${osGuide}`;
+      audioLine =
+        population.visibleHumanCount === 0 || population.isHandOnlyInsert
+          ? `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen.${osCallout} Zero sound effects, zero ambient foley, no background music.${osGuide}`
+          : `AUDIO: Pure silent video output only, closed silent lips (zero onscreen lip-sync).${osCallout} Zero sound effects, zero ambient foley, no background music.${osGuide}`;
     } else {
       const cleanTone = sanitizeQuoteFreeDialogue(
         primaryLine?.parenthetical || rawInput.dialogueTone || '',
@@ -1223,46 +1457,59 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
         splitSegments = [voSafe];
       }
       const voForClip = needsMultiClipSplit ? splitSegments[0] : voSafe;
-      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley. Unseen off-camera narrator voiceover ${voSpeaker} says steadily: ${voForClip}, while onscreen character keeps closed silent lips, no background music.`;
+      const scratchVisualClause =
+        population.visibleHumanCount === 0 || population.isHandOnlyInsert
+          ? 'over a completely unpopulated frame with zero human presence onscreen'
+          : 'while onscreen character keeps closed silent lips';
+      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley. Unseen off-camera narrator voiceover ${voSpeaker} says steadily: ${voForClip}, ${scratchVisualClause}, no background music.`;
     } else {
       const guideSuffix = voSafe
         ? ` NLE V.O. GUIDE TRACK — ${voSpeaker.toUpperCase()} (V.O.): ${voSafe}`
         : '';
-      audioLine = `AUDIO: Pure silent video output only, silent closed lips. Natural closed silent lips with zero onscreen lip-sync, zero sound effects, zero ambient foley, no background music.${guideSuffix}`;
+      audioLine =
+        population.visibleHumanCount === 0 || population.isHandOnlyInsert
+          ? `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.${guideSuffix}`
+          : `AUDIO: Pure silent video output only, silent closed lips. Natural closed silent lips with zero onscreen lip-sync, zero sound effects, zero ambient foley, no background music.${guideSuffix}`;
     }
   } else {
     audioLine =
-      'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
+      population.visibleHumanCount === 0
+        ? 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
+        : population.isHandOnlyInsert
+          ? 'AUDIO: Pure silent video output only on a hand-insert close-up with zero faces onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
+          : 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
   }
   audioLine = audioLine.replace(/["'“”‘’{}\[\]`]/g, '');
 
-  // Assemble and verify ~75-145 word sweet spot (without altering lockedExactParts!)
+  // Assemble and verify concise word-count budget (NEVER dropping POPULATION LOCK or Rule D turnaround guard!)
   let lines = [cameraLine, ingredientsLine, actionLine, styleLine, audioLine];
   let compiledFlowPrompt = lines.join('\n');
   let flowWordCount = countWords(compiledFlowPrompt);
 
-  if (flowWordCount > 145 && lockedExactParts.length === 0) {
-    // Compact optional secondary clauses cleanly while keeping all 5 mandatory headers,
-    // custom/continuity bubbles, and full ensemble background note intact
+  if (flowWordCount > 210 && lockedExactParts.length === 0) {
+    const ensurePeriod = (s: string) =>
+      s.trim() ? (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`) : '';
     const compactStyleParts = [
-      trimSentenceToWords(styleCore, 12),
-      filmClause ? trimSentenceToWords(filmClause, 10) : '',
-      charStateClause ? trimSentenceToWords(charStateClause, 10) : '',
-      printStateClause,
-      customNotesClause,
-      wildcardClause,
+      ensurePeriod(trimSentenceToWords(styleCore, 12)),
+      filmClause ? ensurePeriod(trimSentenceToWords(filmClause, 10)) : '',
+      charStateClause ? ensurePeriod(trimSentenceToWords(charStateClause, 12)) : '',
+      ensurePeriod(printStateClause),
+      ensurePeriod(customNotesClause),
+      ensurePeriod(wildcardClause),
+      populationLockClause,
+      turnaroundGuardClause,
     ].filter(Boolean);
-    const compactAction = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${trimSentenceToWords(settleCleaned, 8)} From ${midWindow}: ${trimSentenceToWords(coreCleaned, 14)}${closedMouthActionNote}`;
+    const compactAction = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${trimSentenceToWords(settleCleaned, 14)} From ${midWindow}: ${trimSentenceToWords(coreCleaned, 22)}${closedMouthActionNote}`;
     lines = [
-      trimSentenceToWords(cameraLine, 20),
-      countWords(ingredientsLine) > 22 ? buildIngLine(false) : ingredientsLine,
+      trimSentenceToWords(cameraLine, 22),
+      countWords(ingredientsLine) > 26 ? buildIngLine(false) : ingredientsLine,
       compactAction,
       `STYLE & CONTINUITY LOCK: ${compactStyleParts.join(' ')}`,
       audioLine,
     ];
     compiledFlowPrompt = lines.join('\n');
     flowWordCount = countWords(compiledFlowPrompt);
-  } else if (flowWordCount > 155 && countWords(ingredientsLine) > 26) {
+  } else if (flowWordCount > 225 && countWords(ingredientsLine) > 30) {
     lines[1] = buildIngLine(false);
     compiledFlowPrompt = lines.join('\n');
     flowWordCount = countWords(compiledFlowPrompt);
@@ -1275,12 +1522,12 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     flowWordCount = countWords(compiledFlowPrompt);
   }
 
-  if (flowWordCount < 70 || flowWordCount > 165) {
+  if (flowWordCount < 70 || flowWordCount > 245) {
     issues.push({
       code: 'WORD_COUNT_OUT_OF_BAND',
       severity: 'warning',
       target: 'flow',
-      message: `Flow prompt is ${flowWordCount} words (recommended sweet spot: 75-145 words).`,
+      message: `Flow prompt is ${flowWordCount} words (recommended sweet spot: 75-225 words including Population Lock).`,
     });
   }
 

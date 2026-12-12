@@ -572,4 +572,158 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
     expect(mockedGemini.bubble.promptClause).toBe('VERBATIM_EXACT_CLAUSE');
     expect(mockedGemini.bubble.artistDescription).toBe('Refined plain-English explanation.');
   });
+
+  it('8. enforces explicit Gender & Age-Bracket Lock and all 4 Anti-Ghost Rules (A/B/C/D) across human, hand-insert, pet-only, and 0-person shots', () => {
+    // A) Explicit biological sex + age bracket for teen boys, girls, adult men/women + Rule D turnaround guard
+    const teenBoyShot = compileFlowShotPrompt({
+      shotId: 'TEST_TEEN_BOY',
+      sceneNumber: 1,
+      shotNumber: 1,
+      title: 'Freddie Sketching',
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Single',
+      characterKey: 'freddie_july_1981',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Bedroom_01'],
+      settleBeat0to2s: 'Freddie sits upright at the draft desk.',
+      coreActionBeat2to13s: 'He holds the vine charcoal stick steady above newsprint.',
+      landingHold13to15s: 'Calm posture holds.',
+      speechMode: 'onscreen_lip_sync',
+      speakerDisplayName: 'Freddie',
+      spokenDialogue: 'Hold still for one second.',
+      dialogueTone: 'quiet focused',
+      closedMouthOnVoiceover: false,
+    });
+    expect(teenBoyShot.compiledFlowPrompt).toContain('17-year-old teenage male boy');
+    expect(teenBoyShot.compiledFlowPrompt).toContain(
+      'POPULATION LOCK: Strictly ONE single person in frame only (17-year-old teenage male boy @Freddie_July_01 alone)',
+    );
+    expect(teenBoyShot.compiledFlowPrompt).toContain(
+      'Use @Freddie_July_01 strictly for single-character identity and outfit reference; never render extra turnaround poses or duplicate copies of the character in the background.',
+    );
+    expect(teenBoyShot.compiledFlowPrompt).toContain(
+      '17-year-old teenage male boy @Freddie_July_01 Freddie says in a quiet focused voice:',
+    );
+
+    // B) Bare hand inserts ("Fingers...", "Thumb...", "Right hand...") get explicit handAnatomyTag
+    const boyHandInsert = compileFlowShotPrompt({
+      shotId: 'TEST_BOY_HAND',
+      sceneNumber: 1,
+      shotNumber: 2,
+      title: 'Charcoal Hand Insert',
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      era: '1981',
+      lensMm: '85mm',
+      shotScaleLabel: 'Extreme Close-Up',
+      compositionLabel: 'Tactile Insert',
+      characterKey: 'freddie_july_1981',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Bedroom_01'],
+      isDrawingOrHandInsert: true,
+      settleBeat0to2s: 'Right hand hovers above the textured paper.',
+      coreActionBeat2to13s: 'Fingers pull one deliberate charcoal line. Thumb steadies the pad corner.',
+      landingHold13to15s: 'Hand lifts cleanly.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+    });
+    expect(boyHandInsert.compiledFlowPrompt).toContain(
+      "17-year-old teenage male boy's masculine hand with short natural fingernails",
+    );
+    expect(boyHandInsert.compiledFlowPrompt).toContain(
+      "POPULATION LOCK: Strictly ONE person's hands/forearms only",
+    );
+    expect(/\b(?:visible\s+character|lips|mouths?)\b/i.test(boyHandInsert.compiledFlowPrompt)).toBe(
+      false,
+    );
+
+    const girlHandInsert = compileFlowShotPrompt({
+      shotId: 'TEST_GIRL_HAND',
+      sceneNumber: 2,
+      shotNumber: 5,
+      title: 'Lorene Snoopy Hand Insert',
+      slugline: 'INT. FLORES KITCHEN - DAY',
+      era: '1981',
+      lensMm: '85mm',
+      shotScaleLabel: 'Close-Up',
+      compositionLabel: 'Tactile Insert',
+      characterKey: 'lorene',
+      characterHandle: '@Lorene_01',
+      sceneHandles: ['@Flores_Kitchen_01'],
+      isDrawingOrHandInsert: true,
+      settleBeat0to2s: 'Hands clutch the Snoopy plush straps.',
+      coreActionBeat2to13s: 'Fingers tighten around the worn aviator goggles.',
+      landingHold13to15s: 'Still hold.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+    });
+    expect(girlHandInsert.compiledFlowPrompt).toContain("12-year-old young female girl's small hands");
+
+    // C) Rule A — 0-person empty / V.O. shot strips ALL visible character / lips / mouths words
+    const emptyVoShot = compileFlowShotPrompt({
+      shotId: 'TEST_EMPTY_VO',
+      sceneNumber: 1,
+      shotNumber: 8,
+      title: 'Empty Nightstand & Wall A/C',
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Close-Up',
+      compositionLabel: 'Still Life',
+      characterHandle: null,
+      sceneHandles: ['@Flores_Bedroom_01'],
+      settleBeat0to2s: 'Unplugged wall air conditioner hums silently beside framed portrait.',
+      coreActionBeat2to13s: 'Any visible character keeps lips relaxed and closed while dust motes drift.',
+      landingHold13to15s: 'Still architectural composition.',
+      speechMode: 'offscreen_voiceover',
+      closedMouthOnVoiceover: true,
+      voiceoverEditorialLine: 'That summer nobody plugged the wall unit back in.',
+    });
+    expect(emptyVoShot.compiledFlowPrompt).toContain(
+      'POPULATION LOCK: Strictly ZERO people in frame — completely uninhabited space',
+    );
+    expect(emptyVoShot.compiledFlowPrompt).toContain(
+      'Completely unpopulated frame with zero human presence onscreen',
+    );
+    expect(
+      /\b(?:visible\s+character|lips|mouths?|SILENT\s+LIPS\s+IN\s+FLOW)\b/i.test(
+        emptyVoShot.compiledFlowPrompt,
+      ),
+    ).toBe(false);
+
+    // D) Rule B — Cat hallway shot reacting to Irene (O.S.) must strip off-screen human @Irene_01 plate
+    const catHallwayShot = compileFlowShotPrompt({
+      shotId: 'TEST_CAT_OS',
+      sceneNumber: 1,
+      shotNumber: 13,
+      title: 'Calico Cat Reacts to Irene O.S.',
+      slugline: 'INT. FLORES HALLWAY - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium',
+      compositionLabel: 'Single',
+      characterKey: 'irene',
+      characterHandle: '@Irene_Flores_01',
+      sceneHandles: ['@Flores_Hallway_01', '@Flores_Cat_01'],
+      settleBeat0to2s: 'Calico housecat sits alert on the oak floorboards.',
+      coreActionBeat2to13s: 'Calico housecat ears swivel toward Irene calling off-screen from the kitchen.',
+      landingHold13to15s: 'Cat trots briskly down the hallway.',
+      speechMode: 'offscreen_os',
+      speakerDisplayName: 'Irene Flores',
+      spokenDialogue: 'Freddie, come down to breakfast!',
+      dialogueTone: 'warm calling',
+      closedMouthOnVoiceover: true,
+    });
+    expect(catHallwayShot.compiledFlowPrompt).not.toContain('@Irene_Flores_01');
+    expect(catHallwayShot.compiledFlowPrompt).toContain('@Flores_Cat_01');
+    expect(catHallwayShot.compiledFlowPrompt).toContain(
+      'POPULATION LOCK: Strictly ZERO humans and ONE calico housecat (@Flores_Cat_01) only in frame',
+    );
+    expect(
+      /\b(?:visible\s+character|lips|mouths?)\b/i.test(catHallwayShot.compiledFlowPrompt),
+    ).toBe(false);
+  });
 });
+

@@ -1275,12 +1275,14 @@ export function buildPureAudioLineForShot(params: {
   speakerWithOptionalHandle?: string;
   quoteFreeSpokenWords?: string;
   voFlowMode?: 'nle_track' | 'scratch_flow';
+  hasVisibleHumans?: boolean;
 }): string {
   const words = (params.quoteFreeSpokenWords ?? '')
     .replace(/["“”'‘’«»`]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   const speaker = (params.speakerWithOptionalHandle ?? 'CHARACTER').trim();
+  const hasVisibleHumans = params.hasVisibleHumans !== false;
 
   if (params.deliveryType === 'onscreen' && words.length > 0) {
     return `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speaker} says: ${words}, no background music.`;
@@ -1292,7 +1294,10 @@ export function buildPureAudioLineForShot(params: {
     words.length > 0
   ) {
     const narratorNoHandle = speaker.replace(/@[A-Za-z0-9_]+/g, '').replace(/\s+/g, ' ').trim() || 'NARRATOR';
-    return `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen off-camera narrator ${narratorNoHandle} says steadily: ${words}, while onscreen character keeps silent closed lips, no background music.`;
+    const onscreenClause = hasVisibleHumans
+      ? ', while onscreen character keeps silent closed lips'
+      : ' over a completely unpopulated frame with zero human presence onscreen';
+    return `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen off-camera narrator ${narratorNoHandle} says steadily: ${words}${onscreenClause}, no background music.`;
   }
 
   let guideSuffix = '';
@@ -1304,11 +1309,15 @@ export function buildPureAudioLineForShot(params: {
     guideSuffix = ` NLE O.S. DIALOGUE TRACK — ${cleanSpeaker} (O.S.): ${words}`;
   }
 
+  if (!hasVisibleHumans) {
+    return `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.${guideSuffix}`;
+  }
+
   return `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.${guideSuffix}`;
 }
 
 /**
- * Compiles an 8/8 `renderSafetyAuditor`-compliant `Locked Frame-0` Google Flow video prompt:
+ * Compiles a `renderSafetyAuditor`-compliant `Locked Frame-0` Google Flow video prompt:
  * - `FRAMES_SINGLE_SHOT_LOCK`: Executes one single clean beat directly from `Image 1` (`StageRef.png`).
  * - `FRAMES_TWO_SHOT_TRANSITION_BRIDGE`: Composes `Image 1` (Departure Shot `StageRef.png`) -> `Image 2`
  *   (Arrival Shot `StageRef.png`) continuously across `naturalThresholdPortalLabel`.
@@ -1323,6 +1332,10 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
   cameraMoveClause: string;
   singleBeatActionClause: string;
   involvesFreddie?: boolean;
+  hasVisibleHumans?: boolean;
+  populationLockClause?: string;
+  turnaroundAntiCloningClause?: string;
+  speakerGenderAgeTag?: string | null;
   deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent';
   speakerName?: string | null;
   quoteFreeSpokenWords?: string | null;
@@ -1340,25 +1353,33 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
     useCanonicalBibleRegistry: false,
   });
 
+  const hasVisibleHumans = params.hasVisibleHumans !== false;
   const lensLabel = params.focalMm ? `${params.focalMm}mm cinema prime` : '35mm cinema prime';
   const freddieWatchGuard = params.involvesFreddie
     ? params.sceneNumber < 28
-      ? ' Freddie Flores has bare wrists (watchless, no wristwatch).'
-      : ' Freddie Flores wears his father Callen-delivered scratched silver wristwatch on his left wrist.'
+      ? ' 17-year-old teenage male boy Freddie Flores has bare wrists (watchless, no wristwatch).'
+      : ' 17-year-old teenage male boy Freddie Flores wears his father Callen-delivered scratched silver wristwatch on his left wrist.'
     : '';
 
   const handles = (params.voiceLockedHandles ?? []).slice(0, 2);
   const primaryHandle = handles[0] ?? null;
   const speakerDisplay = (params.speakerName ?? 'CHARACTER').trim();
+  const speakerPrefix = params.speakerGenderAgeTag ? `${params.speakerGenderAgeTag} ` : '';
   const speakerWithHandle =
     params.deliveryType === 'onscreen' && primaryHandle
-      ? `${speakerDisplay} (${primaryHandle})`
-      : speakerDisplay;
+      ? `${speakerPrefix}${speakerDisplay} (${primaryHandle})`
+      : `${speakerPrefix}${speakerDisplay}`;
 
   const silentMouthClause =
     params.deliveryType !== 'onscreen'
-      ? ' Onscreen characters maintain natural closed-lip repose with silent closed mouths.'
+      ? hasVisibleHumans
+        ? ' Onscreen characters maintain natural closed-lip repose with silent closed mouths.'
+        : ' Completely unpopulated frame with zero human presence onscreen.'
       : '';
+  const popLockSuffix = params.populationLockClause ? ` ${params.populationLockClause}` : '';
+  const turnaroundSuffix = params.turnaroundAntiCloningClause
+    ? ` ${params.turnaroundAntiCloningClause}`
+    : '';
 
   const cleanCamera = params.cameraMoveClause
     .replace(/\b(?:keyframe|armature|gizmo|raycast|mesh|quaternion|bezier|f-curve|viewport|bounding\s+box|frustum|euler)\b/gi, 'frame')
@@ -1369,14 +1390,15 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
 
   const visualHeader =
     modeCheck.flowInputMode === 'FRAMES_TWO_SHOT_TRANSITION_BRIDGE' && modeCheck.validatedBridge
-      ? `Image 1 (${modeCheck.validatedBridge.departureShotId}) controls opening departure composition; Image 2 (${modeCheck.validatedBridge.arrivalShotId}) controls final arrival composition across ${modeCheck.validatedBridge.naturalThresholdPortalLabel}. Compose these two separate shots into one coherent continuous transition sequence over ${params.durationSeconds}s at 24fps on a ${lensLabel}: ${modeCheck.validatedBridge.departureActionBeat} ${modeCheck.validatedBridge.arrivalActionBeat} Camera: ${cleanCamera}.${freddieWatchGuard}${silentMouthClause} Maintain cel-shaded 2D hand-painted anime linework and painted background fidelity from the approved frames.`
-      : `Image 1 (${params.shotId}) controls opening composition; execute this single clean performance beat directly from the approved painted frame over ${params.durationSeconds}s at 24fps on a ${lensLabel}: ${cleanAction} Camera: ${cleanCamera}.${freddieWatchGuard}${silentMouthClause} Maintain cel-shaded 2D hand-painted anime linework and exact room lighting continuity from Image 1.`;
+      ? `Image 1 (${modeCheck.validatedBridge.departureShotId}) controls opening departure composition; Image 2 (${modeCheck.validatedBridge.arrivalShotId}) controls final arrival composition across ${modeCheck.validatedBridge.naturalThresholdPortalLabel}. Compose these two separate shots into one coherent continuous transition sequence over ${params.durationSeconds}s at 24fps on a ${lensLabel}: ${modeCheck.validatedBridge.departureActionBeat} ${modeCheck.validatedBridge.arrivalActionBeat} Camera: ${cleanCamera}.${freddieWatchGuard}${silentMouthClause}${popLockSuffix}${turnaroundSuffix} Maintain cel-shaded 2D hand-painted anime linework and painted background fidelity from the approved frames.`
+      : `Image 1 (${params.shotId}) controls opening composition; execute this single clean performance beat directly from the approved painted frame over ${params.durationSeconds}s at 24fps on a ${lensLabel}: ${cleanAction} Camera: ${cleanCamera}.${freddieWatchGuard}${silentMouthClause}${popLockSuffix}${turnaroundSuffix} Maintain cel-shaded 2D hand-painted anime linework and exact room lighting continuity from Image 1.`;
 
   const pureAudioLine = buildPureAudioLineForShot({
     deliveryType: params.deliveryType,
     speakerWithOptionalHandle: speakerWithHandle,
     quoteFreeSpokenWords: params.quoteFreeSpokenWords ?? '',
     voFlowMode: params.voFlowMode,
+    hasVisibleHumans,
   });
 
   const compiledPrompt = `${visualHeader}\n${pureAudioLine}`;

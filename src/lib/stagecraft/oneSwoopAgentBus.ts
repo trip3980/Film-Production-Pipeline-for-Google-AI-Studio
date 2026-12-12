@@ -29,6 +29,18 @@ import {
   type SceneRenderSafetyAudit,
   auditCompiledSceneRenderSafety,
 } from '../../services/renderSafetyAuditor';
+import {
+  EXPLICIT_GENDER_AGE_TOKEN_REGEX,
+  POPULATION_LOCK_REGEX,
+  TURNAROUND_ANTI_CLONING_REGEX,
+  ZERO_PERSON_FORBIDDEN_LIP_MOUTH_REGEX,
+  buildPopulationLockClause,
+  buildTurnaroundAntiCloningClause,
+  isPetCharacter,
+  resolveShotVisiblePopulation,
+  rewriteBareHandInsertMentions,
+  stripZeroPersonLipAndVisibleCharPhrases,
+} from '../characterIdentityRegistry';
 import type { ManualSlotPlateLink, ProjectPack } from '../../types/projectPack';
 import {
   buildEnvironmentLineageGraph,
@@ -308,11 +320,79 @@ export function autoHealProjectContinuityAndStage(
     }
   }
 
-  // 4. Scrub any custom prompt overrides of forbidden music/SFX/foley lexicon & 3D Blender jargon leaks
+  // 4. Scrub any custom prompt overrides of forbidden music/SFX/foley lexicon, 3D Blender jargon leaks,
+  // and enforce Anti-Ghost Rules A-D + explicit gender/age tags + POPULATION LOCK.
   const healedCustomPromptShotIds: string[] = [];
   const nextCustomFlowPrompts: Record<string, string> = {
     ...(project.customFlowPromptByShotId ?? {}),
   };
+  const nextManualSlotLinksByShotId: Record<string, Partial<Record<1 | 2 | 3, ManualSlotPlateLink>>> = {
+    ...(project.shotManualSlotLinksByShotId ?? {}),
+  };
+
+  // Pre-compile referenced custom-override scenes once so the auto-healer knows each shot's exact visible population
+  const sceneNumbersNeedingHeal = new Set<number>();
+  for (const shotId of [
+    ...Object.keys(nextCustomFlowPrompts),
+    ...Object.keys(nextManualSlotLinksByShotId),
+  ]) {
+    const m = /^SC(\d+)_/i.exec(shotId);
+    if (m) sceneNumbersNeedingHeal.add(Number.parseInt(m[1], 10));
+  }
+  const baselineShotsById = new Map<
+    string,
+    ReturnType<typeof compileProjectSceneFlowPackage>['shots'][number]
+  >();
+  for (const scNum of sceneNumbersNeedingHeal) {
+    if (!project.scenes.some((s) => s.sceneNumber === scNum)) continue;
+    const basePkg = compileProjectSceneFlowPackage(
+      { ...project, customFlowPromptByShotId: {}, shotManualSlotLinksByShotId: {} },
+      scNum,
+      { flowMode },
+    );
+    for (const sh of basePkg.shots) {
+      baselineShotsById.set(sh.shotId, sh);
+    }
+  }
+
+  // Rule B auto-heal: Strip off-screen human @Character manual slot links attached to 0-person / cat-only shots
+  for (const [shotId, manualSlots] of Object.entries(nextManualSlotLinksByShotId)) {
+    const baseShot = baselineShotsById.get(shotId);
+    if (!baseShot || !manualSlots) continue;
+    const basePop = resolveShotVisiblePopulation({
+      title: baseShot.title,
+      shotScaleLabel: baseShot.shotScaleLabel,
+      compositionLabel: baseShot.compositionLabel,
+      actionText: baseShot.slots.actionLine,
+      boundSlots: baseShot.flowReferenceSlots,
+      characterHandle: baseShot.characterIngredient?.handle ?? null,
+      characterLabel: baseShot.characterIngredient?.label ?? null,
+      characterKey: baseShot.characterIngredient?.characterKey ?? null,
+    });
+    if (basePop.visibleHumanCount === 0) {
+      let cleanedManual: Partial<Record<1 | 2 | 3, ManualSlotPlateLink>> | null = null;
+      for (const slotKey of [1, 2, 3] as const) {
+        const entry = manualSlots[slotKey];
+        if (!entry) continue;
+        const looksLikeHumanChar =
+          slotKey === 2 &&
+          !entry.isVehicleOrCabinSubject &&
+          !isPetCharacter({ handle: entry.handle, label: entry.label }) &&
+          !/^@(?:Flores|Santa|Valverde|Grober|Harbour|NYC|Scene|Prop|Portrait|Charcoal|Aviator|Kraft|Yellow|Cadillac|Cutlass|Jaguar)/i.test(
+            entry.handle,
+          );
+        if (looksLikeHumanChar) {
+          if (!cleanedManual) cleanedManual = { ...manualSlots };
+          delete cleanedManual[slotKey];
+        }
+      }
+      if (cleanedManual) {
+        nextManualSlotLinksByShotId[shotId] = cleanedManual;
+        healedCustomPromptShotIds.push(shotId);
+      }
+    }
+  }
+
   for (const [shotId, rawCustom] of Object.entries(nextCustomFlowPrompts)) {
     if (!rawCustom || !rawCustom.trim()) continue;
     let healed = stripForbiddenAudioMusicAndSfxLexicon(rawCustom);
@@ -330,13 +410,92 @@ export function autoHealProjectContinuityAndStage(
         '',
       );
     }
+
+    const baseShot = baselineShotsById.get(shotId);
+    const shotPop = baseShot
+      ? resolveShotVisiblePopulation({
+          title: baseShot.title,
+          shotScaleLabel: baseShot.shotScaleLabel,
+          compositionLabel: baseShot.compositionLabel,
+          actionText: baseShot.slots.actionLine,
+          boundSlots: baseShot.flowReferenceSlots,
+          characterHandle: baseShot.characterIngredient?.handle ?? null,
+          characterLabel: baseShot.characterIngredient?.label ?? null,
+          characterKey: baseShot.characterIngredient?.characterKey ?? null,
+        })
+      : null;
+
+    // Rule A auto-heal: strip "visible character" / "lips" / "mouths" on 0-person custom overrides
+    if (shotPop && shotPop.visibleHumanCount === 0) {
+      if (ZERO_PERSON_FORBIDDEN_LIP_MOUTH_REGEX.test(healed)) {
+        healed = healed
+          .split('\n')
+          .map((line) => {
+            if (/^AUDIO:/i.test(line)) {
+              const guideMatch = /\s+(NLE\s+(?:V\.O\.|O\.S\.)\s+(?:GUIDE|DIALOGUE)\s+TRACK\s*—.*)$/i.exec(line);
+              const guide = guideMatch ? ` ${guideMatch[1]}` : '';
+              return `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.${guide}`;
+            }
+            return stripZeroPersonLipAndVisibleCharPhrases(line);
+          })
+          .join('\n');
+      }
+    } else if (shotPop && shotPop.visibleHumanCount >= 1) {
+      // Explicit gender/age lock auto-heal on populated or hand-insert custom overrides
+      if (shotPop.isHandOnlyInsert && shotPop.handOwner) {
+        healed = rewriteBareHandInsertMentions(
+          healed,
+          shotPop.handOwner.profile.handAnatomyTag,
+          shotPop.handOwner.displayName,
+        );
+      }
+      if (!EXPLICIT_GENDER_AGE_TOKEN_REGEX.test(healed)) {
+        const primaryHuman = shotPop.visibleHumans[0];
+        if (primaryHuman) {
+          const identityCue = shotPop.isHandOnlyInsert
+            ? primaryHuman.profile.handAnatomyTag
+            : `${primaryHuman.profile.genderAgeTag} ${primaryHuman.displayName}`;
+          healed = `${healed.trim()} Subject identity: ${identityCue}.`;
+        }
+      }
+    }
+
+    // Rule C & Rule D auto-heal: inject missing POPULATION LOCK & turnaround anti-cloning guard
+    const requiredPopLock = shotPop
+      ? buildPopulationLockClause(shotPop)
+      : 'POPULATION LOCK: Strictly match approved onscreen character occupancy with zero extra background people or ghost silhouettes.';
+    const requiredTurnaroundGuard = shotPop
+      ? buildTurnaroundAntiCloningClause(shotPop.attachedHumanTurnaroundHandles)
+      : '';
+    if (!POPULATION_LOCK_REGEX.test(healed)) {
+      if (/^STYLE\s*&\s*CONTINUITY\s+LOCK:/im.test(healed)) {
+        healed = healed.replace(
+          /^(STYLE\s*&\s*CONTINUITY\s+LOCK:.*)$/im,
+          `$1 ${requiredPopLock}${requiredTurnaroundGuard ? ` ${requiredTurnaroundGuard}` : ''}`,
+        );
+      } else {
+        healed = `${healed.trim()} ${requiredPopLock}${requiredTurnaroundGuard ? ` ${requiredTurnaroundGuard}` : ''}`;
+      }
+    } else if (requiredTurnaroundGuard && !TURNAROUND_ANTI_CLONING_REGEX.test(healed)) {
+      healed = healed.replace(
+        /^(STYLE\s*&\s*CONTINUITY\s+LOCK:.*)$/im,
+        `$1 ${requiredTurnaroundGuard}`,
+      );
+    }
+
     // Ensure every custom prompt override includes a compliant Hard Rule 1 AUDIO: line
     if (!/\bAUDIO:\s*/i.test(healed)) {
-      healed = `${healed.trim()}\nAUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, zero music.`;
+      const defaultAudio =
+        shotPop && shotPop.visibleHumanCount === 0
+          ? 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, zero music.'
+          : 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, zero music.';
+      healed = `${healed.trim()}\n${defaultAudio}`;
     }
     if (healed !== rawCustom) {
       nextCustomFlowPrompts[shotId] = healed.trim();
-      healedCustomPromptShotIds.push(shotId);
+      if (!healedCustomPromptShotIds.includes(shotId)) {
+        healedCustomPromptShotIds.push(shotId);
+      }
     }
   }
 
@@ -353,6 +512,7 @@ export function autoHealProjectContinuityAndStage(
     stageLocationsByKey: nextLocationsByKey,
     twoShotTransitionBridgesByShotId: nextBridges,
     customFlowPromptByShotId: nextCustomFlowPrompts,
+    shotManualSlotLinksByShotId: nextManualSlotLinksByShotId,
   };
 
   for (const scene of project.scenes) {

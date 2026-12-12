@@ -13,6 +13,15 @@ import {
   yieldToIdleSlice,
 } from './dualPromptCompiler';
 import { auditPureVideoAndDryDialogueDiscipline } from '../lib/stagecraft/craftStageProductionEngine';
+import {
+  BARE_UNTAGGED_HAND_INSERT_REGEX,
+  EXPLICIT_GENDER_AGE_TOKEN_REGEX,
+  POPULATION_LOCK_REGEX,
+  TURNAROUND_ANTI_CLONING_REGEX,
+  ZERO_PERSON_FORBIDDEN_LIP_MOUTH_REGEX,
+  isPetCharacter,
+  resolveShotVisiblePopulation,
+} from '../lib/characterIdentityRegistry';
 
 export type RenderSafetyRuleId =
   | 'ZERO_QUOTES_IN_AUDIO'
@@ -22,7 +31,10 @@ export type RenderSafetyRuleId =
   | 'FREDDIE_WATCH_CHRONOLOGY'
   | 'EXACT_24FPS_FRAME_MATCH'
   | 'STRICT_2D_3D_LEXICON_SEPARATION'
-  | 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY';
+  | 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY'
+  | 'EXPLICIT_GENDER_AGE_IDENTITY'
+  | 'ANTI_GHOST_ZERO_PERSON_HYGIENE'
+  | 'EXACT_POPULATION_LOCK';
 
 export interface RenderSafetyRuleStatus {
   ruleId: RenderSafetyRuleId;
@@ -80,6 +92,12 @@ const RULE_LABELS: Record<RenderSafetyRuleId, string> = {
   STRICT_2D_3D_LEXICON_SEPARATION: 'Strict 2D Flow vs 3D Blender lexicon isolation',
   PURE_VIDEO_AND_DRY_DIALOGUE_ONLY:
     'Pure video & dry dialogue only (0 music/SFX/foley + valid 2-shot bridge)',
+  EXPLICIT_GENDER_AGE_IDENTITY:
+    'Explicit gender & age-bracket lock (male/female/boy/girl/man/woman + hand inserts)',
+  ANTI_GHOST_ZERO_PERSON_HYGIENE:
+    'Zero-person lip/mouth hygiene & no off-screen (O.S.)/(V.O.) @Character plates',
+  EXACT_POPULATION_LOCK:
+    'Exact POPULATION LOCK headcount & turnaround anti-cloning guard',
 };
 
 const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
@@ -91,6 +109,9 @@ const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
   'EXACT_24FPS_FRAME_MATCH',
   'STRICT_2D_3D_LEXICON_SEPARATION',
   'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY',
+  'EXPLICIT_GENDER_AGE_IDENTITY',
+  'ANTI_GHOST_ZERO_PERSON_HYGIENE',
+  'EXACT_POPULATION_LOCK',
 ];
 
 const LIP_CONFLICT_IN_SILENT_REGEX =
@@ -133,6 +154,9 @@ export function auditCompiledSceneRenderSafety(
     EXACT_24FPS_FRAME_MATCH: 0,
     STRICT_2D_3D_LEXICON_SEPARATION: 0,
     PURE_VIDEO_AND_DRY_DIALOGUE_ONLY: 0,
+    EXPLICIT_GENDER_AGE_IDENTITY: 0,
+    ANTI_GHOST_ZERO_PERSON_HYGIENE: 0,
+    EXACT_POPULATION_LOCK: 0,
   };
 
   const isGoldStandard = options?.isGoldStandard ?? true;
@@ -313,6 +337,103 @@ export function auditCompiledSceneRenderSafety(
       }
     }
 
+    // Strip editorial NLE V.O./O.S. guide track text when auditing visual/Flow prose
+    const flowWithoutNleGuide = flowText.replace(
+      /\s*NLE\s+(?:V\.O\.|O\.S\.)\s+(?:GUIDE|DIALOGUE)\s+TRACK\s*—[^\n]*/gi,
+      '',
+    );
+    const actionLine = /^ACTION\b.*$/m.exec(flowWithoutNleGuide)?.[0] ?? '';
+
+    const shotPopulation = resolveShotVisiblePopulation({
+      title: shot.title,
+      shotScaleLabel: shot.shotScaleLabel,
+      compositionLabel: shot.compositionLabel,
+      actionText: actionLine || shot.slots?.actionLine || '',
+      hasSpokenOnscreen: shot.deliveryType === 'onscreen' && Boolean(shot.sanitizedSpokenDialogue),
+      boundSlots: shot.flowReferenceSlots,
+      characterHandle: shot.characterIngredient?.handle ?? null,
+      characterLabel: shot.characterIngredient?.label ?? null,
+      characterKey: shot.characterIngredient?.characterKey ?? null,
+    });
+
+    // 9. ANTI_GHOST_ZERO_PERSON_HYGIENE (Rules A & B)
+    if (shotPopulation.visibleHumanCount === 0) {
+      if (ZERO_PERSON_FORBIDDEN_LIP_MOUTH_REGEX.test(flowWithoutNleGuide)) {
+        addViolation(
+          'ANTI_GHOST_ZERO_PERSON_HYGIENE',
+          'blocker',
+          `${shot.shotId}: 0-person shot mentions "visible character", "lips", or "mouths" which can spawn ghost figures in Google Flow.`,
+        );
+      }
+      const leakedOffscreenHuman = shot.flowReferenceSlots.find(
+        (s) =>
+          (s.slotRole === 'character_primary_master' ||
+            s.slotRole === 'character_secondary_master') &&
+          !isPetCharacter({ handle: s.handle, label: s.label }),
+      );
+      if (leakedOffscreenHuman) {
+        addViolation(
+          'ANTI_GHOST_ZERO_PERSON_HYGIENE',
+          'blocker',
+          `${shot.shotId}: 0-person shot erroneously attaches off-screen human @Character plate ${leakedOffscreenHuman.handle}.`,
+        );
+      }
+    } else if (
+      (shot.deliveryType === 'offscreen_os' || shot.deliveryType === 'voiceover_vo') &&
+      shot.flowReferenceSlots.some((s) => isPetCharacter({ handle: s.handle, label: s.label })) &&
+      shot.flowReferenceSlots.some(
+        (s) =>
+          (s.slotRole === 'character_primary_master' ||
+            s.slotRole === 'character_secondary_master') &&
+          !isPetCharacter({ handle: s.handle, label: s.label }),
+      )
+    ) {
+      addViolation(
+        'ANTI_GHOST_ZERO_PERSON_HYGIENE',
+        'blocker',
+        `${shot.shotId}: Pet-only shot reacting to off-screen (O.S.)/(V.O.) voice erroneously attaches a human @Character plate.`,
+      );
+    }
+
+    // 10. EXPLICIT_GENDER_AGE_IDENTITY
+    if (shotPopulation.visibleHumanCount >= 1) {
+      if (!EXPLICIT_GENDER_AGE_TOKEN_REGEX.test(flowWithoutNleGuide)) {
+        addViolation(
+          'EXPLICIT_GENDER_AGE_IDENTITY',
+          'blocker',
+          `${shot.shotId}: Populated or hand-insert shot is missing an explicit gender/age-bracket descriptor (male/female/boy/girl/man/woman).`,
+        );
+      } else if (
+        shotPopulation.isHandOnlyInsert &&
+        BARE_UNTAGGED_HAND_INSERT_REGEX.test(actionLine) &&
+        !EXPLICIT_GENDER_AGE_TOKEN_REGEX.test(actionLine)
+      ) {
+        addViolation(
+          'EXPLICIT_GENDER_AGE_IDENTITY',
+          'blocker',
+          `${shot.shotId}: Tactile hand-insert shot uses bare "Fingers"/"Hands"/"Thumb" without explicit male/female/boy/girl/man/woman anatomy tag.`,
+        );
+      }
+    }
+
+    // 11. EXACT_POPULATION_LOCK (Rules C & D)
+    if (!POPULATION_LOCK_REGEX.test(flowWithoutNleGuide)) {
+      addViolation(
+        'EXACT_POPULATION_LOCK',
+        'blocker',
+        `${shot.shotId}: Shot is missing its mandatory POPULATION LOCK exact human headcount clause.`,
+      );
+    } else if (
+      shotPopulation.attachedHumanTurnaroundHandles.length > 0 &&
+      !TURNAROUND_ANTI_CLONING_REGEX.test(flowWithoutNleGuide)
+    ) {
+      addViolation(
+        'EXACT_POPULATION_LOCK',
+        'blocker',
+        `${shot.shotId}: Human turnaround reference plate attached without Rule D single-character anti-cloning guard.`,
+      );
+    }
+
     if (!shotHasViolation) {
       safeShots += 1;
     }
@@ -378,6 +499,9 @@ export async function runProjectStressTestAuditAsync(
     EXACT_24FPS_FRAME_MATCH: 0,
     STRICT_2D_3D_LEXICON_SEPARATION: 0,
     PURE_VIDEO_AND_DRY_DIALOGUE_ONLY: 0,
+    EXPLICIT_GENDER_AGE_IDENTITY: 0,
+    ANTI_GHOST_ZERO_PERSON_HYGIENE: 0,
+    EXACT_POPULATION_LOCK: 0,
   };
 
   for (let i = 0; i < totalScenesCount; i += chunkSize) {

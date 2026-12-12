@@ -11,6 +11,7 @@ import {
   saveDirectorOverridesToStorage,
   splitDirectorShotBeat,
 } from './directorOverrides';
+import { isPetCharacter } from './characterIdentityRegistry';
 import {
   ALL_12_FILM_LANGUAGE_TRIGGER_IDS,
   buildAll135PhysicalSceneStates,
@@ -386,6 +387,23 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
         expect(shot.inFrame24).toBeGreaterThanOrEqual(6);
         expect(shot.outFrame24).toBeLessThanOrEqual(354);
         expect(shot.outFrame24).toBeGreaterThan(shot.inFrame24);
+
+        // Gate 3b: Explicit Gender & Age-Bracket Lock + 4 Anti-Ghost Rules across ALL ~1,914 shots
+        const compiled = shot.compiledFlowPrompt;
+        expect(compiled).toContain('POPULATION LOCK:');
+        const isZeroPerson = /POPULATION LOCK:\s*Strictly ZERO/i.test(compiled);
+        if (isZeroPerson) {
+          expect(
+            /\b(?:visible\s+character|lips|mouths?|SILENT\s+LIPS\s+IN\s+FLOW)\b/i.test(compiled),
+          ).toBe(false);
+        } else {
+          expect(/\b(?:male|female|boy|girl|man|woman)\b/i.test(compiled)).toBe(true);
+          if (shot.characterIngredient && !isPetCharacter(shot.characterIngredient)) {
+            expect(compiled).toContain(
+              'strictly for single-character identity and outfit reference',
+            );
+          }
+        }
       }
     }
     expect(checkedShots).toBeGreaterThanOrEqual(1800);
@@ -397,6 +415,54 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       'VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME)',
     );
     expect(/["'“”‘’{}\[\]`]/.test(veoPkg.shots[0].veoExtend7sPrompt!)).toBe(false);
+
+    // Spot-check SC001 populated Freddie + SC001_SH13 calico cat reacting to Irene O.S.
+    expect(veoPkg.shots[0].compiledFlowPrompt).toContain('17-year-old teenage male boy');
+    expect(veoPkg.shots[0].compiledFlowPrompt).toContain('POPULATION LOCK:');
+    expect(veoPkg.shots[0].compiledFlowPrompt).toContain(
+      'strictly for single-character identity and outfit reference',
+    );
+    const sc001CatShot = veoPkg.shots.find((s) => s.shotId === 'SC001_SH13')!;
+    expect(sc001CatShot).toBeDefined();
+    expect(sc001CatShot.characterIngredient?.handle).toBe('@Flores_Cat_01');
+    expect(sc001CatShot.compiledFlowPrompt).not.toMatch(/@Irene_/i);
+    expect(sc001CatShot.compiledFlowPrompt).toContain(
+      'POPULATION LOCK: Strictly ZERO humans and ONE calico housecat (@Flores_Cat_01) only',
+    );
+    expect(
+      /\b(?:visible\s+character|lips|mouths?)\b/i.test(sc001CatShot.compiledFlowPrompt),
+    ).toBe(false);
+
+    // Regression checks for adversarial edge cases across the 135-scene corpus
+    const sc050ZeroShot = compileSceneFlowPackage(50).shots.find((s) => s.shotId === 'SC050_SH07')!;
+    expect(sc050ZeroShot.compiledFlowPrompt).toContain('POPULATION LOCK: Strictly ZERO');
+    expect(sc050ZeroShot.compiledFlowPrompt).not.toMatch(/Freddie (?:wears|maintains|has)/i);
+    expect(sc050ZeroShot.flowPrompt).not.toMatch(/Freddie (?:wears|maintains|has)/i);
+
+    const sc024OpenShot = compileSceneFlowPackage(24).shots[0];
+    expect(sc024OpenShot.flowPrompt).not.toContain("adult female woman Aunt Tilda's Courtyard");
+    expect(sc024OpenShot.compiledFlowPrompt).not.toContain(
+      "adult female woman Aunt Tilda's Courtyard",
+    );
+
+    const sc110HandVerbShot = compileSceneFlowPackage(110).shots.find(
+      (s) => s.shotId === 'SC110_SH05',
+    )!;
+    expect(sc110HandVerbShot.flowPrompt).toContain('hands over Grober');
+
+    const sc133ArthurShot = compileSceneFlowPackage(133).shots.find(
+      (s) => s.shotId === 'SC133_SH02',
+    )!;
+    expect(sc133ArthurShot.flowPrompt).toContain('adult male man @Arthur_Simpson_01');
+    expect(sc133ArthurShot.flowPrompt).not.toContain(
+      'adult male man and adult female woman @Arthur_Simpson_01',
+    );
+    expect(sc133ArthurShot.flowPrompt).toContain('hands Natalie a leather portfolio case');
+
+    const sc122HoldShot = compileSceneFlowPackage(122).shots.find(
+      (s) => s.shotId === 'SC122_SH06',
+    )!;
+    expect(sc122HoldShot.flowPrompt).not.toMatch(/From 13\.0s to 15\.0s:\s+Fingers\b/);
 
     // Markdown & JSON exporters
     const md = exportSceneFlowMarkdown(veoPkg);

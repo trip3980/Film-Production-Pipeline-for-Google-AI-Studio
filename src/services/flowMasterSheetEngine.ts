@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { releaseCanvasMemory } from '../lib/pdfIngredientSlicer';
+import {
+  isPetCharacter,
+  resolveCharacterGenderAgeProfile,
+} from '../lib/characterIdentityRegistry';
 import type { FlowIngredientSpec } from '../lib/sceneAutoResolver';
 import type {
   FlowMasterSheetRecord,
@@ -375,6 +379,7 @@ export function describeMasterSlotAngleCue(params: {
   shotScaleLabel: string;
   isPropsGroup?: boolean;
   propItemLabel?: string;
+  isPet?: boolean;
 }): string {
   const isNight = params.lightingClock === 'NIGHT';
   const clockWord = isNight ? 'night' : params.lightingClock === 'DUSK' ? 'dusk' : 'day';
@@ -383,6 +388,9 @@ export function describeMasterSlotAngleCue(params: {
     params.slotRole === 'character_primary_master' ||
     params.slotRole === 'character_secondary_master'
   ) {
+    if (params.isPet) {
+      return 'sample calico housecat feline anatomy and coat-pattern reference view';
+    }
     switch (params.effectiveAngle) {
       case 'arm_hand_wrist_detail':
         return 'sample right-column 8-pose full-arm, sleeve, and wrist/hand continuity study';
@@ -859,6 +867,11 @@ export function resolveShotFlowReferenceSlots(params: {
         lightingClock: 'OUTFIT',
         isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
+        isPet: isPetCharacter({
+          characterKey: params.primaryCharacter.characterKey,
+          handle: params.primaryCharacter.handle,
+          label: params.primaryCharacter.label,
+        }),
       }),
       isVehicleOrCabinSubject: false,
     };
@@ -1011,6 +1024,11 @@ export function resolveShotFlowReferenceSlots(params: {
         lightingClock: 'OUTFIT',
         isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
+        isPet: isPetCharacter({
+          characterKey: params.secondaryCharacter.characterKey,
+          handle: params.secondaryCharacter.handle,
+          label: params.secondaryCharacter.label,
+        }),
       }),
       isVehicleOrCabinSubject: false,
     };
@@ -1189,11 +1207,18 @@ export function buildMasterSheetViewSelectionClause(
   if (slots.length === 0) return '';
   const capped = slots.slice(0, 3);
   const masterFiles = capped.map((s) => s.masterFilename).join(', ');
-  const items = capped.map((slot) =>
-    compact
-      ? `${slot.slotNumber}) ${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`
-      : `Slot ${slot.slotNumber} ${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`,
-  );
+  const items = capped.map((slot) => {
+    const isHumanCharSlot =
+      (slot.slotRole === 'character_primary_master' ||
+        slot.slotRole === 'character_secondary_master') &&
+      !isPetCharacter({ handle: slot.handle, label: slot.label });
+    const identityPrefix = isHumanCharSlot
+      ? `${resolveCharacterGenderAgeProfile({ handle: slot.handle, label: slot.label }).genderAgeTag} `
+      : '';
+    return compact
+      ? `${slot.slotNumber}) ${identityPrefix}${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`
+      : `Slot ${slot.slotNumber} ${identityPrefix}${slot.handle} (${slot.humanDisplayBadge} — ${slot.resolvedAngleCue})`;
+  });
   const windowCue = capped.find((s) => s.windowCompositingCue)?.windowCompositingCue;
   const suffix = windowCue ? ` ${windowCue}` : '';
   return `Attach Image Plates (${masterFiles}): 16:9 Pure-Artwork Masters — ${items.join(' · ')}.${suffix}`;

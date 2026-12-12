@@ -7,6 +7,17 @@ import {
 } from './movieBibleData';
 import { ShotScale, SpeechMode, VOICE_PROFILES } from './pipelineRules';
 import {
+  buildPopulationLockClause,
+  buildTurnaroundAntiCloningClause,
+  isPetCharacter,
+  prefixCharacterNamesWithGenderAge,
+  resolveCharacterGenderAgeProfile,
+  resolveShotVisiblePopulation,
+  rewriteBareHandInsertMentions,
+  stripOffscreenMentionClauses,
+  stripZeroPersonLipAndVisibleCharPhrases,
+} from './characterIdentityRegistry';
+import {
   type ChronologicalSceneRoadmap,
   type FlowIngredientSpec,
   resolveChronologicalSceneRoadmap,
@@ -334,6 +345,40 @@ function resolveCharacterIngredientForCut(
   roadmap: ChronologicalSceneRoadmap,
 ): FlowIngredientSpec | null {
   if (!cut.includeCharacterInFrame) {
+    return null;
+  }
+
+  // Rule B: Never attach an off-screen (O.S.) or (V.O.) human @Character plate to an empty/POV/cat-only shot
+  const isEmptyOrPovComp =
+    cut.composition === CompositionType.EMPTY_THRESHOLD_PILLOW ||
+    cut.composition === CompositionType.POV_EYELINE ||
+    cut.composition === CompositionType.DISTANT_LANDSCAPE;
+  const isCatCue =
+    cut.primarySpeakerId?.toLowerCase() === 'cat' ||
+    /\b(?:cat\s+walk|calico\s+cat|housecat|tabby)\b/i.test(
+      `${cut.title} ${cut.settleBeat0to2s} ${cut.coreActionBeat2to13s}`,
+    );
+  if (isCatCue) {
+    if (cut.characterHandleOverride) {
+      const overridePet = roadmap.characterIngredients.find(
+        (c) =>
+          c.handle === cut.characterHandleOverride &&
+          isPetCharacter({ characterKey: c.characterKey, handle: c.handle, label: c.label }),
+      );
+      if (overridePet) return overridePet;
+    }
+    const catIng = roadmap.characterIngredients.find((c) =>
+      isPetCharacter({ characterKey: c.characterKey, handle: c.handle, label: c.label }),
+    );
+    if (catIng) return catIng;
+  }
+  if (
+    isEmptyOrPovComp &&
+    !isCatCue &&
+    (cut.deliveryType === 'offscreen_os' ||
+      cut.deliveryType === 'voiceover_vo' ||
+      cut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER)
+  ) {
     return null;
   }
 
@@ -940,47 +985,150 @@ export function compileSceneFlowPackage(
       `CAMERA: Locked ${cut.lensMm} ${scaleLabelWithoutMm} (${compLabel}) ${cameraLockSpec.cameraStandClause}${chairFreeClause}${eyelineClause}${transitionClause}`,
     );
 
-    // 2. INGREDIENTS slot
+    // Pre-compute visible population for the 5-slot direct Flow prompt (Rules A, C, D + Gender/Age lock)
+    const isVoClosedMouth =
+      Boolean(cut.closedMouthOnVoiceover) || cut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
+    const deliveryType: DialogueDeliveryType =
+      cut.deliveryType ??
+      (isVoClosedMouth
+        ? 'voiceover_vo'
+        : cut.spokenLine?.trim()
+          ? 'onscreen'
+          : 'silent');
+    const shotDialogueLines: ShotDialogueLine[] = cut.dialogueLines ?? [];
+    const firstDialogueLine = shotDialogueLines[0];
+
+    let settleClean = sanitizeFlowNaturalProse(cut.settleBeat0to2s);
+    let coreClean = sanitizeFlowNaturalProse(cut.coreActionBeat2to13s);
+    let holdClean = sanitizeFlowNaturalProse(cut.landingHold13to15s);
+
+    const primaryRoadmapHuman =
+      roadmap.characterIngredients.find(
+        (c) => !isPetCharacter({ characterKey: c.characterKey, handle: c.handle, label: c.label }),
+      ) ?? null;
+
+    const rawSlotPopulation = resolveShotVisiblePopulation({
+      title: cut.title,
+      shotScaleLabel: scaleLabel,
+      compositionLabel: compLabel,
+      actionText: `${settleClean} ${coreClean} ${holdClean}`,
+      isDrawingOrHandInsert: Boolean(cut.isDrawingOrHandInsert),
+      hasSpokenOnscreen:
+        deliveryType === 'onscreen' &&
+        Boolean((firstDialogueLine?.text ?? cut.spokenLine ?? '').trim()),
+      characterHandle: characterIngredient?.handle ?? null,
+      characterLabel: characterIngredient?.label ?? null,
+      characterKey: characterIngredient?.characterKey ?? null,
+      fallbackHandOwner: primaryRoadmapHuman
+        ? {
+            handle: null,
+            label: primaryRoadmapHuman.label,
+            characterKey: primaryRoadmapHuman.characterKey,
+          }
+        : null,
+    });
+
+    // 2. INGREDIENTS slot (with explicit gender/age prefix on human characters)
     const primaryRoom = sceneIngredients[0];
     const secondaryProp = sceneIngredients[1] ?? null;
+    const charProfileForIng = characterIngredient
+      ? resolveCharacterGenderAgeProfile({
+          characterKey: characterIngredient.characterKey,
+          handle: characterIngredient.handle,
+          label: characterIngredient.label,
+        })
+      : null;
+    const charGenderPrefixForIng =
+      charProfileForIng && !charProfileForIng.isPet
+        ? `${charProfileForIng.genderAgeTag} `
+        : '';
     let ingredientsDesc: string;
     if (characterIngredient && secondaryProp) {
-      ingredientsDesc = `${characterIngredient.handle} (${characterIngredient.visualDescriptor}) staged inside ${primaryRoom.handle} (${primaryRoom.label}) with tactile prop ${secondaryProp.handle} (${secondaryProp.visualDescriptor}).`;
+      ingredientsDesc = `${charGenderPrefixForIng}${characterIngredient.handle} (${characterIngredient.visualDescriptor}) staged inside ${primaryRoom.handle} (${primaryRoom.label}) with tactile prop ${secondaryProp.handle} (${secondaryProp.visualDescriptor}).`;
     } else if (characterIngredient) {
-      ingredientsDesc = `${characterIngredient.handle} (${characterIngredient.visualDescriptor}) staged inside ${primaryRoom.handle} (${primaryRoom.label}).`;
+      ingredientsDesc = `${charGenderPrefixForIng}${characterIngredient.handle} (${characterIngredient.visualDescriptor}) staged inside ${primaryRoom.handle} (${primaryRoom.label}).`;
     } else if (secondaryProp) {
-      ingredientsDesc = `Zero human figures in frame; tactile close-up of ${secondaryProp.handle} (${secondaryProp.visualDescriptor}) anchored inside ${primaryRoom.handle} (${primaryRoom.label}).`;
+      ingredientsDesc = rawSlotPopulation.isHandOnlyInsert && rawSlotPopulation.handOwner
+        ? `Hand-insert close-up (${rawSlotPopulation.handOwner.profile.handAnatomyTag}) with tactile ${secondaryProp.handle} (${secondaryProp.visualDescriptor}) anchored inside ${primaryRoom.handle} (${primaryRoom.label}).`
+        : `Completely unpopulated frame with zero human figures; tactile close-up of ${secondaryProp.handle} (${secondaryProp.visualDescriptor}) anchored inside ${primaryRoom.handle} (${primaryRoom.label}).`;
     } else {
-      ingredientsDesc = `Pure architectural environment plate ${primaryRoom.handle} (${primaryRoom.label}) with zero human characters in frame.`;
+      ingredientsDesc = `Pure architectural environment plate ${primaryRoom.handle} (${primaryRoom.label}) with completely unpopulated frame and zero human characters.`;
     }
     const ingredientsLine = sanitizeFlowNaturalProse(`INGREDIENTS: ${ingredientsDesc}`);
 
-    // 3. ACTION (15s REAL-TIME 1.0x) slot
-    const isVoClosedMouth =
-      Boolean(cut.closedMouthOnVoiceover) || cut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
-    const microStrokeClause = cut.isDrawingOrHandInsert
-      ? ' Enforce single micro-stroke choreography: one deliberate real-time hand contact and clean resting follow-through with zero frantic scribbling and zero prop snap-back.'
-      : ' Enforce completed-movement physics: natural acceleration, real weight transfer, and clean resting settle.';
+    // 3. ACTION (15s REAL-TIME 1.0x) slot (Rule A + explicit gender/age & hand anatomy tags)
+    if (rawSlotPopulation.visibleHumanCount === 0) {
+      settleClean = stripZeroPersonLipAndVisibleCharPhrases(settleClean);
+      coreClean = stripZeroPersonLipAndVisibleCharPhrases(coreClean);
+      holdClean = stripZeroPersonLipAndVisibleCharPhrases(holdClean);
+    } else if (rawSlotPopulation.isHandOnlyInsert && rawSlotPopulation.handOwner) {
+      const handTag = rawSlotPopulation.handOwner.profile.handAnatomyTag;
+      const ownerName = rawSlotPopulation.handOwner.displayName;
+      settleClean = stripZeroPersonLipAndVisibleCharPhrases(
+        rewriteBareHandInsertMentions(settleClean, handTag, ownerName),
+      );
+      coreClean = stripZeroPersonLipAndVisibleCharPhrases(
+        rewriteBareHandInsertMentions(coreClean, handTag, ownerName),
+      );
+      holdClean = stripZeroPersonLipAndVisibleCharPhrases(
+        rewriteBareHandInsertMentions(holdClean, handTag, ownerName),
+      );
+    } else if (rawSlotPopulation.visibleHumanCount >= 1) {
+      settleClean = prefixCharacterNamesWithGenderAge(settleClean, rawSlotPopulation.visibleHumans);
+      coreClean = prefixCharacterNamesWithGenderAge(coreClean, rawSlotPopulation.visibleHumans);
+      holdClean = prefixCharacterNamesWithGenderAge(holdClean, rawSlotPopulation.visibleHumans);
+      const firstHuman = rawSlotPopulation.visibleHumans[0];
+      if (firstHuman && !firstHuman.profile.isPet) {
+        settleClean = rewriteBareHandInsertMentions(
+          settleClean,
+          firstHuman.profile.handAnatomyTag,
+          firstHuman.displayName,
+        );
+        coreClean = rewriteBareHandInsertMentions(
+          coreClean,
+          firstHuman.profile.handAnatomyTag,
+          firstHuman.displayName,
+        );
+        holdClean = rewriteBareHandInsertMentions(
+          holdClean,
+          firstHuman.profile.handAnatomyTag,
+          firstHuman.displayName,
+        );
+      }
+    }
+
+    const microStrokeClause =
+      cut.isDrawingOrHandInsert && rawSlotPopulation.visibleHumanCount > 0
+        ? ' Enforce single micro-stroke choreography: one deliberate real-time hand contact and clean resting follow-through with zero frantic scribbling and zero prop snap-back.'
+        : rawSlotPopulation.visibleHumanCount === 0
+          ? ' Enforce crisp resting architectural and prop register with grounded gravity physics and zero floating drift.'
+          : ' Enforce completed-movement physics: natural acceleration, real weight transfer, and clean resting settle.';
     const closedMouthActionClause =
-      isVoClosedMouth && characterIngredient
-        ? ' Visible character keeps mouth completely closed in silent non-speaking physical action throughout the take.'
-        : '';
-    const settleClean = sanitizeFlowNaturalProse(cut.settleBeat0to2s);
-    const coreClean = sanitizeFlowNaturalProse(cut.coreActionBeat2to13s);
-    const holdClean = sanitizeFlowNaturalProse(cut.landingHold13to15s);
+      rawSlotPopulation.visibleHumanCount === 0
+        ? ' Completely unpopulated frame with zero human presence onscreen.'
+        : rawSlotPopulation.isHandOnlyInsert
+          ? ''
+          : isVoClosedMouth
+            ? ' Visible character keeps mouth completely closed in silent non-speaking physical action throughout the take.'
+            : '';
 
     const actionLine = sanitizeFlowNaturalProse(
       `ACTION (15s REAL-TIME 1.0x): Continuous 15.0-second take at natural 1.0x real-time motion speed with zero slow-motion stretching. From 0.0s to 2.0s: ${settleClean} From 2.0s to 13.0s: ${coreClean}${closedMouthActionClause}${microStrokeClause} From 13.0s to 15.0s: ${holdClean}`,
     );
 
-    // 4. STYLE & CONTINUITY LOCK slot
-    const watchContinuityLock = isCustomProject
-      ? ''
-      : !roadmap.freddieWatchAllowed
-        ? 'Freddie maintains a bare watchless left wrist with zero wristwatch prior to Scene 028;'
-        : characterIngredient?.characterKey?.startsWith('freddie_')
-          ? 'Freddie wears his small scratched stainless-steel wristwatch on his left wrist;'
-          : '';
+    // 4. STYLE & CONTINUITY LOCK slot (Rule C POPULATION LOCK + Rule D Turnaround Anti-Cloning Guard)
+    const hasFreddieInThisShot = rawSlotPopulation.visibleHumans.some((h) =>
+      Boolean(
+        h.characterKey?.startsWith('freddie_') ||
+          /\bfreddie\b/i.test(`${h.handle ?? ''} ${h.displayName}`),
+      ),
+    );
+    const watchContinuityLock =
+      isCustomProject || !hasFreddieInThisShot
+        ? ''
+        : !roadmap.freddieWatchAllowed
+          ? '17-year-old teenage male boy Freddie maintains a bare watchless left wrist with zero wristwatch prior to Scene 028;'
+          : '17-year-old teenage male boy Freddie wears his small scratched stainless-steel wristwatch on his left wrist;';
     const printContinuityClause = cut.painterlyNonGibberishPrintLock
       ? 'painterly non-gibberish print lock on paper, letters, folders, boards, and documents with zero readable English words;'
       : 'zero legible printed text on paper or signs;';
@@ -994,22 +1142,16 @@ export function compileSceneFlowPackage(
       options.customStyleNotes && options.customStyleNotes.trim()
         ? ` ${sanitizeFlowNaturalProse(options.customStyleNotes)};`
         : '';
-
-    const styleContinuityLine = sanitizeFlowNaturalProse(
-      `STYLE & CONTINUITY LOCK: ${stylePresetSpec.stylePromptClause}, authentic ${eraYear} period color palette.${customNotesClause} ${watchContinuityLock} ${charNegative} ${roomNegatives}; ${printContinuityClause}`,
+    const rawPopLock = buildPopulationLockClause(rawSlotPopulation);
+    const rawTurnaroundGuard = buildTurnaroundAntiCloningClause(
+      rawSlotPopulation.attachedHumanTurnaroundHandles,
     );
 
-    const deliveryType: DialogueDeliveryType =
-      cut.deliveryType ??
-      (isVoClosedMouth
-        ? 'voiceover_vo'
-        : cut.spokenLine?.trim()
-          ? 'onscreen'
-          : 'silent');
-    const shotDialogueLines: ShotDialogueLine[] = cut.dialogueLines ?? [];
-    const firstDialogueLine = shotDialogueLines[0];
+    const styleContinuityLine = sanitizeFlowNaturalProse(
+      `STYLE & CONTINUITY LOCK: ${stylePresetSpec.stylePromptClause}, authentic ${eraYear} period color palette.${customNotesClause} ${watchContinuityLock} ${charNegative} ${roomNegatives}; ${printContinuityClause} ${rawPopLock} ${rawTurnaroundGuard}`,
+    );
 
-    // 5. AUDIO slot (strictly ZERO " and ZERO ' quotation marks)
+    // 5. AUDIO slot (strictly ZERO " and ZERO ' quotation marks + Rule A zero-person lip hygiene)
     const rawVoiceoverText =
       cut.voiceoverEditorialLine ??
       (deliveryType === 'voiceover_vo'
@@ -1043,28 +1185,52 @@ export function compileSceneFlowPackage(
             resolveSpeakerDisplayName(cut.primarySpeakerId, characterIngredient, roadmap),
         )
       : null;
+    const speakerIdentityProfile = speakerName
+      ? resolveCharacterGenderAgeProfile({
+          name: speakerName,
+          characterKey: characterIngredient?.characterKey,
+          handle: characterIngredient?.handle,
+        })
+      : null;
+    const onscreenSpeakerWithGender =
+      speakerName && speakerIdentityProfile && !speakerIdentityProfile.isPet
+        ? `${speakerIdentityProfile.audioSafeGenderAgeTag} ${speakerName}`
+        : speakerName;
+
+    const hasVisibleHumanFace =
+      rawSlotPopulation.visibleHumanCount > 0 && !rawSlotPopulation.isHandOnlyInsert;
 
     let audioLine: string;
     if (deliveryType === 'offscreen_os' && sanitizedSpoken && speakerName) {
-      audioLine = `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`;
-    } else if (deliveryType === 'onscreen' && sanitizedSpoken && speakerName) {
+      audioLine = hasVisibleHumanFace
+        ? `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`
+        : `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`;
+    } else if (deliveryType === 'onscreen' && sanitizedSpoken && onscreenSpeakerWithGender) {
       const rawTone = (firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? '')
         .replace(/^[(\s]+|[)\s]+$/g, '')
         .trim();
       const toneClause = rawTone
         ? ` in ${/^[aeiou]/i.test(rawTone) ? 'an' : 'a'} ${rawTone} voice`
         : '';
-      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speakerName} says${toneClause}: ${sanitizedSpoken}, no background music.`;
+      audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${onscreenSpeakerWithGender} says${toneClause}: ${sanitizedSpoken}, no background music.`;
     } else if (deliveryType === 'voiceover_vo' && voiceoverEditorialLine) {
       if (voFlowMode === 'scratch_flow') {
         const scratchText = veoBaseOverrideText ?? voiceoverEditorialLine;
-        audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen off-camera narrator ${voiceoverSpeakerName ?? 'Narrator'} says steadily: ${scratchText}, while onscreen character keeps silent closed lips, no background music.`;
+        const scratchVisualSuffix = hasVisibleHumanFace
+          ? ', while onscreen character keeps silent closed lips'
+          : ' over a completely unpopulated frame with zero human presence onscreen';
+        audioLine = `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen off-camera narrator ${voiceoverSpeakerName ?? 'Narrator'} says steadily: ${scratchText}${scratchVisualSuffix}, no background music.`;
       } else {
-        audioLine = `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE TRACK — ${(voiceoverSpeakerName ?? 'Narrator').toUpperCase()} (V.O.): ${voiceoverEditorialLine}`;
+        audioLine = hasVisibleHumanFace
+          ? `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE TRACK — ${(voiceoverSpeakerName ?? 'Narrator').toUpperCase()} (V.O.): ${voiceoverEditorialLine}`
+          : `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE TRACK — ${(voiceoverSpeakerName ?? 'Narrator').toUpperCase()} (V.O.): ${voiceoverEditorialLine}`;
       }
     } else {
-      audioLine =
-        'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
+      audioLine = hasVisibleHumanFace
+        ? 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
+        : rawSlotPopulation.isHandOnlyInsert
+          ? 'AUDIO: Pure silent video output only on a hand-insert close-up with zero faces onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
+          : 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
     }
     audioLine = audioLine.replace(/["'“”‘’]/g, '');
 
@@ -1102,18 +1268,23 @@ export function compileSceneFlowPackage(
         audioLine,
       ].join('\n');
 
+      const extendSilentPrefix = hasVisibleHumanFace
+        ? 'Pure silent video output only with closed silent lips'
+        : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen';
       const extendAudioTail = veoExtendContinuationText
         ? deliveryType === 'offscreen_os'
-          ? `Pure silent video output only with closed silent lips, zero sound effects, zero ambient foley, no background music. NLE O.S. CONTINUATION: ${veoExtendContinuationText}`
+          ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE O.S. CONTINUATION: ${veoExtendContinuationText}`
           : deliveryType === 'voiceover_vo' && voFlowMode === 'scratch_flow'
-            ? `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}, while onscreen lips stay closed and silent, no background music.`
+            ? `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}${hasVisibleHumanFace ? ', while onscreen lips stay closed and silent' : ' over a completely unpopulated frame'}, no background music.`
             : deliveryType === 'voiceover_vo'
-              ? `Pure silent video output only with closed silent lips, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
-              : `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, no background music.`
-        : `Pure silent video output only with closed silent lips after final spoken syllable, zero sound effects, zero ambient foley, no background music.`;
+              ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
+              : `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${onscreenSpeakerWithGender ?? speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, no background music.`
+        : hasVisibleHumanFace
+          ? 'Pure silent video output only with closed silent lips after final spoken syllable, zero sound effects, zero ambient foley, no background music.'
+          : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen, zero sound effects, zero ambient foley, no background music.';
 
       veoExtend7sPrompt = sanitizeFlowNaturalProse(
-        `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} ${extendAudioTail}`,
+        `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} ${rawPopLock} ${extendAudioTail}`,
       ).replace(/["'“”‘’]/g, '');
     }
 
@@ -1226,9 +1397,11 @@ export function compileSceneFlowPackage(
       cut.composition === CompositionType.OVER_THE_SHOULDER ||
       cut.composition === CompositionType.GROUP_TABLEAU;
 
-    // Scan ONLY the shot's own visual action prose (never cut.title, which embeds the scene title,
-    // and never spoken dialogue quotes).
-    const visualActionOnlyText = `${settleClean} ${coreClean} ${holdClean}`;
+    // Scan ONLY the shot's own onscreen visual action prose (never cut.title, never spoken dialogue quotes,
+    // and strictly stripping off-screen "(O.S.)" / "(V.O.)" mentions so Rule B never attaches off-screen speakers).
+    const visualActionOnlyText = stripOffscreenMentionClauses(
+      `${settleClean} ${coreClean} ${holdClean}`,
+    );
     const coPresentChar =
       characterIngredient && !isCatOnlyPrimary && !isCharacterlessComposition
         ? detectCoPresentCharactersInShot({
@@ -1409,7 +1582,16 @@ export function compileSceneFlowPackage(
       trackRole: cut.trackRole,
       characterHandle: effectivePrimaryHandle,
       characterLabel: effectivePrimaryLabel,
+      characterKey: matchedBoundPrimaryIng?.characterKey ?? characterIngredient?.characterKey ?? null,
       characterVisualDescriptor: effectivePrimaryDescriptor,
+      isDrawingOrHandInsert: Boolean(cut.isDrawingOrHandInsert),
+      fallbackHandOwner: primaryRoadmapHuman
+        ? {
+            handle: null,
+            label: primaryRoadmapHuman.label,
+            characterKey: primaryRoadmapHuman.characterKey,
+          }
+        : null,
       sceneHandles: routedNonPrimaryHandles,
       sceneLabels: sceneIngredients.map((s) => s.label),
       ensembleCastLabels: ensembleCastLabels.length > 0 ? ensembleCastLabels : undefined,
@@ -1516,6 +1698,35 @@ export function compileSceneFlowPackage(
       flowVoiceLocksByGroup: options.flowVoiceLocksByGroup,
     });
 
+    const boundPopForFrame0 = resolveShotVisiblePopulation({
+      title: cut.title,
+      shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
+      compositionLabel: effectiveCompositionLabel,
+      actionText: `${settleClean} ${coreClean} ${holdClean}`,
+      isDrawingOrHandInsert: Boolean(cut.isDrawingOrHandInsert),
+      hasSpokenOnscreen: deliveryType === 'onscreen' && Boolean(sanitizedSpoken),
+      boundSlots: flowReferenceSlots,
+      characterHandle: effectivePrimaryHandle,
+      characterLabel: effectivePrimaryLabel,
+      characterKey: matchedBoundPrimaryIng?.characterKey ?? characterIngredient?.characterKey ?? null,
+      ensembleCastLabels,
+      fallbackHandOwner: primaryRoadmapHuman
+        ? {
+            handle: null,
+            label: primaryRoadmapHuman.label,
+            characterKey: primaryRoadmapHuman.characterKey,
+          }
+        : null,
+    });
+    const frame0SpeakerProfile =
+      deliveryType === 'onscreen' && (speakerName ?? voiceoverSpeakerName)
+        ? resolveCharacterGenderAgeProfile({
+            name: speakerName ?? voiceoverSpeakerName,
+            handle: effectiveSpeakerHandle,
+            characterKey: matchedBoundPrimaryIng?.characterKey ?? characterIngredient?.characterKey,
+          })
+        : null;
+
     const frame0MotionCompiled =
       stageFrameTier === 'approved_2d_keyframe' &&
       !explicitFlowOverride?.trim() &&
@@ -1530,6 +1741,16 @@ export function compileSceneFlowPackage(
               lockedStageShot?.plainStagingOverrideLine?.trim() ||
               `${settleClean} ${coreClean}`,
             involvesFreddie: hasFreddieInAnySlot,
+            hasVisibleHumans:
+              boundPopForFrame0.visibleHumanCount > 0 && !boundPopForFrame0.isHandOnlyInsert,
+            populationLockClause: buildPopulationLockClause(boundPopForFrame0),
+            turnaroundAntiCloningClause: buildTurnaroundAntiCloningClause(
+              boundPopForFrame0.attachedHumanTurnaroundHandles,
+            ),
+            speakerGenderAgeTag:
+              frame0SpeakerProfile && !frame0SpeakerProfile.isPet
+                ? frame0SpeakerProfile.audioSafeGenderAgeTag
+                : null,
             deliveryType,
             speakerName: speakerName ?? voiceoverSpeakerName,
             quoteFreeSpokenWords:

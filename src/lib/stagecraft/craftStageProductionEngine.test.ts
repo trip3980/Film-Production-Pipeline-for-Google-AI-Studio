@@ -111,15 +111,24 @@ describe('Carbon v2.3.0 Stage-to-4K Production Engine & Two Ironclad Filmmaker P
     );
     expect(scrubbed).not.toMatch(/room tone|diegetic foley|orchestral|background score/i);
 
-    // Full SC001 compiled package passes all 8 renderSafetyAuditor rules with 0 blockers
+    // Full SC001 compiled package passes all 11 renderSafetyAuditor rules with 0 blockers
     const pack = buildDefaultGoldStandardProjectPack();
     const sc001 = compileProjectSceneFlowPackage(pack, 1, {
       flowMode: 'OMNI_FLASH_15S_720P',
     });
     const safety = auditCompiledSceneRenderSafety(sc001, { isGoldStandard: true });
-    expect(safety.ruleBreakdown).toHaveLength(8);
+    expect(safety.ruleBreakdown).toHaveLength(11);
     expect(
       safety.ruleBreakdown.find((r) => r.ruleId === 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'EXPLICIT_GENDER_AGE_IDENTITY')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'ANTI_GHOST_ZERO_PERSON_HYGIENE')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'EXACT_POPULATION_LOCK')?.passed,
     ).toBe(true);
     expect(safety.violations.filter((v) => v.severity === 'blocker')).toHaveLength(0);
   });

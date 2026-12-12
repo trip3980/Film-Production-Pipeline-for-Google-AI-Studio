@@ -16,6 +16,11 @@ import {
   type ShotTakeEntry,
   type ShotTakeLedger,
 } from '../lib/craftNaming';
+import { HOLLYWOOD_ACT_REEL_BLUEPRINTS, STUDIO_COMPOUNDS_16 } from '../lib/sceneSubSetBlueprints135';
+import {
+  computeProjectEditorialReadiness,
+  type HollywoodDropContext,
+} from '../services/hollywoodAssetPropagator';
 import type { LinkedReferencePlateRecord, ProjectPack } from '../types/projectPack';
 import { copyPlatePngToClipboard } from '../services/studioDiskService';
 
@@ -25,12 +30,17 @@ export interface StudioProjectTreePanelProps {
   rootHandle: FileSystemDirectoryHandle | null;
   takeLedger: ShotTakeLedger;
   onMountRoot: () => void;
+  onScaffoldHollywoodTree?: () => void;
   onStageSceneTakes: (sceneNumber: number) => void;
   onStageAllTakes: () => void;
   onAutoRelinkMezzanine: () => void;
   onPurgeQueue: (onlyCompleted: boolean) => void;
   onStageActiveScenePlates: (sceneNumber: number) => void;
   onCopyPlatePng?: (fullFileName: string) => void | Promise<void>;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
 }
 
 export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
@@ -39,26 +49,34 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
   rootHandle,
   takeLedger,
   onMountRoot,
+  onScaffoldHollywoodTree,
   onStageSceneTakes,
   onStageAllTakes,
   onAutoRelinkMezzanine,
   onPurgeQueue,
   onStageActiveScenePlates,
   onCopyPlatePng,
+  onHollywoodDrop,
 }) => {
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({
     [STUDIO_POST_FOLDERS.PROJECT]: false,
     [STUDIO_POST_FOLDERS.PLATES]: true,
-    [STUDIO_POST_FOLDERS.STAGE_REFS]: true,
+    [STUDIO_POST_FOLDERS.STAGE_REFS]: false,
     [STUDIO_POST_FOLDERS.OCF_DAILIES]: true,
-    [STUDIO_POST_FOLDERS.TRANSCODE_QUEUE]: false,
-    [STUDIO_POST_FOLDERS.EDITORIAL_MEZZANINE]: false,
-    [STUDIO_POST_FOLDERS.BLENDER_BRIDGE]: false,
+    [STUDIO_POST_FOLDERS.POST_AUDIO]: false,
+    [STUDIO_POST_FOLDERS.EDITORIAL_MEZZANINE]: true,
+    [STUDIO_POST_FOLDERS.EDITORIAL_CUTS]: true,
     [STUDIO_POST_FOLDERS.ARTCRAFT_NATIVE]: false,
-    [STUDIO_POST_FOLDERS.TURNOVER]: false,
+    [STUDIO_POST_FOLDERS.TURNOVER_DISTRIBUTION]: false,
   });
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isTreeDragOver, setIsTreeDragOver] = useState<boolean>(false);
+
+  const editorialReadiness = useMemo(
+    () => computeProjectEditorialReadiness(project),
+    [project],
+  );
 
   const toggleFolder = (folderKey: string) => {
     setExpandedFolders((prev) => ({
@@ -140,10 +158,44 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
   const scenePad = `SC${String(selectedSceneNumber).padStart(3, '0')}`;
   const envClusterCount = Object.keys(project.environmentClustersById ?? {}).length;
 
+  const referenceBiblePdfs = useMemo(
+    () => Object.values(project.editorialAssemblyRegistry?.referenceBiblePdfsByKey ?? {}),
+    [project.editorialAssemblyRegistry?.referenceBiblePdfsByKey],
+  );
+  const postAudioStems = useMemo(
+    () => Object.values(project.editorialAssemblyRegistry?.postAudioStemsByKey ?? {}),
+    [project.editorialAssemblyRegistry?.postAudioStemsByKey],
+  );
+  const sceneCutCount = Object.keys(project.editorialAssemblyRegistry?.sceneCutsByScene ?? {}).length;
+  const featureLocks = project.editorialAssemblyRegistry?.featureLocks ?? [];
+  const linkedActReelCount = editorialReadiness.acts.filter((a) => a.latestActReelVersion > 0).length;
+
   return (
     <div
       data-testid="studio-project-tree-panel"
-      className="flex flex-col flex-1 min-h-0 bg-[#0b0c0e] text-slate-200 select-none overflow-y-auto"
+      onDragOver={(e) => {
+        if (onHollywoodDrop && e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          if (!isTreeDragOver) setIsTreeDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setIsTreeDragOver(false);
+      }}
+      onDrop={(e) => {
+        setIsTreeDragOver(false);
+        if (onHollywoodDrop && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          void onHollywoodDrop(e.dataTransfer.files, {
+            targetKind: 'disk_tree',
+            sceneNumber: selectedSceneNumber,
+          });
+        }
+      }}
+      className={`flex flex-col flex-1 min-h-0 bg-[#0b0c0e] text-slate-200 select-none overflow-y-auto transition-colors ${
+        isTreeDragOver ? 'ring-1 ring-inset ring-[#2d81ff] bg-[#101520]' : ''
+      }`}
     >
       {/* Header & Mount Status Bar */}
       <div className="p-3 border-b border-white/15 bg-[#121417] space-y-2.5">
@@ -151,7 +203,7 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <HardDrive className="w-4 h-4 text-slate-400 shrink-0" />
             <span className="font-semibold text-xs tracking-wide text-white font-sans truncate">
-              ArtCraft Studio Disk Spine
+              Project Disk Spine
             </span>
           </div>
           {rootHandle ? (
@@ -164,20 +216,39 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
               onClick={onMountRoot}
               className="text-[11px] font-medium px-2 py-1 rounded-[3px] bg-[#171a1f] hover:bg-[#20242b] border border-white/15 text-slate-200 transition-colors shrink-0"
             >
-              Mount Root Folder…
+              Mount Root…
+            </button>
+          )}
+        </div>
+
+        {/* Live 135-Scene Editorial Readiness Strip + Scaffold Tree */}
+        <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400 tabular-nums">
+          <span className="truncate">
+            {editorialReadiness.totalShotsWithDailies} OCF · {editorialReadiness.totalShotsWithMezzanine}{' '}
+            ProRes · {linkedActReelCount}/4 Acts
+          </span>
+          {onScaffoldHollywoodTree && (
+            <button
+              type="button"
+              data-testid="scaffold-hollywood-tree-btn"
+              onClick={onScaffoldHollywoodTree}
+              className="px-1.5 py-0.5 rounded-[2px] border border-white/15 bg-[#171a1f] hover:border-white/30 text-slate-200 transition-colors shrink-0"
+              title="Scaffold canonical 00_PROJECT..08_TURNOVER_AND_DISTRIBUTION tree (16 compounds + 135 scenes)"
+            >
+              Scaffold Tree
             </button>
           )}
         </div>
 
         {/* Batch Transcode / Media Encoder Controls Section */}
         <div className="p-2.5 rounded-[3px] bg-[#0b0c0e] border border-white/10 space-y-2">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-medium text-slate-300 text-[11px] flex items-center gap-1.5">
-              <Video className="w-3 h-3 text-amber-400" />
-              <span>4K Mezzanine &amp; AME Staging</span>
+          <div className="flex items-center justify-between gap-1 text-[11px]">
+            <span className="font-medium text-slate-300 text-[11px] flex items-center gap-1.5 min-w-0">
+              <Video className="w-3 h-3 text-amber-400 shrink-0" />
+              <span className="truncate">Mezzanine &amp; AME</span>
             </span>
-            <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-              {queuedTakes.length} in 04_QUEUE
+            <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0 whitespace-nowrap">
+              {queuedTakes.length} in AME
             </span>
           </div>
 
@@ -228,13 +299,21 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
         {/* 00_PROJECT */}
         <FolderRow
           label="00_PROJECT"
-          count={project.scenes.length > 0 ? 2 : 1}
+          count={2 + referenceBiblePdfs.length}
           isOpen={expandedFolders[STUDIO_POST_FOLDERS.PROJECT] ?? false}
           onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.PROJECT)}
         >
           <div className="pl-5 py-1 text-slate-400 text-[11px] space-y-0.5">
-            <div className="break-all">{project.projectTitle}.fountain</div>
-            <div className="text-slate-500">autoload_workspace.carbon.json</div>
+            <div>autoload_workspace.carbon.json</div>
+            <div className="text-slate-500">PREMIERE_PROJECTS/ · SCRIPT/{project.projectTitle}.fountain</div>
+            <div className="text-slate-400">
+              REFERENCE_BIBLE_PDFS/ ({referenceBiblePdfs.length} PDFs)
+            </div>
+            {referenceBiblePdfs.slice(0, 6).map((pdf) => (
+              <div key={pdf.canonicalRelPath} className="pl-2 text-[10px] text-slate-300 break-all">
+                {pdf.canonicalRelPath.replace(/^00_PROJECT\/REFERENCE_BIBLE_PDFS\//, '')}
+              </div>
+            ))}
           </div>
         </FolderRow>
 
@@ -382,69 +461,112 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
           </div>
         </FolderRow>
 
-        {/* 04_TRANSCODE_QUEUE */}
+        {/* 04_POST_AUDIO (Editorial Premiere Pro Only — Excluded from Google Flow Prompts) */}
         <FolderRow
-          label="04_TRANSCODE_QUEUE"
-          count={queuedTakes.length}
-          isOpen={expandedFolders[STUDIO_POST_FOLDERS.TRANSCODE_QUEUE] ?? false}
-          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.TRANSCODE_QUEUE)}
+          label="04_POST_AUDIO"
+          count={postAudioStems.length}
+          isOpen={expandedFolders[STUDIO_POST_FOLDERS.POST_AUDIO] ?? false}
+          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.POST_AUDIO)}
         >
           <div className="pl-5 py-1 space-y-1">
-            {queuedTakes.length === 0 ? (
-              <div className="text-slate-500 text-[11px]">
-                Queue empty. Use &ldquo;Stage ★ Takes&rdquo; to batch circled takes.
+            <div className="text-[10px] text-amber-300/90">
+              Premiere Editorial Only · Strictly out of Google Flow prompts
+            </div>
+            {postAudioStems.length === 0 ? (
+              <div className="text-slate-500 text-[10.5px]">
+                DIALOGUE_MASTER/SC&lt;NNN&gt;/ (*_DX.wav) · MUSIC_SCORE/ (MX_&lt;NN&gt;_*.wav)
               </div>
             ) : (
-              queuedTakes.map(({ shotId, take }) => (
+              postAudioStems.slice(0, 10).map((stem) => (
                 <div
-                  key={`queued_${shotId}_T${take.take}`}
-                  className="flex items-center justify-between gap-2 py-0.5 text-[11px] text-amber-300"
+                  key={stem.canonicalRelPath}
+                  className="flex items-center justify-between gap-2 text-[10.5px] text-slate-300"
                 >
-                  <span className="break-all whitespace-normal">
-                    {take.ocfRelPath.split('/').pop()}
+                  <span className="break-all">{stem.canonicalRelPath}</span>
+                  <span className="text-[9.5px] text-slate-500 shrink-0">
+                    {stem.kind === 'post_music_score_wav' ? 'MX' : 'DX'}
                   </span>
-                  <span className="text-[10px] text-amber-400/80 shrink-0">AME Queued</span>
                 </div>
               ))
             )}
           </div>
         </FolderRow>
 
-        {/* 05_EDITORIAL_MEZZANINE */}
+        {/* 05_EDITORIAL_MEZZANINE (+ _AME_WATCH_INBOX) */}
         <FolderRow
           label="05_EDITORIAL_MEZZANINE"
-          count={mezzanineTakes.length}
+          count={mezzanineTakes.length + queuedTakes.length}
           isOpen={expandedFolders[STUDIO_POST_FOLDERS.EDITORIAL_MEZZANINE] ?? false}
           onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.EDITORIAL_MEZZANINE)}
         >
           <div className="pl-5 py-1 space-y-1">
+            <div className="text-[10.5px] text-amber-300/90 tabular-nums">
+              _AME_WATCH_INBOX/ ({queuedTakes.length} queued for ProRes transcode)
+            </div>
             {mezzanineTakes.length === 0 ? (
-              <div className="text-slate-500 text-[11px]">
-                3840×2160 ProRes 422 LT / 1×2 Feather-Tiled 4K Mezzanine masters
+              <div className="text-slate-500 text-[10.5px] break-all">
+                SC001..SC135/SC&lt;NNN&gt;_SH&lt;NN&gt;_T&lt;NN&gt;_ProRes422[LT].mov
               </div>
             ) : (
               mezzanineTakes.map(({ shotId, take }) => (
                 <div
                   key={`mez_${shotId}_T${take.take}`}
-                  className="flex items-center justify-between gap-2 py-0.5 text-[11px] text-cyan-300"
+                  className="flex items-center justify-between gap-2 py-0.5 text-[10.5px] text-cyan-300"
                 >
                   <span className="break-all whitespace-normal">{take.mezzanineRelPath}</span>
-                  <span className="text-[10px] text-cyan-400 shrink-0">4K Ready</span>
+                  <span className="text-[9.5px] text-cyan-400 shrink-0">ProRes</span>
                 </div>
               ))
             )}
           </div>
         </FolderRow>
 
-        {/* 06_BLENDER_BRIDGE */}
+        {/* 06_EDITORIAL_CUTS (Scene Cuts, 4 Act Reels, Full Feature Lock) */}
         <FolderRow
-          label="06_BLENDER_BRIDGE"
-          count={1}
-          isOpen={expandedFolders[STUDIO_POST_FOLDERS.BLENDER_BRIDGE] ?? false}
-          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.BLENDER_BRIDGE)}
+          label="06_EDITORIAL_CUTS"
+          count={sceneCutCount + linkedActReelCount + featureLocks.length}
+          isOpen={expandedFolders[STUDIO_POST_FOLDERS.EDITORIAL_CUTS] ?? false}
+          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.EDITORIAL_CUTS)}
         >
-          <div className="pl-5 py-1 text-slate-500 text-[11px]">
-            Optional dormant sidecar (`carbon_studio_blender_bridge.py`)
+          <div className="pl-5 py-1 space-y-1 text-[10.5px]">
+            <div className="text-slate-300 tabular-nums">
+              01_SCENE_CUTS/ ({sceneCutCount}/135 scenes linked)
+            </div>
+            <div className="space-y-0.5">
+              <div className="text-slate-400">02_ACT_REELS/</div>
+              {HOLLYWOOD_ACT_REEL_BLUEPRINTS.map((act) => {
+                const versions = project.editorialAssemblyRegistry?.actReelsByActId?.[act.actId] ?? [];
+                return (
+                  <div
+                    key={act.actId}
+                    className="pl-2 flex items-center justify-between gap-2 text-[10px]"
+                  >
+                    <span className="text-slate-300 truncate">{act.folderName}</span>
+                    <span
+                      className={
+                        versions.length > 0
+                          ? 'text-emerald-300 shrink-0'
+                          : 'text-slate-500 shrink-0'
+                      }
+                    >
+                      {versions.length > 0 ? `v${String(versions.length).padStart(2, '0')}` : '—'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-2 text-slate-300">
+              <span>03_FEATURE_PICTURE_LOCK/</span>
+              <span
+                className={
+                  featureLocks.length > 0 ? 'text-emerald-300 shrink-0' : 'text-slate-500 shrink-0'
+                }
+              >
+                {featureLocks.length > 0
+                  ? `Lock v${String(featureLocks.length).padStart(2, '0')}`
+                  : 'Pending'}
+              </span>
+            </div>
           </div>
         </FolderRow>
 
@@ -455,23 +577,25 @@ export const StudioProjectTreePanel: React.FC<StudioProjectTreePanelProps> = ({
           isOpen={expandedFolders[STUDIO_POST_FOLDERS.ARTCRAFT_NATIVE] ?? false}
           onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.ARTCRAFT_NATIVE)}
         >
-          <div className="pl-5 py-1 text-slate-400 text-[11px] space-y-0.5">
+          <div className="pl-5 py-1 text-slate-400 text-[10.5px] space-y-0.5">
             <div>Scenes/{scenePad}_ArtCraft_Stage3D.json</div>
-            <div>Timeline/ArtCraft_SerializedProject_3840x2160.json</div>
+            <div>Timeline/THE_ME_INSIDE_OF_ME_Timeline.artcraft.json</div>
+            <div className="text-slate-500">
+              {STUDIO_COMPOUNDS_16.length} Studio Compounds · 91 Sub-Sets mapped 1:1
+            </div>
           </div>
         </FolderRow>
 
-        {/* 08_TURNOVER */}
+        {/* 08_TURNOVER_AND_DISTRIBUTION */}
         <FolderRow
-          label="08_TURNOVER"
-          count={3}
-          isOpen={expandedFolders[STUDIO_POST_FOLDERS.TURNOVER] ?? false}
-          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.TURNOVER)}
+          label="08_TURNOVER_AND_DISTRIBUTION"
+          count={2}
+          isOpen={expandedFolders[STUDIO_POST_FOLDERS.TURNOVER_DISTRIBUTION] ?? false}
+          onToggle={() => toggleFolder(STUDIO_POST_FOLDERS.TURNOVER_DISTRIBUTION)}
         >
-          <div className="pl-5 py-1 text-slate-400 text-[11px] space-y-0.5">
-            <div>Timelines (FilmCraft .otio, FCP7 .xml, FCPXML, ALE, CMX3600 .edl)</div>
-            <div>Facing_Pages (Script Supervisor Per-Scene Logs)</div>
-            <div>Lined_Script (Avid ScriptSync / FilmCraft 0.21 Courier)</div>
+          <div className="pl-5 py-1 text-slate-400 text-[10.5px] space-y-0.5">
+            <div>PREMIERE_XML_AND_OTIO/ ({scenePad}_Premiere_24fps.xml · 4 Acts · Feature)</div>
+            <div>FINAL_DISTRIBUTION_MASTERS/ (Pre-Distribution QC &amp; Masters)</div>
           </div>
         </FolderRow>
       </div>

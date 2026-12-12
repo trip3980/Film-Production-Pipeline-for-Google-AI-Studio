@@ -787,10 +787,29 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   };
 
   // Partition custom/user locked exact prompt bubbles vs. blendable bubbles
-  const lockedBubbles = resolvedBubbles.filter(
+  const slotHasFreddie = (rawInput.flowReferenceSlots ?? []).some((s) =>
+    s.handle.startsWith('@Freddie_'),
+  );
+  const shotHasFreddie = Boolean(
+    rawInput.hasFreddieInShot ||
+      rawInput.characterHandle?.startsWith('@Freddie_') ||
+      slotHasFreddie,
+  );
+  const filteredResolvedBubbles = resolvedBubbles.filter((b) => {
+    if (b.authorityMode === 'lock_exact_prompt') return true;
+    if (
+      !shotHasFreddie &&
+      (b.id === 'char_freddie_watchless_pre28' || b.id === 'char_freddie_scratched_watch_28plus')
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const lockedBubbles = filteredResolvedBubbles.filter(
     (b) => b.authorityMode === 'lock_exact_prompt',
   );
-  const flexibleBubbles = resolvedBubbles.filter(
+  const flexibleBubbles = filteredResolvedBubbles.filter(
     (b) => b.authorityMode !== 'lock_exact_prompt',
   );
 
@@ -801,9 +820,15 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     const norm = h.startsWith('@') ? h : `@${h}`;
     if (!rawHandles.includes(norm)) rawHandles.push(norm);
   };
+  // Prioritize the shot's resolved Reference Sheet slots first so INGREDIENTS: and @Handles
+  // match the Reference Sheet cards 1:1 (including manual Slot 1/2/3 plate overrides).
+  const boundSlots = rawInput.flowReferenceSlots ?? [];
+  if (boundSlots.length > 0) {
+    for (const sl of boundSlots) pushHandle(sl.handle);
+  }
   pushHandle(rawInput.characterHandle);
   for (const sh of rawInput.sceneHandles ?? []) pushHandle(sh);
-  for (const b of resolvedBubbles) {
+  for (const b of filteredResolvedBubbles) {
     if (b.handleRef) pushHandle(b.handleRef);
     const inlineMatches = b.promptClause.match(/@[A-Za-z0-9_]+/g) ?? [];
     for (const m of inlineMatches) pushHandle(m);
@@ -818,16 +843,30 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       overflowPlainDescriptions.push(plain);
     }
   }
-  const primaryCharLower = (rawInput.characterLabel ?? '').toLowerCase();
-  for (const castLabel of rawInput.ensembleCastLabels ?? []) {
-    const trimmed = castLabel.replace(/@/g, '').trim();
-    if (!trimmed) continue;
-    const firstWord = trimmed.split(/[\s—-]+/)[0]?.toLowerCase() ?? '';
-    if (primaryCharLower && firstWord && primaryCharLower.includes(firstWord)) {
-      continue;
-    }
-    if (!overflowPlainDescriptions.includes(trimmed)) {
-      overflowPlainDescriptions.push(trimmed);
+  const hasAnyCharInSlotsOrInput =
+    Boolean(rawInput.characterHandle) ||
+    boundSlots.some(
+      (s) =>
+        s.slotRole === 'character_primary_master' ||
+        s.slotRole === 'character_secondary_master',
+    );
+  const boundCharacterTextLower = [
+    rawInput.characterLabel ?? '',
+    ...boundSlots.map((s) => `${s.handle} ${s.label}`),
+  ]
+    .join(' ')
+    .toLowerCase();
+  if (hasAnyCharInSlotsOrInput) {
+    for (const castLabel of rawInput.ensembleCastLabels ?? []) {
+      const trimmed = castLabel.replace(/@/g, '').trim();
+      if (!trimmed) continue;
+      const firstWord = trimmed.split(/[\s—-]+/)[0]?.toLowerCase() ?? '';
+      if (boundCharacterTextLower && firstWord && firstWord.length >= 3 && boundCharacterTextLower.includes(firstWord)) {
+        continue;
+      }
+      if (!overflowPlainDescriptions.includes(trimmed)) {
+        overflowPlainDescriptions.push(trimmed);
+      }
     }
   }
 

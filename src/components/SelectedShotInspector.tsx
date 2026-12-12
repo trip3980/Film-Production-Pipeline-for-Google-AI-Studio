@@ -57,6 +57,11 @@ import type {
 import type { BubbleEditScope } from './bubbles/BubbleEditorPopover';
 import { CascadingBubbleBar } from './bubbles/CascadingBubbleBar';
 import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
+import type { HollywoodDropContext } from '../services/hollywoodAssetPropagator';
+import {
+  attachOutbound4kPlateToDragEvent,
+  prehydrateShotPlatesForOutboundDrag,
+} from '../services/outboundFlowDragService';
 import { copyTextSafe, parseJsonSafe } from '../utils/exportSafe';
 
 export interface SelectedShotInspectorProps {
@@ -132,6 +137,11 @@ export interface SelectedShotInspectorProps {
     text: string,
   ) => void;
   onResetAllShotEdits: (shotId: string) => void;
+  rootHandle?: FileSystemDirectoryHandle | null;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
   onDownloadSceneBlenderPy?: () => void;
   onOpenStageMasteringDrawer?: () => void;
 }
@@ -184,6 +194,8 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   onResetShotDialogueLines,
   onSaveCustomCompiledPrompt,
   onResetAllShotEdits,
+  rootHandle,
+  onHollywoodDrop,
   onDownloadSceneBlenderPy,
   onOpenStageMasteringDrawer,
 }) => {
@@ -255,6 +267,25 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     setPromptDraft(activeAutoOrCustomPrompt);
   }, [activeAutoOrCustomPrompt, shot?.shotId, promptMode]);
 
+  // Pre-hydrate ONLY the active shot's linked Master PNGs via studioDiskService.resolveMedia() (6-URL LRU)
+  useEffect(() => {
+    if (!isOpen || !shot) return;
+    const plates = Object.values(project.linkedPlatesById ?? {});
+    const relPaths: Array<string | undefined> = shot.flowReferenceSlots.slice(0, 3).map((slot) => {
+      const fullName = slot.fullFileName || slot.masterFilename;
+      const hit = plates.find(
+        (p) =>
+          (slot.linkedAssetId && p.assetId === slot.linkedAssetId) ||
+          p.filename === fullName ||
+          (p.matchedHandle === slot.handle && p.docLink?.relPath),
+      );
+      return hit?.docLink?.relPath;
+    });
+    const lockedRef = project.lockedStageShotsByShotId?.[shot.shotId]?.startDocLink?.relPath;
+    if (lockedRef) relPaths.push(lockedRef);
+    void prehydrateShotPlatesForOutboundDrag(rootHandle ?? null, relPaths);
+  }, [isOpen, shot, rootHandle, project.linkedPlatesById, project.lockedStageShotsByShotId]);
+
   const liveDialogueWordCount = useMemo(
     () => countWords(sanitizeQuoteFreeDialogue(dialogueTextDraft).cleaned),
     [dialogueTextDraft],
@@ -320,6 +351,19 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     }
 
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const filesArr = Array.from(e.dataTransfer.files);
+      const hasEditorialOrZip = filesArr.some((f) =>
+        /\.(m4v|mp4|mov|wav|pdf|zip)$/i.test(f.name),
+      );
+      if (hasEditorialOrZip && onHollywoodDrop) {
+        void onHollywoodDrop(filesArr, {
+          targetKind: 'shot',
+          sceneNumber,
+          shotId: shot.shotId,
+          shotNumber: shot.shotNumber,
+        });
+        return;
+      }
       onDropFilesOnSlot(shot.shotId, slotNumber, e.dataTransfer.files, 'shot');
     }
   };
@@ -452,6 +496,14 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   null;
                 const isDraggingOver = dragOverSlot === slot.slotNumber;
 
+                const slotFilename = slot.fullFileName || slot.masterFilename;
+                const linkedPlateHit = Object.values(project.linkedPlatesById ?? {}).find(
+                  (p) =>
+                    (slot.linkedAssetId && p.assetId === slot.linkedAssetId) ||
+                    p.filename === slotFilename ||
+                    (p.matchedHandle === slot.handle && p.docLink?.relPath),
+                );
+
                 return (
                   <div
                     key={`inspector-slot-${slot.slotNumber}`}
@@ -462,22 +514,17 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                         handle: slot.handle,
                         label: slot.humanDisplayBadge,
                         humanDisplayBadge: slot.humanDisplayBadge,
-                        masterFilename: slot.fullFileName || slot.masterFilename,
+                        masterFilename: slotFilename,
                         lightingClock: slot.lightingClock,
                         isVehicleOrCabinSubject: slot.isVehicleOrCabinSubject,
                       };
-                      e.dataTransfer.setData(
-                        'application/x-flow-manual-link',
-                        JSON.stringify(manualPayload),
-                      );
-                      if (thumbUrl) {
-                        e.dataTransfer.setData('text/uri-list', thumbUrl);
-                        e.dataTransfer.setData(
-                          'DownloadURL',
-                          `image/png:${slot.fullFileName || slot.masterFilename}:${thumbUrl}`,
-                        );
-                      }
-                      e.dataTransfer.effectAllowed = 'copy';
+                      attachOutbound4kPlateToDragEvent(e, {
+                        canonicalRelPath: linkedPlateHit?.docLink?.relPath,
+                        canonicalFilename: slotFilename,
+                        internalManualLink: manualPayload,
+                        internalPlateId: linkedPlateHit?.plateId,
+                        compiledFlowPromptToCopy: formattedCopyText,
+                      });
                     }}
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -1198,13 +1245,32 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--st-border)] bg-[#14161b] shrink-0">
         <div className="min-w-0 flex items-center gap-2">
-          <span className="font-mono text-xs font-semibold text-white tabular-nums">
-            {shot.shotId}
-          </span>
+          <button
+            type="button"
+            data-testid="inspector-copy-shot-name-btn"
+            onClick={() => void handleCopy('shot-name', shot.shotId)}
+            aria-label={`Copy shot name ${shot.shotId} for clip naming`}
+            title={`Copy shot name "${shot.shotId}" for clip file management`}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-[3px] border px-2 font-mono text-xs font-semibold tabular-nums transition-colors shrink-0 ${
+              copiedKey === 'shot-name'
+                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                : 'border-white/15 bg-[#0d0e11] text-white hover:border-white/30 hover:bg-[#171a1f]'
+            }`}
+          >
+            <span>{shot.shotId}</span>
+            {copiedKey === 'shot-name' ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                <span className="font-sans text-[10px] font-medium text-emerald-300">Copied</span>
+              </>
+            ) : (
+              <Copy className="h-3 w-3 opacity-70" aria-hidden="true" />
+            )}
+          </button>
           <span className="text-slate-600" aria-hidden="true">
             ·
           </span>
-          <span className="text-xs text-slate-400 tabular-nums">
+          <span className="text-xs text-slate-400 tabular-nums truncate">
             Shot {shot.shotNumber} of {totalSceneShots}
           </span>
         </div>
@@ -1274,6 +1340,12 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                 masterThumbUrlsByKey?.get(slot.handle) ||
                 null;
               const fileLeaf = slot.fullFileName || slot.masterFilename;
+              const patchLinkedHit = Object.values(project.linkedPlatesById ?? {}).find(
+                (p) =>
+                  (slot.linkedAssetId && p.assetId === slot.linkedAssetId) ||
+                  p.filename === fileLeaf ||
+                  (p.matchedHandle === slot.handle && p.docLink?.relPath),
+              );
               return (
                 <div
                   key={`patch-slot-${slotNum}`}
@@ -1287,17 +1359,15 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                       lightingClock: slot.lightingClock,
                       isVehicleOrCabinSubject: slot.isVehicleOrCabinSubject,
                     };
-                    e.dataTransfer.setData(
-                      'application/x-flow-manual-link',
-                      JSON.stringify(manualPayload),
-                    );
-                    if (thumbUrl) {
-                      e.dataTransfer.setData('text/uri-list', thumbUrl);
-                      e.dataTransfer.setData('DownloadURL', `image/png:${fileLeaf}:${thumbUrl}`);
-                    }
-                    e.dataTransfer.effectAllowed = 'copy';
+                    attachOutbound4kPlateToDragEvent(e, {
+                      canonicalRelPath: patchLinkedHit?.docLink?.relPath,
+                      canonicalFilename: fileLeaf,
+                      internalManualLink: manualPayload,
+                      internalPlateId: patchLinkedHit?.plateId,
+                      compiledFlowPromptToCopy: formattedCopyText,
+                    });
                   }}
-                  title={`Slot ${slotNum}: ${slot.humanDisplayBadge} (${fileLeaf}) — Drag to Flow`}
+                  title={`Slot ${slotNum}: ${slot.humanDisplayBadge} (${fileLeaf}) — Drag 4K Master PNG straight to Google Flow (auto-copies prompt)`}
                   className="w-11 aspect-video rounded-[2px] border border-white/20 bg-[#FAF5E8] overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
                 >
                   {thumbUrl ? (

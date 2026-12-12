@@ -14,6 +14,7 @@
 
 import type { CompiledFlowShot, CompiledSceneFlowPackage } from './googleFlowCompiler';
 import type { ScreenplaySceneSpec } from './movieBibleData';
+import type { ProjectPack } from '../types/projectPack';
 import { escapeXml } from '../utils/exportSafe';
 import { buildSceneDocumentFromBibleSpec } from './scriptcraft/scriptDoc';
 import { paginateSingleScene } from './scriptcraft/scriptLayout';
@@ -164,6 +165,13 @@ export interface InterchangeClip {
   sourceEndTimecode: string;
 }
 
+export interface PostMusicEditorialCue {
+  cueId: string;
+  title: string;
+  canonicalRelPath: string;
+  durationFrames?: number;
+}
+
 export interface InterchangeProject {
   projectTitle: string;
   sequenceId: string;
@@ -180,6 +188,7 @@ export interface InterchangeProject {
   startTimecode: string;
   endTimecode: string;
   clips: InterchangeClip[];
+  postMusicStems?: PostMusicEditorialCue[];
   report: ImportExportReport;
 }
 
@@ -194,6 +203,7 @@ export interface BuildInterchangeProjectOptions {
   ocfFilesByShotId?: Record<string, string>;
   approvedFrame0FilesByShotId?: Record<string, string>;
   dryDialogueFilesByShotId?: Record<string, string>;
+  postMusicStems?: readonly PostMusicEditorialCue[];
   twoShotBridgesByDepartureShotId?: Record<string, TwoShotNaturalTransitionBridge>;
   customWidth?: number;
   customHeight?: number;
@@ -586,7 +596,194 @@ export function buildInterchangeProject(
     startTimecode,
     endTimecode,
     clips,
+    postMusicStems:
+      options.postMusicStems && options.postMusicStems.length > 0
+        ? [...options.postMusicStems]
+        : undefined,
     report,
+  };
+}
+
+/**
+ * Extracts deterministic Premiere Pro / OTIO media-resolution maps directly from a `ProjectPack`:
+ * - Prefers `05_EDITORIAL_MEZZANINE/SC<NNN>/SC<NNN>_SH<NN>_T<NN>_ProRes422[LT].mov` over `.m4v`/`.mp4` OCF dailies
+ *   while preserving identical `SC<NNN>_SH<NN>_T<NN>` stems for zero-frame-slip online conform.
+ * - Includes `02_STAGE_REFS` approved Frame-0 keyframes, isolated dry dialogue stems, and optional
+ *   `04_POST_AUDIO/MUSIC_SCORE/` editorial cues (strictly for NLE bins, never emitted into Google Flow prompts).
+ */
+export function buildLedgerMediaMapsFromProject(
+  project: ProjectPack,
+): Pick<
+  BuildInterchangeProjectOptions,
+  | 'circleTakesByShotId'
+  | 'mezzanineFilesByShotId'
+  | 'ocfFilesByShotId'
+  | 'approvedFrame0FilesByShotId'
+  | 'dryDialogueFilesByShotId'
+  | 'postMusicStems'
+> {
+  const circleTakesByShotId: Record<string, string> = {};
+  const mezzanineFilesByShotId: Record<string, string> = {};
+  const ocfFilesByShotId: Record<string, string> = {};
+  const approvedFrame0FilesByShotId: Record<string, string> = {};
+  const dryDialogueFilesByShotId: Record<string, string> = {};
+
+  for (const [shotId, takes] of Object.entries(project.shotTakeLedger ?? {})) {
+    if (!takes || takes.length === 0) continue;
+    const winning = takes.find((t) => t.circled) ?? takes[takes.length - 1]!;
+    const takeStr = `T${String(winning.take).padStart(2, '0')}`;
+    circleTakesByShotId[shotId] = winning.circled ? `★${takeStr}` : takeStr;
+
+    const ocfLeaf = winning.ocfRelPath?.split(/[/\\]/).pop();
+    if (ocfLeaf) {
+      ocfFilesByShotId[shotId] = ocfLeaf;
+    }
+    const mezLeaf = winning.mezzanineRelPath?.split(/[/\\]/).pop();
+    if (mezLeaf) {
+      mezzanineFilesByShotId[shotId] = mezLeaf;
+    }
+  }
+
+  for (const [shotId, locked] of Object.entries(project.lockedStageShotsByShotId ?? {})) {
+    if (locked.stageFrameTier === 'approved_2d_keyframe' || locked.startDocLink?.relPath) {
+      const leaf =
+        locked.startDocLink?.relPath.split(/[/\\]/).pop() ?? `${shotId}_StageRef.png`;
+      approvedFrame0FilesByShotId[shotId] = leaf;
+    }
+  }
+
+  const postMusicStems: PostMusicEditorialCue[] = [];
+  for (const [key, stem] of Object.entries(
+    project.editorialAssemblyRegistry?.postAudioStemsByKey ?? {},
+  )) {
+    const leaf = stem.canonicalRelPath.split(/[/\\]/).pop() ?? stem.originalFilename;
+    if (
+      (stem.kind === 'dry_dialogue_wav' || stem.kind === 'post_dialogue_dx_wav') &&
+      stem.shotId
+    ) {
+      dryDialogueFilesByShotId[stem.shotId] = leaf;
+    } else if (stem.kind === 'post_music_score_wav') {
+      postMusicStems.push({
+        cueId: key,
+        title: stem.subjectSlug || leaf,
+        canonicalRelPath: stem.canonicalRelPath,
+        durationFrames: undefined,
+      });
+    }
+  }
+
+  return {
+    circleTakesByShotId,
+    mezzanineFilesByShotId,
+    ocfFilesByShotId,
+    approvedFrame0FilesByShotId,
+    dryDialogueFilesByShotId,
+    postMusicStems: postMusicStems.length > 0 ? postMusicStems : undefined,
+  };
+}
+
+export interface BuildMultiSceneInterchangeOptions extends BuildInterchangeProjectOptions {
+  scopeCode: string;
+  sequenceName?: string;
+  sluglineLabel?: string;
+}
+
+/**
+ * Builds a continuous 24.000 fps multi-scene `InterchangeProject` for Act Reels
+ * (`ACT_01_SC001-SC027` .. `ACT_03_SC095-SC135`) or the Full 135-Scene Feature Assembly,
+ * preserving each shot's scene-specific `SC<NNN>` media paths and zero-frame-slip ProRes promotion.
+ */
+export function buildMultiSceneInterchangeProject(
+  scenePackages: readonly CompiledSceneFlowPackage[],
+  options: BuildMultiSceneInterchangeOptions,
+): InterchangeProject {
+  const fps = options.fps ?? 24;
+  const timebase = getTimebaseSpec(fps);
+  const startHour = options.startHour ?? 1;
+  const projectTitle = options.projectTitle ?? 'The Me Inside of Me';
+  const width = options.customWidth ?? 3840;
+  const height = options.customHeight ?? 2160;
+
+  let timelineCursor = 0;
+  let mezzanineCount = 0;
+  let ocfFallbackCount = 0;
+  let approvedFrame0Count = 0;
+  let unshotSlugCount = 0;
+  let bridgedTransitionCount = 0;
+  const warnings: string[] = [];
+  const allClips: InterchangeClip[] = [];
+
+  for (const scenePackage of scenePackages) {
+    const single = buildInterchangeProject(scenePackage, {
+      ...options,
+      postMusicStems: undefined,
+    });
+    mezzanineCount += single.report.mezzanineCount;
+    ocfFallbackCount += single.report.ocfFallbackCount;
+    approvedFrame0Count += single.report.approvedFrame0Count;
+    unshotSlugCount += single.report.unshotSlugCount;
+    bridgedTransitionCount += single.report.bridgedTransitionCount;
+    warnings.push(...single.report.warnings);
+
+    for (const clip of single.clips) {
+      const recordStartFrame = timelineCursor;
+      const recordEndFrame = timelineCursor + clip.recordDurationFrames;
+      timelineCursor = recordEndFrame;
+      allClips.push({
+        ...clip,
+        index: allClips.length,
+        recordStartFrame,
+        recordEndFrame,
+        recordStartTimecode: framesToSmpteTimecode(recordStartFrame, fps, startHour),
+        recordEndTimecode: framesToSmpteTimecode(recordEndFrame, fps, startHour),
+      });
+    }
+  }
+
+  const totalDurationFrames = timelineCursor;
+  const totalDurationSec = Number((totalDurationFrames / 24).toFixed(4));
+  const startTimecode = framesToSmpteTimecode(0, fps, startHour);
+  const endTimecode = framesToSmpteTimecode(totalDurationFrames, fps, startHour);
+  const firstSceneNumber = scenePackages[0]?.sceneNumber ?? 1;
+  const sequenceName =
+    options.sequenceName ?? `${options.scopeCode}_Premiere_24fps`;
+
+  return {
+    projectTitle,
+    sequenceId: `seq-${options.scopeCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`,
+    sequenceName,
+    sceneCode: options.scopeCode,
+    sceneNumber: firstSceneNumber,
+    slugline:
+      options.sluglineLabel ??
+      `${scenePackages.length} Scenes (${scenePackages[0]?.sceneCode ?? 'SC001'}–${scenePackages[scenePackages.length - 1]?.sceneCode ?? 'SC135'})`,
+    timebase,
+    width,
+    height,
+    timelineStartFrame: 0,
+    timelineEndFrame: totalDurationFrames,
+    totalDurationFrames,
+    startTimecode,
+    endTimecode,
+    clips: allClips,
+    postMusicStems:
+      options.postMusicStems && options.postMusicStems.length > 0
+        ? [...options.postMusicStems]
+        : undefined,
+    report: {
+      totalShots: allClips.length,
+      mezzanineCount,
+      ocfFallbackCount,
+      approvedFrame0Count,
+      unshotSlugCount,
+      bridgedTransitionCount,
+      fps,
+      warnings,
+      totalFrames: totalDurationFrames,
+      totalDurationSec,
+      startTimecode,
+      endTimecode,
+    },
   };
 }
 
@@ -854,13 +1051,79 @@ export function serializeFcp7Xmeml(project: InterchangeProject): string {
           </clipitem>`;
     });
 
+  // Optional Premiere Pro Editorial Music Score bin items (`04_POST_AUDIO/MUSIC_SCORE/` — strictly out of Flow prompts)
+  const musicBinXml: string[] = [];
+  const musicTrackXml: string[] = [];
+  if (project.postMusicStems && project.postMusicStems.length > 0) {
+    let musicCursor = 0;
+    for (let idx = 0; idx < project.postMusicStems.length; idx += 1) {
+      const cue = project.postMusicStems[idx]!;
+      const leaf = cue.canonicalRelPath.split(/[/\\]/).pop() ?? `${cue.cueId}.wav`;
+      const musicFileId = `file-mx-${escapeXml(leaf).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+      const cueDur = cue.durationFrames ?? Math.max(24, project.totalDurationFrames);
+      const cueUri = `file://localhost/${cue.canonicalRelPath.replace(/^\/+/, '')}`;
+      musicBinXml.push(`
+        <clip id="bin-mx-${idx + 1}">
+          <name>${escapeXml(leaf)}</name>
+          <duration>${cueDur}</duration>
+          ${rateBlock}
+          <file id="${musicFileId}">
+            <name>${escapeXml(leaf)}</name>
+            <pathurl>${escapeXml(cueUri)}</pathurl>
+            ${rateBlock}
+            <duration>${cueDur}</duration>
+            <media>
+              <audio>
+                <samplecharacteristics>
+                  <depth>24</depth>
+                  <samplerate>48000</samplerate>
+                </samplecharacteristics>
+                <channelcount>2</channelcount>
+              </audio>
+            </media>
+          </file>
+        </clip>`);
+      musicTrackXml.push(`
+          <clipitem id="clipitem-mx-${idx + 1}" premiereChannelType="stereo">
+            <name>${escapeXml(cue.title || leaf)}</name>
+            <duration>${cueDur}</duration>
+            ${rateBlock}
+            <start>${musicCursor}</start>
+            <end>${musicCursor + cueDur}</end>
+            <in>0</in>
+            <out>${cueDur}</out>
+            <file id="${musicFileId}"/>
+            <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+          </clipitem>`);
+      musicCursor += cueDur;
+    }
+  }
+
+  const optionalMusicBinBlock =
+    musicBinXml.length > 0
+      ? `
+      <bin>
+        <name>04_POST_AUDIO_MUSIC_SCORE</name>
+        <children>${musicBinXml.join('')}
+        </children>
+      </bin>`
+      : '';
+
+  const optionalMusicTrackBlock =
+    musicTrackXml.length > 0
+      ? `
+            <track>
+              ${musicTrackXml.join('')}
+            </track>`
+      : '';
+
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE xmeml>
 <xmeml version="4">
   <bin>
     <name>${escapeXml(project.sceneCode)} Editorial Turnover</name>
     <children>
-      ${binFilesXml.join('')}
+      ${binFilesXml.join('')}${optionalMusicBinBlock}
       <sequence id="${project.sequenceId}">
         <name>${escapeXml(project.sequenceName)}</name>
         <duration>${project.totalDurationFrames}</duration>
@@ -890,7 +1153,7 @@ export function serializeFcp7Xmeml(project: InterchangeProject): string {
             </format>
             <track>
               ${a1DryDialogueItems.join('')}
-            </track>
+            </track>${optionalMusicTrackBlock}
           </audio>
         </media>
       </sequence>
@@ -1071,6 +1334,55 @@ export function serializeOtioJson(project: InterchangeProject): string {
     };
   });
 
+  const otioTracks: Array<Record<string, unknown>> = [
+    {
+      OTIO_SCHEMA: 'Track.1',
+      name: 'VideoTrack 1',
+      kind: 'Video',
+      children: otioVideoChildren,
+    },
+    {
+      OTIO_SCHEMA: 'Track.1',
+      name: 'AudioTrack 1 (Dialogue_Dry_Sync)',
+      kind: 'Audio',
+      metadata: { role: 'Dialogue_Dry_Sync' },
+      children: otioDryDialogueChildren,
+    },
+  ];
+
+  if (project.postMusicStems && project.postMusicStems.length > 0) {
+    otioTracks.push({
+      OTIO_SCHEMA: 'Track.1',
+      name: 'AudioTrack 2 (Post_Music_Score)',
+      kind: 'Audio',
+      metadata: {
+        role: 'Editorial_Post_Music_Score',
+        note: 'Editorial Premiere Pro / OTIO score bin only; strictly excluded from Google Flow prompts.',
+      },
+      children: project.postMusicStems.map((cue) => {
+        const dur = cue.durationFrames ?? Math.max(24, project.totalDurationFrames);
+        return {
+          OTIO_SCHEMA: 'Clip.1',
+          name: cue.title,
+          source_range: {
+            OTIO_SCHEMA: 'TimeRange.1',
+            start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate },
+            duration: { OTIO_SCHEMA: 'RationalTime.1', value: dur, rate },
+          },
+          media_reference: {
+            OTIO_SCHEMA: 'ExternalReference.1',
+            target_url: `../../${cue.canonicalRelPath.replace(/^\/+/, '')}`,
+            available_range: {
+              OTIO_SCHEMA: 'TimeRange.1',
+              start_time: { OTIO_SCHEMA: 'RationalTime.1', value: 0, rate },
+              duration: { OTIO_SCHEMA: 'RationalTime.1', value: dur, rate },
+            },
+          },
+        };
+      }),
+    });
+  }
+
   const otioDoc = {
     OTIO_SCHEMA: 'Timeline.1',
     name: project.sequenceName,
@@ -1081,21 +1393,7 @@ export function serializeOtioJson(project: InterchangeProject): string {
     },
     tracks: {
       OTIO_SCHEMA: 'Stack.1',
-      children: [
-        {
-          OTIO_SCHEMA: 'Track.1',
-          name: 'VideoTrack 1',
-          kind: 'Video',
-          children: otioVideoChildren,
-        },
-        {
-          OTIO_SCHEMA: 'Track.1',
-          name: 'AudioTrack 1 (Dialogue_Dry_Sync)',
-          kind: 'Audio',
-          metadata: { role: 'Dialogue_Dry_Sync' },
-          children: otioDryDialogueChildren,
-        },
-      ],
+      children: otioTracks,
     },
     metadata: {
       craft_timeline: {

@@ -7,6 +7,8 @@ import {
   formatShortSceneLocation,
   parseSceneLightingClock,
 } from '../services/flowMasterSheetEngine';
+import type { HollywoodActId } from '../lib/sceneSubSetBlueprints135';
+import type { HollywoodDropContext } from '../services/hollywoodAssetPropagator';
 
 export interface NavigatorSceneRow {
   scene: ScreenplaySceneSpec;
@@ -35,23 +37,21 @@ interface SceneNavigatorSidebarProps {
   rows: NavigatorSceneRow[];
   selectedSceneNumber: number;
   onSelectScene: (sceneNumber: number) => void;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
   embedded?: boolean;
 }
 
-type ActFilter = 'ALL' | 'ACT_I' | 'ACT_II' | 'ACT_III';
+type ActFilter = 'ALL' | HollywoodActId;
 
-function matchesActFilter(actLabel: string, filter: ActFilter): boolean {
+function matchesActFilter(sceneNumber: number, filter: ActFilter): boolean {
   if (filter === 'ALL') return true;
-  const upper = actLabel.toUpperCase();
-  if (filter === 'ACT_I') {
-    return upper.startsWith('ACT I ') || upper === 'ACT I' || upper.startsWith('ACT I:');
-  }
-  if (filter === 'ACT_II') {
-    return upper.startsWith('ACT II');
-  }
-  if (filter === 'ACT_III') {
-    return upper.startsWith('ACT III');
-  }
+  if (filter === 'ACT_01') return sceneNumber >= 1 && sceneNumber <= 27;
+  if (filter === 'ACT_02A') return sceneNumber >= 28 && sceneNumber <= 46;
+  if (filter === 'ACT_02B') return sceneNumber >= 47 && sceneNumber <= 94;
+  if (filter === 'ACT_03') return sceneNumber >= 95;
   return true;
 }
 
@@ -59,16 +59,19 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
   rows,
   selectedSceneNumber,
   onSelectScene,
+  onHollywoodDrop,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [actFilter, setActFilter] = useState<ActFilter>('ALL');
+  const [dragOverScene, setDragOverScene] = useState<number | null>(null);
+  const [dragOverAct, setDragOverAct] = useState<ActFilter | null>(null);
   const activeButtonRef = useRef<HTMLButtonElement | null>(null);
   const navListRef = useRef<HTMLElement | null>(null);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return rows.filter((row) => {
-      if (!matchesActFilter(row.scene.act, actFilter)) {
+      if (!matchesActFilter(row.scene.sceneNumber, actFilter)) {
         return false;
       }
       if (!q) return true;
@@ -139,27 +142,58 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
 
         <div
           role="group"
-          aria-label="Filter scenes by act"
+          aria-label="Filter scenes by act or drop Act Reel .mov files"
           className="flex items-center gap-0.5 p-0.5 bg-[#0d0e11] border border-[var(--st-border)] rounded-[3px]"
         >
           {(
             [
-              { id: 'ALL', label: `All (${totalSceneCount})` },
-              { id: 'ACT_I', label: 'Act I' },
-              { id: 'ACT_II', label: 'Act II' },
-              { id: 'ACT_III', label: 'Act III' },
+              { id: 'ALL', label: 'All' },
+              { id: 'ACT_01', label: 'Act I' },
+              { id: 'ACT_02A', label: 'II-A' },
+              { id: 'ACT_02B', label: 'II-B' },
+              { id: 'ACT_03', label: 'Act III' },
             ] as const
           ).map((tab) => {
             const active = actFilter === tab.id;
+            const isDragHover = dragOverAct === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
+                data-testid={`act-header-tab-${tab.id}`}
                 onClick={() => setActFilter(tab.id)}
-                className={`flex-1 h-6 px-1.5 text-[11px] font-medium rounded-[2px] transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-                  active
-                    ? 'bg-[#222631] text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                onDragOver={(e) => {
+                  if (onHollywoodDrop && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (dragOverAct !== tab.id) setDragOverAct(tab.id);
+                  }
+                }}
+                onDragLeave={() => {
+                  setDragOverAct((cur) => (cur === tab.id ? null : cur));
+                }}
+                onDrop={(e) => {
+                  setDragOverAct(null);
+                  if (onHollywoodDrop && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void onHollywoodDrop(e.dataTransfer.files, {
+                      targetKind: tab.id === 'ALL' ? 'feature_lock' : 'act',
+                      actId: tab.id === 'ALL' ? undefined : tab.id,
+                    });
+                  }
+                }}
+                title={
+                  tab.id === 'ALL'
+                    ? `Show all ${totalSceneCount} scenes (or drop Full Feature Lock .mov here)`
+                    : `Filter ${tab.label} (or drop ${tab.label} Act Reel .mov here)`
+                }
+                className={`flex-1 h-6 px-1 text-[10.5px] font-medium rounded-[2px] transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  isDragHover
+                    ? 'bg-[#2d81ff]/25 text-white ring-1 ring-[#2d81ff]'
+                    : active
+                      ? 'bg-[#222631] text-white'
+                      : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {tab.label}
@@ -222,19 +256,47 @@ const SceneNavigatorSidebarInner: React.FC<SceneNavigatorSidebarProps> = ({
             const isEdited = row.hasDirectorOverride || row.hasFountainOverride;
             const platesReady = Boolean(row.hasLinkedPlates);
 
+            const isSceneDragOver = dragOverScene === row.scene.sceneNumber;
+
             return (
               <button
                 key={row.scene.sceneNumber}
                 ref={isSelected ? activeButtonRef : undefined}
                 type="button"
                 data-scene-row="true"
+                data-testid={`scene-bin-row-${sceneCode}`}
                 onClick={() => onSelectScene(row.scene.sceneNumber)}
+                onDragOver={(e) => {
+                  if (onHollywoodDrop && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (dragOverScene !== row.scene.sceneNumber) {
+                      setDragOverScene(row.scene.sceneNumber);
+                    }
+                  }
+                }}
+                onDragLeave={() => {
+                  setDragOverScene((cur) => (cur === row.scene.sceneNumber ? null : cur));
+                }}
+                onDrop={(e) => {
+                  setDragOverScene(null);
+                  if (onHollywoodDrop && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void onHollywoodDrop(e.dataTransfer.files, {
+                      targetKind: 'scene',
+                      sceneNumber: row.scene.sceneNumber,
+                    });
+                  }
+                }}
                 aria-current={isSelected ? 'true' : undefined}
-                title={`${sceneCode} · ${row.scene.slugline} · ${platesReady ? 'Plates linked' : 'No plates linked yet'}`}
+                title={`${sceneCode} · ${row.scene.slugline} · ${platesReady ? 'Plates linked' : 'No plates linked yet'} — Drop plates, dailies, ProRes .mov, or Scene Cut .mov here`}
                 className={`w-full text-left px-3 py-2.5 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[#2d81ff] ${
-                  isSelected
-                    ? 'bg-[#171a1f] text-white'
-                    : 'bg-transparent hover:bg-[#121417] text-slate-300'
+                  isSceneDragOver
+                    ? 'bg-[#2d81ff]/20 text-white ring-1 ring-inset ring-[#2d81ff]'
+                    : isSelected
+                      ? 'bg-[#171a1f] text-white'
+                      : 'bg-transparent hover:bg-[#121417] text-slate-300'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 min-w-0">

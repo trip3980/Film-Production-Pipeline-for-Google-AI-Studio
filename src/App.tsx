@@ -150,13 +150,16 @@ import {
   autoRelinkMezzanineDirectory,
   copyPlatePngToClipboard,
   getPersistedStudioRootHandle,
+  ingestHollywoodFilesToDiskAndProject,
   ingestShotFootageDrop,
   mountStudioRootDirectory,
   purgeTranscodeQueue,
+  scaffoldHollywoodProjectTree,
   stageCircledTakesForTranscode,
   stageScenePlatesToDisk,
   tryReadAutoloadWorkspaceFromStudioRoot,
 } from './services/studioDiskService';
+import type { HollywoodDropContext } from './services/hollywoodAssetPropagator';
 import { auditCompiledSceneRenderSafety } from './services/renderSafetyAuditor';
 import {
   getPrimarySceneBatchButtonLabel,
@@ -1861,6 +1864,67 @@ export function App(): React.ReactElement {
         ? `Ingested ${canonicalId} ★ ${takeCode} → ${result.stagedFileRelPath} (04_TRANSCODE_QUEUE untouched until manual AME staging).`
         : `Logged ${canonicalId} ★ ${takeCode} (${result.stagedFileRelPath}). Mount Studio Root Folder to write OCF dailies directly to disk.`,
     );
+  };
+
+  const handleHollywoodAssetDrop = async (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => {
+    const fileList = Array.from(files);
+    if (fileList.length === 0) return;
+    try {
+      const result = await ingestHollywoodFilesToDiskAndProject({
+        project: activeProject,
+        files: fileList,
+        context,
+        rootHandle: studioRootHandle,
+      });
+
+      if (result.items.length === 0) {
+        setStudioStatusBanner(result.statusMessage);
+        return;
+      }
+
+      const historyLabel =
+        result.items.length === 1
+          ? `Filed & Linked ${result.items[0]!.canonicalRelPath.split('/').pop() ?? result.items[0]!.originalName}`
+          : `Filed & Propagated ${result.items.length} Studio Assets`;
+
+      // Atomic history snapshot (`pushHistorySnapshot` via `updateActiveProject`) + IndexedDB autosave
+      updateActiveProject(historyLabel, () => result.updatedProject);
+      setBlobCacheVersion((v) => v + 1);
+      setStudioStatusBanner(result.statusMessage);
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error
+          ? err.message
+          : 'Unable to auto-rename and link dropped studio files.',
+      );
+    }
+  };
+
+  const handleScaffoldHollywoodTree = async () => {
+    try {
+      const result = await scaffoldHollywoodProjectTree(studioRootHandle, activeProject);
+      if (result.zipFallbackBytes) {
+        downloadBlobSafe({
+          filename: `${activeProject.projectTitle.replace(/[^A-Za-z0-9_-]+/g, '_')}_Hollywood_135Sc_Tree.zip`,
+          content: result.zipFallbackBytes,
+          mimeType: 'application/zip',
+        });
+        setStudioStatusBanner(
+          `Packaged canonical 135-scene Hollywood folder tree (${result.directoryCount} directories across 16 Studio Compounds) as ZIP.`,
+        );
+      } else {
+        setStudioStatusBanner(
+          `Scaffolded ${result.directoryCount} canonical Assistant Editor directories on disk (${activeProject.scenes.length} scenes · 16 Studio Compounds).`,
+        );
+      }
+    } catch (err) {
+      setStudioStatusBanner(
+        err instanceof Error ? err.message : 'Unable to scaffold Hollywood folder tree.',
+      );
+    }
   };
 
   const handleSwitchCircledTake = (shotId: string, takeNumber: number) => {
@@ -3658,6 +3722,8 @@ export function App(): React.ReactElement {
             onMasterSheetSaved={handleMasterSheetSaved}
             onRejectPdfUpload={(msg) => setStudioStatusBanner(msg)}
             onMountRoot={() => void handleMountStudioRoot()}
+            onScaffoldHollywoodTree={() => void handleScaffoldHollywoodTree()}
+            onHollywoodDrop={(files, ctx) => void handleHollywoodAssetDrop(files, ctx)}
             onStageSceneTakes={(sceneNum) =>
               void handleStageTakesForTranscode({ kind: 'scene', sceneNumber: sceneNum })
             }
@@ -4355,9 +4421,11 @@ export function App(): React.ReactElement {
                         void handleDropFilesOnSlot(sid, slotNum, files, scope)
                       }
                       onClearManualSlotLink={handleClearManualSlotLink}
+                      rootHandle={studioRootHandle}
                       onIngestFootageDrop={(sid, file) =>
                         void handleIngestShotFootageDrop(sid, file)
                       }
+                      onHollywoodDrop={(files, ctx) => void handleHollywoodAssetDrop(files, ctx)}
                       onSwitchCircledTake={handleSwitchCircledTake}
                       onCopyPlatePng={(name) => void handleCopyPlatePng(name)}
                     />
@@ -4468,6 +4536,8 @@ export function App(): React.ReactElement {
               onDropFilesOnSlot={(sid, slotNum, files, scope) =>
                 void handleDropFilesOnSlot(sid, slotNum, files, scope)
               }
+              rootHandle={studioRootHandle}
+              onHollywoodDrop={(files, ctx) => void handleHollywoodAssetDrop(files, ctx)}
               onClearManualSlotLink={handleClearManualSlotLink}
               onInsert4sPropCutaway={handleInsert4sPropCutaway}
               onOpenMasterStitcher={handleOpenMasterStitcher}

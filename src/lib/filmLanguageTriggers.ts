@@ -1165,6 +1165,95 @@ export function decomposeSceneWith12Triggers(
   const leadSpeaker = hasHumanCast ? castSpeakers[0] : null;
   const counterSpeaker = hasHumanCast ? castSpeakers[1] ?? castSpeakers[0] : null;
 
+  const speakerCharDict = options?.customCharactersByKey ?? CHARACTER_REFERENCE_BIBLE;
+  const speakerAliasRegexesById = new Map<string, RegExp[]>();
+  for (const spkId of castSpeakers) {
+    const tokens = new Set<string>([spkId.toLowerCase()]);
+    if (spkId === 'freddie') tokens.add('fred');
+    if (spkId === 'irene') {
+      tokens.add('mama');
+      tokens.add('mom');
+    }
+    if (spkId === 'jose') {
+      tokens.add('josé');
+      tokens.add('papa');
+      tokens.add('dad');
+    }
+    if (spkId === 'tilda' || spkId === 'matilda') {
+      tokens.add('tilda');
+      tokens.add('matilda');
+    }
+    if (spkId === 'wilfredo') tokens.add('abuelo');
+    for (const spec of Object.values(speakerCharDict)) {
+      if (spec.voiceProfileId === spkId || spec.key === spkId) {
+        const namePart = (spec.characterName ?? '').split(/[—(]/)[0]?.trim() ?? '';
+        for (const rawTok of namePart.toLowerCase().split(/[^a-z0-9áéíóúñ]+/)) {
+          if (
+            rawTok.length >= 3 &&
+            ![
+              'mr',
+              'mrs',
+              'ms',
+              'dr',
+              'aunt',
+              'uncle',
+              'the',
+              'flores',
+              'adult',
+              'young',
+              'teen',
+              'boy',
+              'girl',
+            ].includes(rawTok)
+          ) {
+            tokens.add(rawTok);
+          }
+        }
+      }
+    }
+    speakerAliasRegexesById.set(
+      spkId,
+      Array.from(tokens)
+        .filter((t) => t.length >= 3)
+        .map((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')),
+    );
+  }
+
+  /**
+   * Resolves which cast member from `castSpeakers` is actually named in a beat's visual prose
+   * (stripping possessive location/prop references like "Freddie's Bedroom" or "Mama's doorway"),
+   * picking the earliest-mentioned cast member so prompts match the reference sheet 1:1.
+   */
+  const resolveSpeakerMentionedInBeat = (
+    beatText: string | null | undefined,
+    fallback: string | null,
+  ): string | null => {
+    if (!hasHumanCast) return null;
+    if (!beatText || castSpeakers.length <= 1) return fallback;
+    const cleaned = beatText
+      .replace(
+        /\b[a-zA-Z]+(?:'s|’s)\s+(?!(?:forehead|chin|cheek|cheeks|shoulder|shoulders|arm|arms|hand|hands|wrist|wrists|sleeve|sleeves|collar|back|chest|face|lap|hair|neck|elbow|knee|fingers|palm|thumb)\b)[a-zA-Z]+\b/gi,
+        ' ',
+      )
+      .replace(/\b(?:portrait|photo|photograph|picture|memory)\s+of\s+[a-zA-Z]+(?:\s+[a-zA-Z]+)?\b/gi, ' ')
+      .toLowerCase();
+
+    let bestSpeaker: string | null = null;
+    let bestIndex = Number.POSITIVE_INFINITY;
+    for (const spkId of castSpeakers) {
+      const regexList = speakerAliasRegexesById.get(spkId);
+      if (!regexList) continue;
+      for (const re of regexList) {
+        const m = re.exec(cleaned);
+        if (m && m.index < bestIndex) {
+          bestIndex = m.index;
+          bestSpeaker = spkId;
+        }
+      }
+    }
+    return bestSpeaker ?? fallback;
+  };
+
   const isFastMontage = pacingMode === 'CRISIS_MONTAGE' || pacingMode === 'SPREE_MONTAGE';
   const isContemplative = pacingMode === 'CONTEMPLATIVE_HOLD';
   const defaultActionDur = isFastMontage ? 1.875 : isContemplative ? 6.25 : 3.875;
@@ -1240,6 +1329,12 @@ export function decomposeSceneWith12Triggers(
             ? `DISSOLVE_FLASHBACK_OPEN (${scene.era})`
             : `BACK_TO_PRESENT_TIMELINE (${scene.era})`;
 
+    const trInBeat = estSentences[0] ?? sanitizeScreenplayTextForLocked2D(scene.establishingBeat);
+    const trInSpeaker =
+      openComp === CompositionType.TACTILE_INSERT
+        ? null
+        : resolveSpeakerMentionedInBeat(trInBeat, leadSpeaker);
+
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'TR-IN',
@@ -1252,15 +1347,14 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(isFastMontage ? 1.75 : 4.25),
-      primarySpeakerId: openComp === CompositionType.TACTILE_INSERT ? null : leadSpeaker,
+      primarySpeakerId: trInSpeaker,
       includeCharacterInFrame: hasHumanCast && openComp !== CompositionType.TACTILE_INSERT,
       isChairFreePov: false,
       isDrawingOrHandInsert: openComp === CompositionType.TACTILE_INSERT,
       roomRefOverride: null,
       propRefHint: canonicalProps[0] ?? null,
       settleBeat0to2s: `Incoming ${tr.kind.replace(/_/g, ' ')} locks geometry cleanly inside ${locName}.`,
-      coreActionBeat2to13s:
-        estSentences[0] ?? sanitizeScreenplayTextForLocked2D(scene.establishingBeat),
+      coreActionBeat2to13s: trInBeat,
       landingHold13to15s: `Frame holds steady architectural alignment across the transition boundary.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
@@ -1271,8 +1365,8 @@ export function decomposeSceneWith12Triggers(
       voiceoverEditorialLine: null,
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: PRINTED_DOCUMENT_REGEX.test(estSentences[0] ?? ''),
-      eyelineLock: eyelineForSpeaker(leadSpeaker, 0),
-      characterHandleOverride: wardrobeHandleAtStage(leadSpeaker, 'early'),
+      eyelineLock: eyelineForSpeaker(trInSpeaker, 0),
+      characterHandleOverride: wardrobeHandleAtStage(trInSpeaker, 'early'),
       transitionLockNote: tr.visualRhymeNote,
     });
   }
@@ -1281,6 +1375,8 @@ export function decomposeSceneWith12Triggers(
   if (!state.incomingTransition || drafts[0]?.shotSize !== ShotScale.WIDE) {
     const isEraOrCrash =
       isFastMontage || /\b(?:192\d|1955|1969|1974|1976|1977|JUNE\s+1981)\b/i.test(scene.era + ' ' + scene.slugline);
+    const m01Beat = estSentences[0] ?? sanitizeScreenplayTextForLocked2D(scene.establishingBeat);
+    const m01Speaker = resolveSpeakerMentionedInBeat(m01Beat, leadSpeaker);
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'M01',
@@ -1297,15 +1393,14 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(isFastMontage ? 2.0 : isContemplative ? 7.25 : 4.5),
-      primarySpeakerId: leadSpeaker,
+      primarySpeakerId: m01Speaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: canonicalProps[0] ?? null,
       settleBeat0to2s: `Period ${scene.era} illumination and four-wall spatial depth settle across ${locName}.`,
-      coreActionBeat2to13s:
-        estSentences[0] ?? sanitizeScreenplayTextForLocked2D(scene.establishingBeat),
+      coreActionBeat2to13s: m01Beat,
       landingHold13to15s: `Hold steady 24mm geography across ${locName} before closer coverage.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
@@ -1328,8 +1423,8 @@ export function decomposeSceneWith12Triggers(
       voiceoverEditorialLine: null,
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
-      eyelineLock: eyelineForSpeaker(leadSpeaker, 0),
-      characterHandleOverride: wardrobeHandleAtStage(leadSpeaker, 'early'),
+      eyelineLock: eyelineForSpeaker(m01Speaker, 0),
+      characterHandleOverride: wardrobeHandleAtStage(m01Speaker, 'early'),
       transitionLockNote: null,
     });
   }
@@ -1468,6 +1563,11 @@ export function decomposeSceneWith12Triggers(
     // ========================================================================
     // 3. STANDARD TRIGGER 3: THRESHOLD / CONTINUOUS 3-STEP SPATIAL BRIDGE
     // ========================================================================
+    const thrBeat =
+      estSentences[1] ??
+      stgSentences[0] ??
+      `Subject crosses the doorway threshold into ${locName} and pauses to take in the room.`;
+    const thrSpeaker = resolveSpeakerMentionedInBeat(thrBeat, leadSpeaker);
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'THR-01',
@@ -1480,17 +1580,14 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(defaultActionDur),
-      primarySpeakerId: leadSpeaker,
+      primarySpeakerId: thrSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: null,
       settleBeat0to2s: `Doorframe threshold inside ${locName} anchors foreground geometry.`,
-      coreActionBeat2to13s:
-        estSentences[1] ??
-        stgSentences[0] ??
-        `Subject crosses the doorway threshold into ${locName} and pauses to take in the room.`,
+      coreActionBeat2to13s: thrBeat,
       landingHold13to15s: `Footsteps stop cleanly in balanced standing posture.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
@@ -1501,8 +1598,8 @@ export function decomposeSceneWith12Triggers(
       voiceoverEditorialLine: null,
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
-      eyelineLock: eyelineForSpeaker(leadSpeaker, 0),
-      characterHandleOverride: wardrobeHandleAtStage(leadSpeaker, 'early'),
+      eyelineLock: eyelineForSpeaker(thrSpeaker, 0),
+      characterHandleOverride: wardrobeHandleAtStage(thrSpeaker, 'early'),
       transitionLockNote: null,
     });
   }
@@ -1693,11 +1790,15 @@ export function decomposeSceneWith12Triggers(
         const voClause = voClauses[vIdx];
         const wc = countSpokenWords(voClause);
         const dur = snapToFrame24(Math.min(11.0, Math.max(3.25, wc * 0.38 + 1.0)));
-        const visualSubject =
-          hasHumanCast ? castSpeakers[vIdx % castSpeakers.length] : null;
         const visualBeat =
           actionSlices[vIdx % Math.max(1, actionSlices.length)] ??
           sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat);
+        const visualSubject = hasHumanCast
+          ? resolveSpeakerMentionedInBeat(
+              visualBeat,
+              castSpeakers[vIdx % castSpeakers.length],
+            )
+          : null;
 
         pushDraft({
           sceneNumber: n,
@@ -1987,7 +2088,10 @@ export function decomposeSceneWith12Triggers(
             isMotif && isFloresHouse
               ? 'cat'
               : hasHumanCast
-                ? castSpeakers[(bIdx + sIdx) % castSpeakers.length]
+                ? resolveSpeakerMentionedInBeat(
+                    sent,
+                    castSpeakers[(bIdx + sIdx) % castSpeakers.length],
+                  )
                 : null;
           const role: TheatricalCutRole = isMotif
             ? 'MOTIF_CUTAWAY'
@@ -2102,33 +2206,75 @@ export function decomposeSceneWith12Triggers(
             : leadSpeaker ?? 'freddie';
         const cleanExtra = sanitizeQuoteFreeDialogue(scene.dialogueLine).cleaned;
         let attachedToExistingSilentCut = false;
+        const isEligibleSilentCut = (cand: DraftCut): boolean =>
+          !cand.spokenLine &&
+          !cand.voiceoverEditorialLine &&
+          cand.includeCharacterInFrame &&
+          cand.primarySpeakerId !== 'cat' &&
+          !cand.isChairFreePov;
+
+        // Prefer a silent non-reaction cut already assigned to `spk`, then any non-reaction cut,
+        // and only repurpose a listener reaction cut as last resort (updating its title & prose to match `spk`).
+        let targetIdx = -1;
         for (let dIdx = drafts.length - 1; dIdx >= 0; dIdx -= 1) {
           const cand = drafts[dIdx];
-          if (
-            !cand.spokenLine &&
-            !cand.voiceoverEditorialLine &&
-            cand.includeCharacterInFrame &&
-            cand.primarySpeakerId !== 'cat' &&
-            !cand.isChairFreePov
-          ) {
-            const isExtraVo = scene.dialogueMode === SpeechMode.OFFSCREEN_VOICEOVER;
-            drafts[dIdx] = {
-              ...cand,
-              role: isExtraVo ? cand.role : 'SPOKEN_SINGLE',
-              primarySpeakerId: spk,
-              characterHandleOverride: wardrobeHandleAtStage(spk, 'late') ?? cand.characterHandleOverride,
-              speechMode: isExtraVo
-                ? SpeechMode.OFFSCREEN_VOICEOVER
-                : SpeechMode.ONSCREEN_LIP_SYNC,
-              deliveryType: isExtraVo ? 'voiceover_vo' : 'onscreen',
-              closedMouthOnVoiceover: isExtraVo,
-              spokenLine: isExtraVo ? null : cleanExtra,
-              voiceoverEditorialLine: isExtraVo ? cleanExtra : null,
-              voiceoverSpeakerId: isExtraVo ? spk : null,
-            };
-            attachedToExistingSilentCut = true;
+          if (isEligibleSilentCut(cand) && cand.role !== 'LISTENER_REACTION' && cand.primarySpeakerId === spk) {
+            targetIdx = dIdx;
             break;
           }
+        }
+        if (targetIdx < 0) {
+          for (let dIdx = drafts.length - 1; dIdx >= 0; dIdx -= 1) {
+            const cand = drafts[dIdx];
+            if (isEligibleSilentCut(cand) && cand.role !== 'LISTENER_REACTION') {
+              targetIdx = dIdx;
+              break;
+            }
+          }
+        }
+        if (targetIdx < 0) {
+          for (let dIdx = drafts.length - 1; dIdx >= 0; dIdx -= 1) {
+            if (isEligibleSilentCut(drafts[dIdx])) {
+              targetIdx = dIdx;
+              break;
+            }
+          }
+        }
+
+        if (targetIdx >= 0) {
+          const cand = drafts[targetIdx];
+          const isExtraVo = scene.dialogueMode === SpeechMode.OFFSCREEN_VOICEOVER;
+          const repurposedFromReaction =
+            !isExtraVo && (cand.role === 'LISTENER_REACTION' || cand.primarySpeakerId !== spk);
+          drafts[targetIdx] = {
+            ...cand,
+            role: isExtraVo ? cand.role : 'SPOKEN_SINGLE',
+            title: repurposedFromReaction
+              ? `${scene.title} — ${spk.toUpperCase()} Spoken Single`
+              : cand.title,
+            primarySpeakerId: spk,
+            characterHandleOverride: wardrobeHandleAtStage(spk, 'late') ?? null,
+            eyelineLock: repurposedFromReaction ? eyelineForSpeaker(spk, 0) : cand.eyelineLock,
+            settleBeat0to2s: repurposedFromReaction
+              ? `Speaker holds grounded ${cand.lensMm} axis posture inside ${locName} before speaking.`
+              : cand.settleBeat0to2s,
+            coreActionBeat2to13s: repurposedFromReaction
+              ? sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat)
+              : cand.coreActionBeat2to13s,
+            landingHold13to15s: repurposedFromReaction
+              ? `Speaker closes lips cleanly after final syllable and holds subtext gaze.`
+              : cand.landingHold13to15s,
+            shotPurpose: repurposedFromReaction ? 'SPOKEN_SINGLE_DIALOGUE' : cand.shotPurpose,
+            speechMode: isExtraVo
+              ? SpeechMode.OFFSCREEN_VOICEOVER
+              : SpeechMode.ONSCREEN_LIP_SYNC,
+            deliveryType: isExtraVo ? 'voiceover_vo' : 'onscreen',
+            closedMouthOnVoiceover: isExtraVo,
+            spokenLine: isExtraVo ? null : cleanExtra,
+            voiceoverEditorialLine: isExtraVo ? cleanExtra : null,
+            voiceoverSpeakerId: isExtraVo ? spk : null,
+          };
+          attachedToExistingSilentCut = true;
         }
         if (!attachedToExistingSilentCut) {
           const listener = castSpeakers.find((id) => id !== spk) ?? counterSpeaker;
@@ -2149,7 +2295,9 @@ export function decomposeSceneWith12Triggers(
     // Summary-backed scene decomposition: sentence-by-sentence silent staging + V.O./dialogue splitter
     for (let sIdx = 0; sIdx < stgSentences.length; sIdx += 1) {
       const sent = stgSentences[sIdx];
-      const spk = hasHumanCast ? castSpeakers[sIdx % castSpeakers.length] : null;
+      const spk = hasHumanCast
+        ? resolveSpeakerMentionedInBeat(sent, castSpeakers[sIdx % castSpeakers.length])
+        : null;
       const stageHint: 'early' | 'mid' | 'late' =
         sIdx === 0 ? 'early' : sIdx === stgSentences.length - 1 ? 'late' : 'mid';
       pushDraft({
@@ -2301,6 +2449,10 @@ export function decomposeSceneWith12Triggers(
       transitionLockNote: null,
     });
 
+    const art03Action = sanitizeScreenplayTextForLocked2D(scene.insertPropDetail);
+    const art03Fallback = counterSpeaker !== 'freddie' ? counterSpeaker : null;
+    const art03Speaker = resolveSpeakerMentionedInBeat(art03Action, art03Fallback);
+
     pushDraft({
       sceneNumber: n,
       legacyCutCode: 'ART-03',
@@ -2313,14 +2465,14 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(3.0),
-      primarySpeakerId: counterSpeaker !== 'freddie' ? counterSpeaker : null,
-      includeCharacterInFrame: Boolean(counterSpeaker && counterSpeaker !== 'freddie'),
-      isChairFreePov: !(counterSpeaker && counterSpeaker !== 'freddie'),
+      primarySpeakerId: art03Speaker,
+      includeCharacterInFrame: Boolean(art03Speaker),
+      isChairFreePov: !art03Speaker,
       isDrawingOrHandInsert: false,
       roomRefOverride: null,
       propRefHint: artProp,
       settleBeat0to2s: `Subjective artist sightline isolates light and shadow across the observed form.`,
-      coreActionBeat2to13s: sanitizeScreenplayTextForLocked2D(scene.insertPropDetail),
+      coreActionBeat2to13s: art03Action,
       landingHold13to15s: `Form holds sculptural stillness in north light.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
@@ -2332,7 +2484,7 @@ export function decomposeSceneWith12Triggers(
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: true,
       eyelineLock: 'looking screen-left',
-      characterHandleOverride: null,
+      characterHandleOverride: wardrobeHandleAtStage(art03Speaker, 'mid'),
       transitionLockNote: null,
     });
 
@@ -2571,6 +2723,9 @@ export function decomposeSceneWith12Triggers(
       pText,
     );
 
+    const handIdentitySpeaker =
+      isHandIdentity && hasHumanCast ? resolveSpeakerMentionedInBeat(pText, leadSpeaker) : null;
+
     pushDraft({
       sceneNumber: n,
       legacyCutCode: `PROP-${pIdx + 1}`,
@@ -2583,8 +2738,8 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(isFastMontage ? 1.625 : 3.25),
-      primarySpeakerId: isHandIdentity && hasHumanCast ? leadSpeaker : null,
-      includeCharacterInFrame: isHandIdentity && hasHumanCast,
+      primarySpeakerId: handIdentitySpeaker,
+      includeCharacterInFrame: Boolean(handIdentitySpeaker),
       isChairFreePov: false,
       isDrawingOrHandInsert: true,
       roomRefOverride: null,
@@ -2608,7 +2763,9 @@ export function decomposeSceneWith12Triggers(
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: PRINTED_DOCUMENT_REGEX.test(pText + ' ' + fullSceneText),
       eyelineLock: null,
-      characterHandleOverride: isHandIdentity ? wardrobeHandleAtStage(leadSpeaker, 'late') : null,
+      characterHandleOverride: handIdentitySpeaker
+        ? wardrobeHandleAtStage(handIdentitySpeaker, 'late')
+        : null,
       transitionLockNote: null,
     });
   }
@@ -2742,6 +2899,10 @@ export function decomposeSceneWith12Triggers(
             : ShotScale.CLOSE_UP;
       const useChar = hasHumanCast && patternSlot !== 0;
 
+      const fragSpk = useChar
+        ? resolveSpeakerMentionedInBeat(fragSentence, spk)
+        : null;
+
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `FRAG-${String(fillIdx + 1).padStart(2, '0')}`,
@@ -2758,7 +2919,7 @@ export function decomposeSceneWith12Triggers(
         editorialLens,
         scenePacingMode: pacingMode,
         editorialDurationSec: snapToFrame24(1.625 + (fillIdx % 4) * 0.25),
-        primarySpeakerId: useChar ? spk : null,
+        primarySpeakerId: fragSpk,
         includeCharacterInFrame: useChar,
         isChairFreePov: !hasHumanCast,
         isDrawingOrHandInsert: patternSlot === 0 && hasHumanCast,
@@ -2776,12 +2937,16 @@ export function decomposeSceneWith12Triggers(
         voiceoverEditorialLine: null,
         voiceoverSpeakerId: null,
         painterlyNonGibberishPrintLock: false,
-        eyelineLock: useChar ? eyelineForSpeaker(spk, fillIdx) : null,
+        eyelineLock: useChar ? eyelineForSpeaker(fragSpk, fillIdx) : null,
         characterHandleOverride:
-          n === 14 && spk === 'lorene' ? '@Lorene_Cabin_01b' : wardrobeHandleAtStage(spk, 'mid'),
+          n === 14 && fragSpk === 'lorene' ? '@Lorene_Cabin_01b' : wardrobeHandleAtStage(fragSpk, 'mid'),
         transitionLockNote: null,
       });
     } else if (patternSlot === 0) {
+      const rxAction =
+        stgSentences[fillIdx % Math.max(1, stgSentences.length)] ??
+        `Silent subtext absorption with closed lips and steady eyeline.`;
+      const rxSpk = hasHumanCast ? resolveSpeakerMentionedInBeat(rxAction, spk) : null;
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `RX-FILL-${fillIdx + 1}`,
@@ -2794,16 +2959,14 @@ export function decomposeSceneWith12Triggers(
         editorialLens,
         scenePacingMode: pacingMode,
         editorialDurationSec: snapToFrame24(defaultReactionDur),
-        primarySpeakerId: spk,
-        includeCharacterInFrame: Boolean(spk),
+        primarySpeakerId: rxSpk,
+        includeCharacterInFrame: Boolean(rxSpk),
         isChairFreePov: !hasHumanCast,
         isDrawingOrHandInsert: false,
         roomRefOverride: null,
         propRefHint: null,
         settleBeat0to2s: `50mm single holds quiet breathing posture inside ${locName}.`,
-        coreActionBeat2to13s:
-          stgSentences[fillIdx % Math.max(1, stgSentences.length)] ??
-          `Silent subtext absorption with closed lips and steady eyeline.`,
+        coreActionBeat2to13s: rxAction,
         landingHold13to15s: `Clean 12-frame tail handle hold.`,
         spokenLine: null,
         speechMode: SpeechMode.NONE,
@@ -2814,11 +2977,15 @@ export function decomposeSceneWith12Triggers(
         voiceoverEditorialLine: null,
         voiceoverSpeakerId: null,
         painterlyNonGibberishPrintLock: false,
-        eyelineLock: eyelineForSpeaker(spk, fillIdx),
-        characterHandleOverride: wardrobeHandleAtStage(spk, 'mid'),
+        eyelineLock: eyelineForSpeaker(rxSpk, fillIdx),
+        characterHandleOverride: wardrobeHandleAtStage(rxSpk, 'mid'),
         transitionLockNote: null,
       });
     } else if (patternSlot === 1) {
+      const axisAction =
+        estSentences[fillIdx % Math.max(1, estSentences.length)] ??
+        sanitizeScreenplayTextForLocked2D(scene.establishingBeat);
+      const axisSpk = hasHumanCast ? resolveSpeakerMentionedInBeat(axisAction, spk) : null;
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `AXIS-FILL-${fillIdx + 1}`,
@@ -2833,16 +3000,14 @@ export function decomposeSceneWith12Triggers(
         editorialLens,
         scenePacingMode: pacingMode,
         editorialDurationSec: snapToFrame24(defaultActionDur),
-        primarySpeakerId: spk,
-        includeCharacterInFrame: Boolean(spk),
+        primarySpeakerId: axisSpk,
+        includeCharacterInFrame: Boolean(axisSpk),
         isChairFreePov: !hasHumanCast,
         isDrawingOrHandInsert: false,
         roomRefOverride: null,
         propRefHint: propPick,
         settleBeat0to2s: `Reverse 28mm architectural plane anchors room depth inside ${locName}.`,
-        coreActionBeat2to13s:
-          estSentences[fillIdx % Math.max(1, estSentences.length)] ??
-          sanitizeScreenplayTextForLocked2D(scene.establishingBeat),
+        coreActionBeat2to13s: axisAction,
         landingHold13to15s: `Balanced room blocking settles cleanly.`,
         spokenLine: null,
         speechMode: SpeechMode.NONE,
@@ -2857,8 +3022,8 @@ export function decomposeSceneWith12Triggers(
         voiceoverEditorialLine: null,
         voiceoverSpeakerId: null,
         painterlyNonGibberishPrintLock: false,
-        eyelineLock: eyelineForSpeaker(spk, fillIdx),
-        characterHandleOverride: wardrobeHandleAtStage(spk, 'mid'),
+        eyelineLock: eyelineForSpeaker(axisSpk, fillIdx),
+        characterHandleOverride: wardrobeHandleAtStage(axisSpk, 'mid'),
         transitionLockNote: null,
       });
     } else if (patternSlot === 2) {
@@ -2898,6 +3063,10 @@ export function decomposeSceneWith12Triggers(
         transitionLockNote: null,
       });
     } else if (patternSlot === 3) {
+      const actSentence =
+        stgSentences[fillIdx % Math.max(1, stgSentences.length)] ??
+        sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat);
+      const actSpk = hasHumanCast ? resolveSpeakerMentionedInBeat(actSentence, spk) : null;
       pushDraft({
         sceneNumber: n,
         legacyCutCode: `ACT-FILL-${fillIdx + 1}`,
@@ -2910,16 +3079,14 @@ export function decomposeSceneWith12Triggers(
         editorialLens,
         scenePacingMode: pacingMode,
         editorialDurationSec: snapToFrame24(defaultActionDur),
-        primarySpeakerId: spk,
-        includeCharacterInFrame: Boolean(spk),
+        primarySpeakerId: actSpk,
+        includeCharacterInFrame: Boolean(actSpk),
         isChairFreePov: !hasHumanCast,
         isDrawingOrHandInsert: false,
         roomRefOverride: null,
         propRefHint: propPick,
         settleBeat0to2s: `35mm waist-up medium frame anchors natural posture inside ${locName}.`,
-        coreActionBeat2to13s:
-          stgSentences[fillIdx % Math.max(1, stgSentences.length)] ??
-          sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat),
+        coreActionBeat2to13s: actSentence,
         landingHold13to15s: `Completed weight transfer settles into quiet poise.`,
         spokenLine: null,
         speechMode: SpeechMode.NONE,
@@ -2936,8 +3103,8 @@ export function decomposeSceneWith12Triggers(
         voiceoverEditorialLine: null,
         voiceoverSpeakerId: null,
         painterlyNonGibberishPrintLock: false,
-        eyelineLock: eyelineForSpeaker(spk, fillIdx),
-        characterHandleOverride: wardrobeHandleAtStage(spk, 'late'),
+        eyelineLock: eyelineForSpeaker(actSpk, fillIdx),
+        characterHandleOverride: wardrobeHandleAtStage(actSpk, 'late'),
         transitionLockNote: null,
       });
     } else {
@@ -3019,6 +3186,8 @@ export function decomposeSceneWith12Triggers(
     codaSentences.join(' ') ||
     `Final physical posture settles inside ${locName} as ambient ${scene.era} light holds steady.`;
 
+  const codaSpeaker = resolveSpeakerMentionedInBeat(codaText, leadSpeaker);
+
   if (outTr) {
     const isMatchOut = outTr.kind === 'MATCH_CUT_OUT';
     const outScale = isMatchOut ? outTr.lockedScale : ShotScale.CLOSE_UP;
@@ -3043,7 +3212,7 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(isFastMontage ? 2.0 : 4.5),
-      primarySpeakerId: outComp === CompositionType.TACTILE_INSERT ? null : leadSpeaker,
+      primarySpeakerId: outComp === CompositionType.TACTILE_INSERT ? null : codaSpeaker,
       includeCharacterInFrame: hasHumanCast && outComp !== CompositionType.TACTILE_INSERT,
       isChairFreePov: false,
       isDrawingOrHandInsert: outComp === CompositionType.TACTILE_INSERT,
@@ -3061,8 +3230,8 @@ export function decomposeSceneWith12Triggers(
       voiceoverEditorialLine: null,
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
-      eyelineLock: eyelineForSpeaker(leadSpeaker, 0),
-      characterHandleOverride: wardrobeHandleAtStage(leadSpeaker, 'late'),
+      eyelineLock: eyelineForSpeaker(codaSpeaker, 0),
+      characterHandleOverride: wardrobeHandleAtStage(codaSpeaker, 'late'),
       transitionLockNote: outTr.visualRhymeNote,
     });
   } else {
@@ -3080,7 +3249,7 @@ export function decomposeSceneWith12Triggers(
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: snapToFrame24(isFastMontage ? 2.25 : isContemplative ? 8.25 : 4.75),
-      primarySpeakerId: leadSpeaker,
+      primarySpeakerId: codaSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
       isDrawingOrHandInsert: false,
@@ -3104,8 +3273,8 @@ export function decomposeSceneWith12Triggers(
       voiceoverEditorialLine: null,
       voiceoverSpeakerId: null,
       painterlyNonGibberishPrintLock: false,
-      eyelineLock: eyelineForSpeaker(leadSpeaker, 0),
-      characterHandleOverride: wardrobeHandleAtStage(leadSpeaker, 'late'),
+      eyelineLock: eyelineForSpeaker(codaSpeaker, 0),
+      characterHandleOverride: wardrobeHandleAtStage(codaSpeaker, 'late'),
       transitionLockNote:
         n === 2 || n === 9 || n === 29 || n === 81 || n === 113
           ? `Flashback return boundary back to present timeline in Scene ${String(n + 1).padStart(3, '0')}`

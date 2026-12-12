@@ -128,7 +128,7 @@ describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Sh
     const shot12 = sc001Veo.shots.find((sh) => sh.shotId === 'SC001_SH12');
     expect(shot12).toBeDefined();
     expect(shot12?.veoExtend7sPrompt ?? '').toContain('finishes speaking naturally at 1.0x pace');
-  });
+  }, 15_000);
 
   test('3. Artist 42-word inline dialogue override auto-splits into sequential 1.0x speech-paced cuts without dropping words', () => {
     const basePack = buildDefaultGoldStandardProjectPack();

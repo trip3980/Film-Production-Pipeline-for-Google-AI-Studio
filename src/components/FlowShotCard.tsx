@@ -15,6 +15,11 @@ import {
 import type { ManualSlotPlateLink, PlateApplyScope, ProjectPack } from '../types/projectPack';
 import type { DeferredHandheldPropCue, StudioPromptMode } from '../types/promptBubbles';
 import type { ShotTakeEntry } from '../lib/craftNaming';
+import type { HollywoodDropContext } from '../services/hollywoodAssetPropagator';
+import {
+  attachOutbound4kPlateToDragEvent,
+  prehydrateShotPlatesForOutboundDrag,
+} from '../services/outboundFlowDragService';
 import { copyTextSafe, parseJsonSafe } from '../utils/exportSafe';
 import { SlotPlateLinkPopover } from './SlotPlateLinkPopover';
 
@@ -55,7 +60,12 @@ export interface FlowShotCardProps {
     slotNumber: 1 | 2 | 3,
     scope: PlateApplyScope,
   ) => void;
+  rootHandle?: FileSystemDirectoryHandle | null;
   onIngestFootageDrop?: (shotId: string, file: File) => void | Promise<void>;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
   onSwitchCircledTake?: (shotId: string, takeNumber: number) => void;
   onCopyPlatePng?: (fullFileName: string) => void | Promise<void>;
 }
@@ -104,7 +114,9 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   onLinkSlotPlate,
   onDropFilesOnSlot,
   onClearManualSlotLink,
+  rootHandle,
   onIngestFootageDrop,
+  onHollywoodDrop,
   onSwitchCircledTake,
   onCopyPlatePng,
 }) => {
@@ -112,6 +124,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     | 'primary'
     | 'alt'
     | 'both'
+    | 'shotId'
     | 'filename'
     | 'b_rig'
     | 'b_cam'
@@ -193,6 +206,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
       | 'primary'
       | 'alt'
       | 'both'
+      | 'shotId'
       | 'filename'
       | 'b_rig'
       | 'b_cam'
@@ -258,11 +272,31 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
   );
   const deferredProp = shot.stagingGuide.deferredHandheldProp;
 
+  const resolveSlotCanonicalRelPath = (slot: CompiledFlowShot['flowReferenceSlots'][number]): string | undefined => {
+    const plates = Object.values(project.linkedPlatesById ?? {});
+    const fullName = slot.fullFileName || slot.masterFilename;
+    const matched = plates.find(
+      (p) =>
+        (slot.linkedAssetId && p.assetId === slot.linkedAssetId) ||
+        p.filename === fullName ||
+        (p.matchedHandle === slot.handle && p.docLink?.relPath),
+    );
+    return matched?.docLink?.relPath;
+  };
+
+  const prehydrateCardPlates = () => {
+    const relPaths = slots.map((s) => resolveSlotCanonicalRelPath(s));
+    const lockedRef = project.lockedStageShotsByShotId?.[shot.shotId]?.startDocLink?.relPath;
+    if (lockedRef) relPaths.push(lockedRef);
+    void prehydrateShotPlatesForOutboundDrag(rootHandle ?? null, relPaths);
+  };
+
   return (
     <article
       data-testid={`shot-card-${shot.shotId}`}
       aria-label={`${shot.shotId} — ${framingLabel}`}
       onClick={() => onSelectShot(shot.shotId)}
+      onPointerEnter={prehydrateCardPlates}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files') && !dragOverSlot) {
           e.preventDefault();
@@ -277,8 +311,19 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
       onDrop={(e) => {
         setIsCardFootageDragOver(false);
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          if (onHollywoodDrop) {
+            e.preventDefault();
+            e.stopPropagation();
+            void onHollywoodDrop(e.dataTransfer.files, {
+              targetKind: 'shot',
+              sceneNumber,
+              shotId: shot.shotId,
+              shotNumber: shot.shotNumber,
+            });
+            return;
+          }
           const file = Array.from(e.dataTransfer.files).find((f) =>
-            f.type.startsWith('video/') || /\.(mp4|mov|mxf|webm|mkv)$/i.test(f.name),
+            f.type.startsWith('video/') || /\.(m4v|mp4|mov|mxf|webm|mkv)$/i.test(f.name),
           );
           if (file && onIngestFootageDrop) {
             e.preventDefault();
@@ -300,13 +345,33 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
       {/* Section 1: Header Row + Single Primary [Copy Shot ▾] Split Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 tabular-nums">
-          <span
-            className={`font-mono font-semibold ${
-              isSelected ? 'text-[#60a5fa]' : 'text-slate-100'
+          <button
+            type="button"
+            data-testid={`copy-shot-name-btn-${shot.shotId}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void triggerCopy('shotId', shot.shotId);
+            }}
+            aria-label={`Copy shot name ${shot.shotId} for clip naming`}
+            title={`Copy shot name "${shot.shotId}" for clip file management`}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-[3px] border px-2 font-mono text-xs font-semibold tabular-nums transition-colors ${
+              copiedState === 'shotId'
+                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                : isSelected
+                  ? 'border-[#2d81ff]/45 bg-[#2d81ff]/15 text-[#60a5fa] hover:border-[#2d81ff]/75 hover:bg-[#2d81ff]/25'
+                  : 'border-white/15 bg-[#171a1f] text-slate-100 hover:border-white/30 hover:bg-[#1f242c]'
             }`}
           >
-            {shot.shotId}
-          </span>
+            <span>{shot.shotId}</span>
+            {copiedState === 'shotId' ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                <span className="font-sans text-[10px] font-medium text-emerald-300">Copied</span>
+              </>
+            ) : (
+              <Copy className="h-3 w-3 opacity-70" aria-hidden="true" />
+            )}
+          </button>
           <span aria-hidden="true" className="text-slate-600">
             ·
           </span>
@@ -522,7 +587,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                 }}
                 className="flex w-full items-center justify-between rounded-[3px] px-2.5 py-1.5 text-left text-slate-300 hover:bg-white/10 hover:text-white"
               >
-                <span>Copy Editorial Clip ID</span>
+                <span>Copy Clip Filename ({shot.dailyFilename})</span>
               </button>
               <div className="my-1 h-px bg-[var(--st-border)]" role="separator" />
               <button
@@ -702,11 +767,30 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                               : s.isVehicleOrCabinSubject
                                 ? 'Veh'
                                 : 'Prop';
+                      const chipFilename = s.fullFileName || s.masterFilename;
+                      const chipRelPath = resolveSlotCanonicalRelPath(s);
                       return (
                         <span
                           key={s.slotNumber}
-                          title={`${s.roleLabel}: ${s.handle}`}
-                          className="font-mono text-[9.5px] px-1.5 py-0.5 rounded-[2px] bg-[#0b0c0e] border border-white/10 text-slate-300 max-w-[130px] truncate"
+                          draggable
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            attachOutbound4kPlateToDragEvent(e, {
+                              canonicalRelPath: chipRelPath,
+                              canonicalFilename: chipFilename,
+                              internalManualLink: {
+                                handle: s.handle,
+                                label: s.humanDisplayBadge,
+                                humanDisplayBadge: s.humanDisplayBadge,
+                                masterFilename: chipFilename,
+                                lightingClock: s.lightingClock,
+                                isVehicleOrCabinSubject: s.isVehicleOrCabinSubject,
+                              },
+                              compiledFlowPromptToCopy: activeFlowPromptForCopy,
+                            });
+                          }}
+                          title={`${s.roleLabel}: ${s.handle} — Drag 4K Master PNG straight to Google Flow (auto-copies shot prompt)`}
+                          className="font-mono text-[9.5px] px-1.5 py-0.5 rounded-[2px] bg-[#0b0c0e] border border-white/10 text-slate-300 hover:border-white/30 max-w-[130px] truncate cursor-grab active:cursor-grabbing"
                         >
                           {rolePrefix}: {s.handle}
                         </span>
@@ -797,10 +881,29 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                       const fullFilename = slot.fullFileName || slot.masterFilename;
                       const isSlotCopied = copiedState === (`code_${slotNum}` as const);
 
+                      const slotRelPath = resolveSlotCanonicalRelPath(slot);
+
                       return (
                         <div
                           key={`active-slot-${slotNum}`}
                           data-testid={`shot-slot-row-${shot.shotId}-${slotNum}`}
+                          draggable
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            attachOutbound4kPlateToDragEvent(e, {
+                              canonicalRelPath: slotRelPath,
+                              canonicalFilename: fullFilename,
+                              internalManualLink: {
+                                handle: slot.handle,
+                                label: slot.humanDisplayBadge,
+                                humanDisplayBadge: slot.humanDisplayBadge,
+                                masterFilename: fullFilename,
+                                lightingClock: slot.lightingClock,
+                                isVehicleOrCabinSubject: slot.isVehicleOrCabinSubject,
+                              },
+                              compiledFlowPromptToCopy: activeFlowPromptForCopy,
+                            });
+                          }}
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -810,7 +913,7 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
                             setDragOverSlot((cur) => (cur === slotNum ? null : cur));
                           }}
                           onDrop={(e) => handleSlotDrop(e, slotNum)}
-                          className={`flex items-start justify-between gap-2.5 p-2 rounded-[3px] border transition-colors ${
+                          className={`flex items-start justify-between gap-2.5 p-2 rounded-[3px] border transition-colors cursor-grab active:cursor-grabbing ${
                             isDraggingOver
                               ? 'border-[#2d81ff] bg-[#171a1f]'
                               : 'border-white/10 bg-[#14161b] hover:border-white/20'

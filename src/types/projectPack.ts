@@ -367,6 +367,42 @@ export interface ManualSlotPlateLink {
   appliedScope?: PlateApplyScope;
 }
 
+export interface EditorialAssetLinkRecord {
+  assetKey: string;
+  canonicalRelPath: string;
+  originalFilename: string;
+  kind:
+    | 'character_bible_pdf'
+    | 'stage_blueprint_pdf'
+    | 'scene_continuity_pdf'
+    | 'dry_dialogue_wav'
+    | 'post_dialogue_dx_wav'
+    | 'post_music_score_wav'
+    | 'scene_cut_mov'
+    | 'act_reel_mov'
+    | 'feature_lock_mov'
+    | 'premiere_project'
+    | 'script_file';
+  version: number;
+  byteSize: number;
+  fingerprint: string;
+  sceneNumber?: number;
+  shotId?: string;
+  actId?: 'ACT_01' | 'ACT_02A' | 'ACT_02B' | 'ACT_03';
+  subjectSlug?: string;
+  updatedAtIso: string;
+}
+
+export interface ProjectEditorialAssemblyRegistry {
+  referenceBiblePdfsByKey?: Record<string, EditorialAssetLinkRecord>;
+  postAudioStemsByKey?: Record<string, EditorialAssetLinkRecord>;
+  sceneCutsByScene?: Record<number, EditorialAssetLinkRecord[]>;
+  actReelsByActId?: Partial<
+    Record<'ACT_01' | 'ACT_02A' | 'ACT_02B' | 'ACT_03', EditorialAssetLinkRecord[]>
+  >;
+  featureLocks?: EditorialAssetLinkRecord[];
+}
+
 export interface ProjectPack {
   projectId: string;
   projectTitle: string;
@@ -422,6 +458,7 @@ export interface ProjectPack {
   lockedStageShotsByShotId?: Record<string, LockedShotStageRecord>;
   environmentClustersById?: Record<string, AnimeEnvironmentClusterRecord>;
   stageProductionSpecsByShotId?: Record<string, ArtCraftShotProductionSpec>;
+  editorialAssemblyRegistry?: ProjectEditorialAssemblyRegistry;
 }
 
 export function manifestCharacterToIngredient(

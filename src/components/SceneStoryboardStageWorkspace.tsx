@@ -16,6 +16,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import * as THREE from 'three';
 import type { ProjectPack } from '../types/projectPack';
 import type {
@@ -69,7 +70,7 @@ import {
   buildCanonicalPlateRelPath,
   buildCanonicalStageRefRelPath,
 } from '../lib/craftNaming';
-import { downloadBinaryBytes } from '../utils/exportSafe';
+import { copyTextSafe, downloadBinaryBytes } from '../utils/exportSafe';
 import {
   applyStudioRoomEnvironment,
   createStageCinemaControlsRig,
@@ -290,6 +291,29 @@ export const SceneStoryboardStageWorkspace: React.FC<SceneStoryboardStageWorkspa
   const [statusMessage, setStatusMessage] = useState<string>(
     `${activeShotId} · ${initialLocation.locationName}`,
   );
+  const [copiedShotName, setCopiedShotName] = useState<boolean>(false);
+  const copyShotNameTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copyShotNameTimerRef.current !== null) {
+        window.clearTimeout(copyShotNameTimerRef.current);
+      }
+    };
+  }, []);
+  const handleCopyActiveShotName = useCallback(async () => {
+    const ok = await copyTextSafe(activeShotId);
+    if (copyShotNameTimerRef.current !== null) {
+      window.clearTimeout(copyShotNameTimerRef.current);
+    }
+    if (ok) {
+      setCopiedShotName(true);
+      setStatusMessage(`Copied clip name ${activeShotId}`);
+      copyShotNameTimerRef.current = window.setTimeout(() => {
+        copyShotNameTimerRef.current = null;
+        setCopiedShotName(false);
+      }, 1500);
+    }
+  }, [activeShotId]);
   const [webglLost, setWebglLost] = useState<boolean>(false);
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
   const [glbBusy, setGlbBusy] = useState<boolean>(false);
@@ -2613,9 +2637,28 @@ export const SceneStoryboardStageWorkspace: React.FC<SceneStoryboardStageWorkspa
             Outliner
           </button>
 
-          <span className="font-mono text-[11px] font-semibold text-white tracking-wide whitespace-nowrap">
-            {scCode}
-          </span>
+          <button
+            type="button"
+            data-testid="stage-copy-shot-name-btn"
+            onClick={() => void handleCopyActiveShotName()}
+            aria-label={`Copy shot name ${activeShotId} for clip naming`}
+            title={`Copy shot name "${activeShotId}" for clip file management`}
+            className={`inline-flex h-6 items-center gap-1.5 rounded-[3px] border px-2 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap transition-colors ${
+              copiedShotName
+                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
+                : 'border-white/15 bg-[#171a1f] text-white hover:border-white/30 hover:bg-[#1f242c]'
+            }`}
+          >
+            <span>{activeShotId}</span>
+            {copiedShotName ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                <span className="font-sans text-[10px] font-medium text-emerald-300">Copied</span>
+              </>
+            ) : (
+              <Copy className="h-3 w-3 opacity-70" aria-hidden="true" />
+            )}
+          </button>
 
           <label htmlFor="stage-zone-select" className="sr-only">
             Active Room or Zone

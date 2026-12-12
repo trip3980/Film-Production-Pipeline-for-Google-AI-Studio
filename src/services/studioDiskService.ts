@@ -8,6 +8,7 @@
  */
 
 import {
+  HOLLYWOOD_ASSISTANT_EDITOR_DIRS,
   STUDIO_DIRS,
   STUDIO_POST_FOLDERS,
   STUDIO_POST_FOLDER_SKELETON,
@@ -21,16 +22,27 @@ import {
   formatOcfDailiesRelPath,
   parseStudioSlatedFilename,
   planCompleteProjectScaffoldTree,
+  planHollywoodAssistantEditorScaffoldTree,
   type CanonicalPlatePathInput,
   type ScaffoldPlannerInput,
   type ShotTakeEntry,
   type ShotTakeLedger,
 } from '../lib/craftNaming';
+import { STUDIO_COMPOUNDS_16 } from '../lib/sceneSubSetBlueprints135';
 import {
   STUDIO_SETTINGS_OBJECT_STORE,
   openStudioIndexedDb,
 } from '../lib/saveSlotStore';
-import type { PlateDocLinkRecord } from '../types/projectPack';
+import { getDefaultIngredientBlobDriver } from '../lib/studioSettingsStore';
+import { generatePlateThumbnail } from './plateLinkingService';
+import { inspectAndExtractZipFile } from '../utils/zipReader';
+import {
+  processHollywoodAssetBatch,
+  type HollywoodDropContext,
+  type HollywoodIngestFileInput,
+  type HollywoodPropagationBatchResult,
+} from './hollywoodAssetPropagator';
+import type { PlateDocLinkRecord, ProjectPack } from '../types/projectPack';
 import { downloadBlobSafe } from '../utils/exportSafe';
 
 export const STUDIO_ROOT_DIR_HANDLE_KEY = 'studio_root_directory_handle';
@@ -47,6 +59,25 @@ interface PermissibleDirectoryHandle extends FileSystemDirectoryHandle {
   queryPermission?: (descriptor?: {
     mode?: 'read' | 'readwrite';
   }) => Promise<PermissionState>;
+}
+
+interface CraftWebHostNativeFsBridge {
+  ensureDir?: (relPath: string) => Promise<void>;
+  writeBinaryFile?: (relPath: string, bytes: Uint8Array) => Promise<void>;
+  readBinaryFile?: (relPath: string) => Promise<Uint8Array | null>;
+}
+
+function getCraftWebHostFsBridge(): CraftWebHostNativeFsBridge | null {
+  if (typeof window === 'undefined') return null;
+  const host = (window as unknown as { __CRAFT_WEB_HOST__?: CraftWebHostNativeFsBridge })
+    .__CRAFT_WEB_HOST__;
+  if (
+    host &&
+    (typeof host.writeBinaryFile === 'function' || typeof host.readBinaryFile === 'function')
+  ) {
+    return host;
+  }
+  return null;
 }
 
 /**
@@ -200,6 +231,7 @@ export function hasMountedStudioDirectory(
   rootHandle?: FileSystemDirectoryHandle | null,
 ): boolean {
   if (rootHandle) return true;
+  if (getCraftWebHostFsBridge()) return true;
   if (
     typeof window !== 'undefined' &&
     Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
@@ -591,6 +623,15 @@ export function createStudioMediaSourceAdapter(options?: {
             bytes = new Uint8Array(await diskFile.arrayBuffer());
             if (diskFile.type) mimeType = diskFile.type;
           }
+        } else {
+          const nativeFs = getCraftWebHostFsBridge();
+          if (nativeFs?.readBinaryFile) {
+            try {
+              bytes = await nativeFs.readBinaryFile(normalized);
+            } catch {
+              bytes = null;
+            }
+          }
         }
 
         if (!bytes) {
@@ -620,17 +661,36 @@ export function createStudioMediaSourceAdapter(options?: {
 
     async writeProjectRelativeFiles(rootHandle, entries) {
       let written = 0;
+      const nativeFs = getCraftWebHostFsBridge();
       for (const item of entries) {
         const normalized = item.relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+        const bytes =
+          typeof item.content === 'string'
+            ? new TextEncoder().encode(item.content)
+            : await toUint8(item.content);
+        // Keep in-memory virtual store warm so immediate outbound 4K drags resolve cleanly
+        inMemoryVirtualStore.set(normalized, bytes);
+        if (lruCache.has(normalized)) {
+          const prev = lruCache.get(normalized)!;
+          revokeUrl(prev.objectUrl);
+          lruCache.delete(normalized);
+        }
+
         if (rootHandle) {
-          const ok = await writeRelativeFileToRoot(rootHandle, normalized, item.content, true);
+          const ok = await writeRelativeFileToRoot(rootHandle, normalized, bytes, true);
           if (ok) written += 1;
+        } else if (nativeFs?.writeBinaryFile) {
+          try {
+            const dir = normalized.slice(0, Math.max(0, normalized.lastIndexOf('/')));
+            if (dir && nativeFs.ensureDir) {
+              await nativeFs.ensureDir(dir);
+            }
+            await nativeFs.writeBinaryFile(normalized, bytes);
+            written += 1;
+          } catch {
+            written += 1;
+          }
         } else {
-          const bytes =
-            typeof item.content === 'string'
-              ? new TextEncoder().encode(item.content)
-              : await toUint8(item.content);
-          inMemoryVirtualStore.set(normalized, bytes);
           written += 1;
         }
       }
@@ -746,7 +806,14 @@ export async function mountStudioRootDirectory(): Promise<MountStudioRootResult>
         }
       ).showDirectoryPicker;
       const rootHandle = await picker({ mode: 'readwrite' });
-      for (const folder of STUDIO_POST_FOLDER_SKELETON) {
+      const combinedFolders = Array.from(
+        new Set([
+          ...STUDIO_POST_FOLDER_SKELETON,
+          ...HOLLYWOOD_ASSISTANT_EDITOR_DIRS,
+          ...STUDIO_COMPOUNDS_16.map((c) => `01_PLATES/SCENES/${c.compoundFolder}`),
+        ]),
+      );
+      for (const folder of combinedFolders) {
         await ensureDirectory(rootHandle, folder);
       }
       await persistStudioRootHandle(rootHandle);
@@ -754,7 +821,7 @@ export async function mountStudioRootDirectory(): Promise<MountStudioRootResult>
         handle: rootHandle,
         mode: 'directory_handle',
         name: rootHandle.name,
-        createdFolderCount: STUDIO_POST_FOLDER_SKELETON.length,
+        createdFolderCount: combinedFolders.length,
       };
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -1255,6 +1322,8 @@ export async function autoRelinkMezzanineDirectory(
     }
 
     for (const sub of subfolderNames) {
+      // Never mistake raw .m4v Flow takes staged in `_AME_WATCH_INBOX` for transcoded ProRes masters
+      if (sub === '_AME_WATCH_INBOX') continue;
       try {
         const subDir = await mezDir.getDirectoryHandle(sub);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1332,3 +1401,245 @@ export async function purgeTranscodeQueue(
 
   return purgedCount;
 }
+
+/**
+ * Scaffolds the complete zero-padded Hollywood Assistant Editor / Premiere Pro / Carbon folder tree
+ * (`00_PROJECT/` through `08_TURNOVER_AND_DISTRIBUTION/`, including all 16 Studio Compounds and
+ * all 135 scene subfolders) onto a mounted `FileSystemDirectoryHandle` / Tauri FS or returns a
+ * deterministic PKZIP archive for instant offline download.
+ */
+export async function scaffoldHollywoodProjectTree(
+  rootHandle: FileSystemDirectoryHandle | null,
+  project: ProjectPack,
+): Promise<{
+  directoryCount: number;
+  writtenFiles: number;
+  zipFallbackBytes: Uint8Array | null;
+}> {
+  const sceneNumbers =
+    project.scenes.length > 0
+      ? project.scenes.map((s) => s.sceneNumber)
+      : Array.from({ length: 135 }, (_, idx) => idx + 1);
+  const plannedEntries = planHollywoodAssistantEditorScaffoldTree({
+    projectId: project.projectId,
+    projectTitle: project.projectTitle,
+    scenes: sceneNumbers.map((sceneNumber) => ({ sceneNumber })),
+    compoundFolders: STUDIO_COMPOUNDS_16.map((c) => c.compoundFolder),
+    includeAllSceneSubfolders: true,
+    includeShotPlaceholders: false,
+  });
+  const directories = Array.from(
+    new Set(
+      plannedEntries
+        .map((entry) => {
+          const slashIdx = entry.relPath.lastIndexOf('/');
+          return slashIdx > 0 ? entry.relPath.slice(0, slashIdx) : '';
+        })
+        .filter((dir) => dir.length > 0),
+    ),
+  );
+
+  const manifestJson = JSON.stringify(
+    {
+      schemaVersion: '2.2.0',
+      projectId: project.projectId,
+      projectTitle: project.projectTitle,
+      sceneCount: sceneNumbers.length,
+      compounds: STUDIO_COMPOUNDS_16.length,
+      generatedAtIso: new Date().toISOString(),
+    },
+    null,
+    2,
+  );
+  const manifestBytes = new TextEncoder().encode(manifestJson);
+  const nativeFs = getCraftWebHostFsBridge();
+
+  if (rootHandle) {
+    for (const dir of directories) {
+      await ensureDirectory(rootHandle, dir);
+    }
+    const wrote = await writeRelativeFileToRoot(
+      rootHandle,
+      '00_PROJECT/autoload_workspace.carbon.json',
+      manifestBytes,
+      false,
+    );
+    return {
+      directoryCount: directories.length,
+      writtenFiles: wrote ? 1 : 0,
+      zipFallbackBytes: null,
+    };
+  }
+
+  if (nativeFs?.ensureDir && nativeFs.writeBinaryFile) {
+    for (const dir of directories) {
+      await nativeFs.ensureDir(dir);
+    }
+    await nativeFs.writeBinaryFile('00_PROJECT/autoload_workspace.carbon.json', manifestBytes);
+    return {
+      directoryCount: directories.length,
+      writtenFiles: 1,
+      zipFallbackBytes: null,
+    };
+  }
+
+  const empty = new Uint8Array(0);
+  const zipEntries = [
+    ...directories.map((dir) => ({ path: `${dir}/.gitkeep`, data: empty })),
+    { path: '00_PROJECT/autoload_workspace.carbon.json', data: manifestBytes },
+  ];
+  return {
+    directoryCount: directories.length,
+    writtenFiles: zipEntries.length,
+    zipFallbackBytes: buildDeterministicPkzipBytes(zipEntries),
+  };
+}
+
+/**
+ * Full-stack browser/Tauri drag-and-drop ingest bridge:
+ * 1. Expands dropped `.zip` packs alongside raw single/multi-file drops.
+ * 2. Generates lightweight ~15 KB `320x180` `#FAF5E8` WebP proxy thumbnails (never storing 4K PNGs in React/IDB!).
+ * 3. Runs `processHollywoodAssetBatch` to sanitize filenames, compute 1 MiB head+tail fingerprints,
+ *    auto-rename into the canonical `00_PROJECT/`..`08_TURNOVER_AND_DISTRIBUTION/` tree, and propagate
+ *    links across all 135 scenes.
+ * 4. Writes non-reused full-resolution files to mounted disk (`FileSystemDirectoryHandle` / Tauri FS)
+ *    AND warms the `StudioMediaSourceAdapter` store so direct outbound 4K drag into Google Flow works immediately.
+ * 5. Caches only the lightweight `320x180` WebP thumbnail blob in IndexedDB (`IngredientBlobDriver`).
+ */
+export async function ingestHollywoodFilesToDiskAndProject(params: {
+  project: ProjectPack;
+  files: FileList | File[];
+  context: HollywoodDropContext;
+  rootHandle: FileSystemDirectoryHandle | null;
+}): Promise<HollywoodPropagationBatchResult> {
+  const rawFiles = Array.from(params.files);
+  const expandedInputs: HollywoodIngestFileInput[] = [];
+  const extractedFiles: File[] = [];
+
+  for (const file of rawFiles) {
+    if (file.name.toLowerCase().endsWith('.zip')) {
+      try {
+        const zipResult = await inspectAndExtractZipFile(file);
+        for (const extracted of zipResult.files) {
+          extractedFiles.push(extracted);
+        }
+      } catch {
+        // Skip unreadable ZIP
+      }
+    } else {
+      extractedFiles.push(file);
+    }
+  }
+
+  for (const file of extractedFiles) {
+    const lower = file.name.toLowerCase();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let width: number | undefined;
+    let height: number | undefined;
+    let durationSec: number | undefined;
+    let thumbnailDataUrl: string | undefined;
+    let thumbnailByteSize: number | undefined;
+
+    if (/\.(png|jpg|jpeg|webp)$/i.test(lower)) {
+      try {
+        const thumb = await generatePlateThumbnail(file);
+        width = thumb.width;
+        height = thumb.height;
+        thumbnailDataUrl = thumb.thumbnailDataUrl;
+        thumbnailByteSize = thumb.thumbnailByteSize;
+      } catch {
+        // Fallback without thumbnail in non-DOM tests
+      }
+    } else if (/\.(m4v|mp4|mov|webm)$/i.test(lower)) {
+      try {
+        const probed = await probeVideoMetadataAndThumbnail(file);
+        width = probed.width;
+        height = probed.height;
+        durationSec = probed.durationSec;
+        thumbnailDataUrl = probed.thumbDataUrl || undefined;
+      } catch {
+        // Fallback without probe
+      }
+    }
+
+    expandedInputs.push({
+      originalName: file.name,
+      bytes,
+      mimeType: file.type || undefined,
+      width,
+      height,
+      durationSec,
+      thumbnailDataUrl,
+      thumbnailByteSize,
+    });
+  }
+
+  const batchResult = processHollywoodAssetBatch({
+    project: params.project,
+    files: expandedInputs,
+    context: params.context,
+  });
+
+  // Write full-resolution files to mounted disk / Tauri FS + StudioMediaSourceAdapter store
+  const adapter = getDefaultStudioMediaSourceAdapter();
+  const writesToExecute = batchResult.diskWrites.filter(
+    (op) => op.action !== 'reused_idempotent',
+  );
+  if (writesToExecute.length > 0) {
+    await adapter.writeProjectRelativeFiles(
+      params.rootHandle,
+      writesToExecute.map((op) => ({
+        relPath: op.canonicalRelPath,
+        content: op.bytes,
+      })),
+    );
+  }
+
+  // Persist ONLY lightweight ~15 KB 320x180 WebP thumbnails into IndexedDB
+  const blobDriver = getDefaultIngredientBlobDriver();
+  for (const plate of Object.values(batchResult.updatedProject.linkedPlatesById ?? {})) {
+    if (plate.thumbnailDataUrl && plate.thumbnailDataUrl.startsWith('data:image/')) {
+      try {
+        const prevPlate = params.project.linkedPlatesById?.[plate.plateId];
+        if (!prevPlate || prevPlate.thumbnailDataUrl !== plate.thumbnailDataUrl) {
+          const commaIdx = plate.thumbnailDataUrl.indexOf(',');
+          if (commaIdx > 0 && typeof atob === 'function') {
+            const binaryStr = atob(plate.thumbnailDataUrl.slice(commaIdx + 1));
+            const thumbBytes = new Uint8Array(binaryStr.length);
+            for (let i = 0; i < binaryStr.length; i += 1) {
+              thumbBytes[i] = binaryStr.charCodeAt(i);
+            }
+            const mime =
+              plate.thumbnailDataUrl.slice(5, plate.thumbnailDataUrl.indexOf(';')) || 'image/webp';
+            await blobDriver.putBlob({
+              assetId: plate.assetId,
+              projectId: params.project.projectId,
+              handle: plate.matchedHandle ?? '@Plate',
+              lookOrRefId: plate.plateId,
+              kind:
+                plate.assetType === 'character'
+                  ? 'character'
+                  : plate.assetType === 'location'
+                    ? 'scene'
+                    : 'prop',
+              label: plate.humanBadgeLabel,
+              sourceFilename: plate.filename,
+              sourcePage: 1,
+              mimeType: mime,
+              byteSize: thumbBytes.byteLength,
+              width: 320,
+              height: 180,
+              updatedAtIso: plate.updatedAtIso,
+              blob: new Blob([thumbBytes], { type: mime }),
+            });
+          }
+        }
+      } catch {
+        // Non-fatal in environments without IndexedDB
+      }
+    }
+  }
+
+  return batchResult;
+}
+

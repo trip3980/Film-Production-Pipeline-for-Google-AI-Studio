@@ -254,6 +254,8 @@ export interface StageLocationLayoutSpec {
   urbanCorridor?: ProceduralUrbanCorridorSpec;
   backdropBinding?: StageMultiplaneBackdropBinding;
   blueprintSubmittedAtIso?: string;
+  linkedSubSetId?: string;
+  wallPlateRelPathsByClock?: Partial<Record<'DAY' | 'DUSK' | 'NIGHT', string>>;
 }
 
 export interface LockedShotStageRecord {

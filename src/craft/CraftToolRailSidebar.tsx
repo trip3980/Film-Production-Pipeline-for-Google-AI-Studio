@@ -18,6 +18,7 @@ import {
 } from '../components/SceneNavigatorSidebar';
 import { StudioProjectTreePanel } from '../components/StudioProjectTreePanel';
 import type { ShotTakeLedger } from '../lib/craftNaming';
+import type { HollywoodDropContext } from '../services/hollywoodAssetPropagator';
 import { copyTextSafe } from '../utils/exportSafe';
 
 export type CraftToolRailTab =
@@ -60,6 +61,11 @@ export interface CraftToolRailSidebarProps {
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
   onMountRoot?: () => void;
+  onScaffoldHollywoodTree?: () => void;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
   onStageSceneTakes?: (sceneNumber: number) => void;
   onStageAllTakes?: () => void;
   onAutoRelinkMezzanine?: () => void;
@@ -91,6 +97,8 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
   onMasterSheetSaved,
   onRejectPdfUpload,
   onMountRoot,
+  onScaffoldHollywoodTree,
+  onHollywoodDrop,
   onStageSceneTakes,
   onStageAllTakes,
   onAutoRelinkMezzanine,
@@ -127,8 +135,10 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           activeScenePackage={activeScenePackage}
           blobCacheVersion={blobCacheVersion}
           masterThumbUrlsByKey={masterThumbUrlsByKey}
+          rootHandle={rootHandle}
           onIngestFiles={onIngestFiles}
           onLinkPlatesFolder={onLinkPlatesFolder}
+          onHollywoodDrop={onHollywoodDrop}
           onOpenMasterStitcher={onOpenMasterStitcher}
           onMasterSheetSaved={onMasterSheetSaved}
           onRejectPdfUpload={onRejectPdfUpload}
@@ -282,12 +292,14 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           rootHandle={rootHandle ?? null}
           takeLedger={takeLedger ?? {}}
           onMountRoot={onMountRoot ?? (() => {})}
+          onScaffoldHollywoodTree={onScaffoldHollywoodTree}
           onStageSceneTakes={onStageSceneTakes ?? (() => {})}
           onStageAllTakes={onStageAllTakes ?? (() => {})}
           onAutoRelinkMezzanine={onAutoRelinkMezzanine ?? (() => {})}
           onPurgeQueue={onPurgeQueue ?? (() => {})}
           onStageActiveScenePlates={onStageActiveScenePlates ?? (() => {})}
           onCopyPlatePng={onCopyPlatePng}
+          onHollywoodDrop={onHollywoodDrop}
         />
       );
     }
@@ -301,6 +313,7 @@ export const CraftToolRailSidebar: React.FC<CraftToolRailSidebarProps> = ({
           onSelectScene(num);
           setMobilePanelOpen(false);
         }}
+        onHollywoodDrop={onHollywoodDrop}
       />
     );
   };

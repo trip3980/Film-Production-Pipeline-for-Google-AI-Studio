@@ -92,9 +92,62 @@ export const STUDIO_POST_FOLDERS = {
   TURNOVER_FACING_PAGES: '08_TURNOVER/Facing_Pages',
   TURNOVER_LINED_SCRIPT: '08_TURNOVER/Lined_Script',
   TURNOVER_PAPERWORK: '08_TURNOVER/Facing_Pages',
+  // Hollywood Assistant Editor / Adobe Premiere Pro & Carbon v2.3+ canonical extensions
+  PREMIERE_PROJECTS: '00_PROJECT/PREMIERE_PROJECTS',
+  SCRIPT: '00_PROJECT/SCRIPT',
+  REFERENCE_BIBLE_PDFS_CHARACTERS: '00_PROJECT/REFERENCE_BIBLE_PDFS/CHARACTERS',
+  REFERENCE_BIBLE_PDFS_STAGES_AND_SCENES: '00_PROJECT/REFERENCE_BIBLE_PDFS/STAGES_AND_SCENES',
+  POST_AUDIO: '04_POST_AUDIO',
+  POST_AUDIO_DIALOGUE_MASTER: '04_POST_AUDIO/DIALOGUE_MASTER',
+  POST_AUDIO_MUSIC_SCORE: '04_POST_AUDIO/MUSIC_SCORE',
+  AME_WATCH_INBOX: '05_EDITORIAL_MEZZANINE/_AME_WATCH_INBOX',
+  EDITORIAL_CUTS: '06_EDITORIAL_CUTS',
+  EDITORIAL_SCENE_CUTS: '06_EDITORIAL_CUTS/01_SCENE_CUTS',
+  EDITORIAL_ACT_REELS: '06_EDITORIAL_CUTS/02_ACT_REELS',
+  EDITORIAL_FEATURE_LOCK: '06_EDITORIAL_CUTS/03_FEATURE_PICTURE_LOCK',
+  TURNOVER_DISTRIBUTION: '08_TURNOVER_AND_DISTRIBUTION',
+  TURNOVER_PREMIERE_XML_OTIO: '08_TURNOVER_AND_DISTRIBUTION/PREMIERE_XML_AND_OTIO',
+  TURNOVER_FINAL_MASTERS: '08_TURNOVER_AND_DISTRIBUTION/FINAL_DISTRIBUTION_MASTERS',
 } as const;
 
 export const STUDIO_POST_FOLDER_SKELETON: readonly string[] = [...STUDIO_DIRS];
+
+/**
+ * Full Hollywood Assistant Editor / Adobe Premiere Pro & Carbon canonical directory hierarchy
+ * (`00_PROJECT/` through `08_TURNOVER_AND_DISTRIBUTION/`).
+ * NOTE: `04_POST_AUDIO/` is strictly for Premiere Pro editorial bins and is NEVER emitted into
+ * Google Flow prompts (`PURE_VIDEO_AND_DRY_DIALOGUE_ONLY` remains 100% locked).
+ */
+export const HOLLYWOOD_ASSISTANT_EDITOR_DIRS = [
+  '00_PROJECT',
+  '00_PROJECT/PREMIERE_PROJECTS',
+  '00_PROJECT/SCRIPT',
+  '00_PROJECT/REFERENCE_BIBLE_PDFS/CHARACTERS',
+  '00_PROJECT/REFERENCE_BIBLE_PDFS/STAGES_AND_SCENES',
+  '01_PLATES/CHARACTERS',
+  '01_PLATES/SCENES',
+  '01_PLATES/PETS',
+  '01_PLATES/VEHICLES_PROPS',
+  '01_PLATES/ENVIRONMENTS',
+  '02_STAGE_REFS',
+  '03_OCF_DAILIES',
+  '04_POST_AUDIO/DIALOGUE_MASTER',
+  '04_POST_AUDIO/MUSIC_SCORE',
+  '05_EDITORIAL_MEZZANINE',
+  '05_EDITORIAL_MEZZANINE/_AME_WATCH_INBOX',
+  '06_EDITORIAL_CUTS/01_SCENE_CUTS',
+  '06_EDITORIAL_CUTS/02_ACT_REELS/ACT_01_SC001-SC027',
+  '06_EDITORIAL_CUTS/02_ACT_REELS/ACT_02A_SC028-SC046',
+  '06_EDITORIAL_CUTS/02_ACT_REELS/ACT_02B_SC047-SC094',
+  '06_EDITORIAL_CUTS/02_ACT_REELS/ACT_03_SC095-SC135',
+  '06_EDITORIAL_CUTS/03_FEATURE_PICTURE_LOCK',
+  '07_ARTCRAFT_NATIVE/Scenes',
+  '07_ARTCRAFT_NATIVE/Timeline',
+  '08_TURNOVER_AND_DISTRIBUTION/PREMIERE_XML_AND_OTIO',
+  '08_TURNOVER_AND_DISTRIBUTION/FINAL_DISTRIBUTION_MASTERS',
+] as const;
+
+export type HollywoodAssistantEditorDir = (typeof HOLLYWOOD_ASSISTANT_EDITOR_DIRS)[number];
 
 export type ShotMediaTier =
   | 'unshot'
@@ -211,6 +264,7 @@ export interface CanonicalPlatePathInput {
   subject: string;
   look?: string;
   clock?: 'DAY' | 'DUSK' | 'NIGHT' | 'OUTFIT' | string;
+  compoundFolder?: string;
   isTurnaround8View?: boolean;
   ext?: string;
 }
@@ -218,7 +272,8 @@ export interface CanonicalPlatePathInput {
 /**
  * Deterministic ArtCraft-first plate path builder:
  * - `01_PLATES/CHARACTERS/CH_<Subject>_<Look>_<Clock>_Master.<ext>`
- * - `01_PLATES/SCENES/LOC_<Subject>_<Look>_<Clock>_Master.<ext>`
+ * - `01_PLATES/SCENES/<NN_CompoundFolder>/LOC_<Subject>_<Look>_<Clock>_Master.<ext>` (when `compoundFolder` is provided)
+ * - `01_PLATES/SCENES/LOC_<Subject>_<Look>_<Clock>_Master.<ext>` (backward-compatible default)
  * - `01_PLATES/PETS/PET_<Subject>_<Look>_Master.<ext>`
  * - `01_PLATES/VEHICLES_PROPS/PROP_<Subject>_<Look>_Master.<ext>`
  * Appends `_8ViewTurnaround.<ext>` instead of `_Master.<ext>` when `isTurnaround8View` is true.
@@ -236,7 +291,13 @@ export function buildCanonicalPlateRelPath(meta: CanonicalPlatePathInput): strin
   }
   if (meta.category === 'scene' || meta.category === 'location') {
     const parts = ['LOC', subj, look, clock || 'DAY', suffix].filter(Boolean);
-    return `01_PLATES/SCENES/${craftSafeFileName(`${parts.join('_')}.${ext}`)}`;
+    const leaf = craftSafeFileName(`${parts.join('_')}.${ext}`);
+    const safeCompound = meta.compoundFolder
+      ? craftSafeFileName(meta.compoundFolder, '')
+      : '';
+    return safeCompound
+      ? `01_PLATES/SCENES/${safeCompound}/${leaf}`
+      : `01_PLATES/SCENES/${leaf}`;
   }
   if (meta.category === 'pet') {
     const parts = ['PET', subj, look || 'Default', suffix].filter(Boolean);
@@ -244,6 +305,133 @@ export function buildCanonicalPlateRelPath(meta: CanonicalPlatePathInput): strin
   }
   const parts = ['PROP', subj, look || 'Default', suffix].filter(Boolean);
   return `01_PLATES/VEHICLES_PROPS/${craftSafeFileName(`${parts.join('_')}.${ext}`)}`;
+}
+
+export function buildCanonicalCharacterBiblePdfRelPath(characterSlug: string): string {
+  const cleanSlug = toCleanPascalToken(characterSlug, 'Character');
+  return `00_PROJECT/REFERENCE_BIBLE_PDFS/CHARACTERS/${craftSafeFileName(
+    `${cleanSlug}_Character_Reference_Sheets.pdf`,
+  )}`;
+}
+
+export function buildCanonicalStageBlueprintPdfRelPath(
+  stageNumber: number,
+  compoundSlug: string,
+): string {
+  const nn = String(Math.max(1, Math.trunc(stageNumber))).padStart(2, '0');
+  const cleanSlug = toCleanPascalToken(compoundSlug, 'Stage');
+  return `00_PROJECT/REFERENCE_BIBLE_PDFS/STAGES_AND_SCENES/${craftSafeFileName(
+    `STAGE_${nn}_${cleanSlug}_Day_And_Night_4Wall_Blueprint.pdf`,
+  )}`;
+}
+
+export function buildCanonicalSceneContinuityPdfRelPath(sceneNumber: number): string {
+  const scNum = Math.max(1, Math.trunc(sceneNumber));
+  const sc3 = `SC${String(scNum).padStart(3, '0')}`;
+  const nn = String(scNum).padStart(2, '0');
+  return `00_PROJECT/REFERENCE_BIBLE_PDFS/STAGES_AND_SCENES/${craftSafeFileName(
+    `${sc3}_Scene_${nn}_All_Shots_Master_Continuity_And_Storyboard.pdf`,
+  )}`;
+}
+
+export function buildCanonicalFlowDailyRelPath(
+  sceneNumber: number,
+  shotNumber: number,
+  takeNumber = 1,
+  ext: 'm4v' | 'mp4' | string = 'm4v',
+): string {
+  const sc = `SC${String(Math.max(1, Math.trunc(sceneNumber))).padStart(3, '0')}`;
+  const sh = `SH${String(Math.max(1, Math.trunc(shotNumber))).padStart(2, '0')}`;
+  const tk = `T${String(Math.max(1, Math.trunc(takeNumber))).padStart(2, '0')}`;
+  const cleanExt = ext.replace(/^\./, '').toLowerCase() || 'm4v';
+  return `03_OCF_DAILIES/${sc}/${craftSafeFileName(`${sc}_${sh}_${tk}.${cleanExt}`)}`;
+}
+
+export function buildCanonicalAmeWatchInboxRelPath(
+  sceneNumber: number,
+  shotNumber: number,
+  takeNumber = 1,
+  ext: 'm4v' | 'mp4' | string = 'm4v',
+): string {
+  const sc = `SC${String(Math.max(1, Math.trunc(sceneNumber))).padStart(3, '0')}`;
+  const sh = `SH${String(Math.max(1, Math.trunc(shotNumber))).padStart(2, '0')}`;
+  const tk = `T${String(Math.max(1, Math.trunc(takeNumber))).padStart(2, '0')}`;
+  const cleanExt = ext.replace(/^\./, '').toLowerCase() || 'm4v';
+  return `05_EDITORIAL_MEZZANINE/_AME_WATCH_INBOX/${craftSafeFileName(`${sc}_${sh}_${tk}.${cleanExt}`)}`;
+}
+
+export function buildCanonicalProResMezzanineRelPath(
+  sceneNumber: number,
+  shotNumber: number,
+  takeNumber = 1,
+  variant: 'ProRes422' | 'ProRes422LT' = 'ProRes422',
+): string {
+  const sc = `SC${String(Math.max(1, Math.trunc(sceneNumber))).padStart(3, '0')}`;
+  const sh = `SH${String(Math.max(1, Math.trunc(shotNumber))).padStart(2, '0')}`;
+  const tk = `T${String(Math.max(1, Math.trunc(takeNumber))).padStart(2, '0')}`;
+  return `05_EDITORIAL_MEZZANINE/${sc}/${craftSafeFileName(`${sc}_${sh}_${tk}_${variant}.mov`)}`;
+}
+
+export function buildCanonicalPostDialogueDxRelPath(
+  sceneNumber: number,
+  shotNumber: number,
+  characterSlug: string,
+): string {
+  const sc = `SC${String(Math.max(1, Math.trunc(sceneNumber))).padStart(3, '0')}`;
+  const sh = `SH${String(Math.max(1, Math.trunc(shotNumber))).padStart(2, '0')}`;
+  const charTok = toCleanPascalToken(characterSlug, 'Speaker');
+  return `04_POST_AUDIO/DIALOGUE_MASTER/${sc}/${craftSafeFileName(`${sc}_${sh}_${charTok}_DX.wav`)}`;
+}
+
+export function buildCanonicalPostMusicScoreRelPath(
+  cueNumber: number,
+  cueTitleSlug: string,
+): string {
+  const cue = String(Math.max(1, Math.trunc(cueNumber))).padStart(2, '0');
+  const titleTok = toCleanPascalToken(cueTitleSlug, 'ScoreCue');
+  return `04_POST_AUDIO/MUSIC_SCORE/${craftSafeFileName(`MX_${cue}_${titleTok}.wav`)}`;
+}
+
+export function buildCanonicalSceneCutRelPath(sceneNumber: number, version = 1): string {
+  const sc = `SC${String(Math.max(1, Math.trunc(sceneNumber))).padStart(3, '0')}`;
+  const ver = String(Math.max(1, Math.trunc(version))).padStart(2, '0');
+  return `06_EDITORIAL_CUTS/01_SCENE_CUTS/${sc}/${craftSafeFileName(`${sc}_SceneCut_v${ver}.mov`)}`;
+}
+
+export function buildCanonicalActReelRelPath(
+  actId: 'ACT_01' | 'ACT_02A' | 'ACT_02B' | 'ACT_03',
+  version = 1,
+  projectSlug = 'THE_ME_INSIDE_OF_ME',
+): string {
+  const folderByAct: Record<'ACT_01' | 'ACT_02A' | 'ACT_02B' | 'ACT_03', string> = {
+    ACT_01: 'ACT_01_SC001-SC027',
+    ACT_02A: 'ACT_02A_SC028-SC046',
+    ACT_02B: 'ACT_02B_SC047-SC094',
+    ACT_03: 'ACT_03_SC095-SC135',
+  };
+  const ver = String(Math.max(1, Math.trunc(version))).padStart(2, '0');
+  const cleanProj = toCleanPascalToken(projectSlug, 'THE_ME_INSIDE_OF_ME').toUpperCase();
+  return `06_EDITORIAL_CUTS/02_ACT_REELS/${folderByAct[actId]}/${craftSafeFileName(
+    `${cleanProj}_${actId}_Cut_v${ver}.mov`,
+  )}`;
+}
+
+export function buildCanonicalFeatureLockRelPath(
+  version = 1,
+  projectSlug = 'THE_ME_INSIDE_OF_ME',
+): string {
+  const ver = String(Math.max(1, Math.trunc(version))).padStart(2, '0');
+  const cleanProj = toCleanPascalToken(projectSlug, 'THE_ME_INSIDE_OF_ME').toUpperCase();
+  return `06_EDITORIAL_CUTS/03_FEATURE_PICTURE_LOCK/${craftSafeFileName(
+    `${cleanProj}_FULL_FEATURE_Lock_v${ver}.mov`,
+  )}`;
+}
+
+export function buildCanonicalTurnoverTimelineRelPath(
+  filename: string,
+  bucket: 'PREMIERE_XML_AND_OTIO' | 'FINAL_DISTRIBUTION_MASTERS' = 'PREMIERE_XML_AND_OTIO',
+): string {
+  return `08_TURNOVER_AND_DISTRIBUTION/${bucket}/${craftSafeFileName(filename, 'timeline.xml')}`;
 }
 
 export type EnvironmentLayerFileKind =
@@ -487,13 +675,18 @@ export interface ParsedStudioSlatedFilename {
   sceneCode: string;
   shotCode: string;
   takeCode: string;
-  tier: 'ocf' | 'raw' | 'mezzanine' | 'dry_dialogue' | 'unknown';
+  tier: 'ocf' | 'raw' | 'mezzanine' | 'dry_dialogue' | 'post_dialogue_dx' | 'unknown';
+  mezzanineCodec?: 'ProRes422' | 'ProRes422LT';
   baseStem: string;
   extension: string;
 }
 
 /**
- * Pure parser for slated studio filenames matching `SC<NNN>_SH<NN>_T<TT>` or `SC<NNN>_SH<NN>_VO_DryBooth.wav`.
+ * Pure parser for slated studio filenames matching:
+ * - `SC<NNN>_SH<NN>_T<TT>.m4v` / `_OCF.mp4` (Google Flow OCF Dailies)
+ * - `SC<NNN>_SH<NN>_T<TT>_ProRes422.mov` / `_ProRes422LT.mov` / `.mov` / `_4K.mp4` (AME Mezzanine)
+ * - `SC<NNN>_SH<NN>_VO_DryBooth.wav` (Isolated dry dialogue stem)
+ * - `SC<NNN>_SH<NN>_<CharacterSlug>_DX.wav` (Editorial post dialogue DX stem)
  */
 export function parseStudioSlatedFilename(filename: string): ParsedStudioSlatedFilename | null {
   if (!filename || typeof filename !== 'string') return null;
@@ -523,7 +716,27 @@ export function parseStudioSlatedFilename(filename: string): ParsedStudioSlatedF
     };
   }
 
-  const match = /^SC(\d{1,4})_(?:SH|SHOT)(\d{1,3})_T(\d{1,3})(?:_([A-Za-z0-9]+))?$/i.exec(baseStem);
+  const dxMatch = /^SC(\d{1,4})_(?:SH|SHOT)(\d{1,3})_([A-Za-z0-9_]+)_DX$/i.exec(baseStem);
+  if (dxMatch && extension === 'wav') {
+    const sceneNumber = Number.parseInt(dxMatch[1]!, 10);
+    const shotNumber = Number.parseInt(dxMatch[2]!, 10);
+    const sceneCode = `SC${String(sceneNumber).padStart(3, '0')}`;
+    const shotCode = `SH${String(shotNumber).padStart(2, '0')}`;
+    return {
+      sceneNumber,
+      shotNumber,
+      takeNumber: 1,
+      shotId: `${sceneCode}_${shotCode}`,
+      sceneCode,
+      shotCode,
+      takeCode: 'T01',
+      tier: 'post_dialogue_dx',
+      baseStem,
+      extension,
+    };
+  }
+
+  const match = /^SC(\d{1,4})_(?:SH|SHOT)(\d{1,3})_T(\d{1,3})(?:_([A-Za-z0-9_]+))?$/i.exec(baseStem);
   if (!match) return null;
 
   const sceneNumber = Number.parseInt(match[1]!, 10);
@@ -537,10 +750,23 @@ export function parseStudioSlatedFilename(filename: string): ParsedStudioSlatedF
   const shotId = `${sceneCode}_${shotCode}`;
 
   let tier: ParsedStudioSlatedFilename['tier'];
-  if (suffix === 'OCF') {
+  let mezzanineCodec: 'ProRes422' | 'ProRes422LT' | undefined;
+  if (suffix === 'OCF' || (!suffix && extension === 'm4v')) {
     tier = 'ocf';
   } else if (suffix === 'RAW') {
     tier = 'raw';
+  } else if (
+    (suffix === 'PRORES422' || suffix === 'PRORES_422') &&
+    (extension === 'mov' || extension === 'mxf')
+  ) {
+    tier = 'mezzanine';
+    mezzanineCodec = 'ProRes422';
+  } else if (
+    (suffix === 'PRORES422LT' || suffix === 'PRORES_422_LT' || suffix === 'PRORES422_LT') &&
+    (extension === 'mov' || extension === 'mxf')
+  ) {
+    tier = 'mezzanine';
+    mezzanineCodec = 'ProRes422LT';
   } else if (suffix === '4K' && (extension === 'mp4' || extension === 'mov' || extension === 'mxf')) {
     tier = 'mezzanine';
   } else if (!suffix && (extension === 'mov' || extension === 'mxf' || extension === 'mp4')) {
@@ -558,6 +784,7 @@ export function parseStudioSlatedFilename(filename: string): ParsedStudioSlatedF
     shotCode,
     takeCode,
     tier,
+    ...(mezzanineCodec ? { mezzanineCodec } : {}),
     baseStem,
     extension,
   };
@@ -831,7 +1058,7 @@ export function encodeMinimalPlaceholderPngBytes(
   return png;
 }
 
-const ONE_MIB_BYTES = 1024 * 1024;
+export const FINGERPRINT_SPAN = 1024 * 1024;
 
 /**
  * Fast `1 MiB` Head + `1 MiB` Tail + Byte-Size deterministic 64-bit FNV-1a dual-lane hex fingerprint.
@@ -839,8 +1066,11 @@ const ONE_MIB_BYTES = 1024 * 1024;
  */
 export function computeFastMediaFingerprint(bytes: Uint8Array): string {
   const totalSize = bytes.byteLength;
-  const headSlice = bytes.subarray(0, Math.min(ONE_MIB_BYTES, totalSize));
-  const tailStart = totalSize > ONE_MIB_BYTES ? Math.max(headSlice.length, totalSize - ONE_MIB_BYTES) : headSlice.length;
+  const headSlice = bytes.subarray(0, Math.min(FINGERPRINT_SPAN, totalSize));
+  const tailStart =
+    totalSize > FINGERPRINT_SPAN
+      ? Math.max(headSlice.length, totalSize - FINGERPRINT_SPAN)
+      : headSlice.length;
   const tailSlice = bytes.subarray(tailStart, totalSize);
 
   let h1 = 0x811c9dc5;
@@ -867,6 +1097,115 @@ export function computeFastMediaFingerprint(bytes: Uint8Array): string {
     h2.toString(16).padStart(8, '0'),
     ((headCrc ^ tailCrc) >>> 0).toString(16).padStart(8, '0'),
   ].join('');
+}
+
+export interface NonDestructivePathResolution {
+  relPath: string;
+  version: number;
+  takeNumber?: number;
+  action: 'created' | 'reused_idempotent' | 'versioned_non_destructive';
+}
+
+/**
+ * Deterministic collision & idempotency guard (`1 MiB` head+tail `FINGERPRINT_SPAN`):
+ * - If `targetRelPath` does not exist in `existingFingerprintsByRelPath` -> returns `created`.
+ * - If identical fingerprint already exists at `targetRelPath` (or any `_vNN` / `T<NN>` peer) ->
+ *   returns `reused_idempotent` without duplicating bytes!
+ * - If bytes differ -> increments `_v02`, `_v03` (or `T02`, `T03` in `'take'` mode) non-destructively.
+ */
+export function resolveNonDestructiveVersionedRelPath(
+  targetRelPath: string,
+  incomingFingerprint: string,
+  existingFingerprintsByRelPath: Readonly<Record<string, string>>,
+  mode: 'version' | 'take' = 'version',
+): NonDestructivePathResolution {
+  const normalized = targetRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const existingFp = existingFingerprintsByRelPath[normalized];
+  if (!existingFp) {
+    return {
+      relPath: normalized,
+      version: 1,
+      ...(mode === 'take' ? { takeNumber: 1 } : {}),
+      action: 'created',
+    };
+  }
+  if (existingFp === incomingFingerprint) {
+    const tkMatch = /_T(\d{2})(?:_|\.)/i.exec(normalized);
+    return {
+      relPath: normalized,
+      version: 1,
+      ...(mode === 'take' ? { takeNumber: tkMatch ? Number.parseInt(tkMatch[1]!, 10) : 1 } : {}),
+      action: 'reused_idempotent',
+    };
+  }
+
+  const slashIdx = normalized.lastIndexOf('/');
+  const dir = slashIdx >= 0 ? normalized.slice(0, slashIdx) : '';
+  const leaf = slashIdx >= 0 ? normalized.slice(slashIdx + 1) : normalized;
+  const dotIdx = leaf.lastIndexOf('.');
+  const stem = dotIdx > 0 ? leaf.slice(0, dotIdx) : leaf;
+  const ext = dotIdx > 0 ? leaf.slice(dotIdx) : '';
+
+  if (mode === 'take') {
+    const baseWithoutTake = stem.replace(/_T\d{2}(?=(?:_|$))/i, '');
+    const suffixMatch = /_T\d{2}(_[A-Za-z0-9_]+)$/i.exec(stem);
+    const trailingSuffix = suffixMatch ? suffixMatch[1]! : '';
+    const stemPrefix = trailingSuffix
+      ? baseWithoutTake.slice(0, baseWithoutTake.length - trailingSuffix.length)
+      : baseWithoutTake;
+
+    for (let take = 2; take <= 99; take += 1) {
+      const tkStr = `T${String(take).padStart(2, '0')}`;
+      const candidateLeaf = craftSafeFileName(`${stemPrefix}_${tkStr}${trailingSuffix}${ext}`);
+      const candidatePath = dir ? `${dir}/${candidateLeaf}` : candidateLeaf;
+      const candFp = existingFingerprintsByRelPath[candidatePath];
+      if (!candFp) {
+        return {
+          relPath: candidatePath,
+          version: take,
+          takeNumber: take,
+          action: 'versioned_non_destructive',
+        };
+      }
+      if (candFp === incomingFingerprint) {
+        return {
+          relPath: candidatePath,
+          version: take,
+          takeNumber: take,
+          action: 'reused_idempotent',
+        };
+      }
+    }
+  }
+
+  const baseStem = stem.replace(/_v\d{2,}$/i, '');
+  for (let ver = 2; ver <= 99; ver += 1) {
+    const verStr = `v${String(ver).padStart(2, '0')}`;
+    const candidateLeaf = craftSafeFileName(`${baseStem}_${verStr}${ext}`);
+    const candidatePath = dir ? `${dir}/${candidateLeaf}` : candidateLeaf;
+    const candFp = existingFingerprintsByRelPath[candidatePath];
+    if (!candFp) {
+      return {
+        relPath: candidatePath,
+        version: ver,
+        action: 'versioned_non_destructive',
+      };
+    }
+    if (candFp === incomingFingerprint) {
+      return {
+        relPath: candidatePath,
+        version: ver,
+        action: 'reused_idempotent',
+      };
+    }
+  }
+
+  const fallbackLeaf = craftSafeFileName(`${baseStem}_v99${ext}`);
+  return {
+    relPath: dir ? `${dir}/${fallbackLeaf}` : fallbackLeaf,
+    version: 99,
+    action: 'versioned_non_destructive',
+  };
 }
 
 export interface PlannedScaffoldFileEntry {
@@ -980,6 +1319,81 @@ export function planCompleteProjectScaffoldTree(
         });
       }
     }
+  }
+
+  return entries;
+}
+
+export interface HollywoodScaffoldPlannerInput extends ScaffoldPlannerInput {
+  compoundFolders?: readonly string[];
+  includeAllSceneSubfolders?: boolean;
+}
+
+/**
+ * Plans the complete Hollywood Assistant Editor / Adobe Premiere Pro & Carbon v2.3+
+ * directory spine (`00_PROJECT/` through `08_TURNOVER_AND_DISTRIBUTION/`), including
+ * all 16 Studio Compound folders under `01_PLATES/SCENES/`, `SC001`..`SC135` buckets under
+ * `02_STAGE_REFS/`, `03_OCF_DAILIES/`, `04_POST_AUDIO/DIALOGUE_MASTER/`,
+ * `05_EDITORIAL_MEZZANINE/`, and `06_EDITORIAL_CUTS/01_SCENE_CUTS/`.
+ */
+export function planHollywoodAssistantEditorScaffoldTree(
+  input: HollywoodScaffoldPlannerInput,
+): PlannedScaffoldFileEntry[] {
+  const entries: PlannedScaffoldFileEntry[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (entry: PlannedScaffoldFileEntry) => {
+    if (seen.has(entry.relPath)) return;
+    seen.add(entry.relPath);
+    entries.push(entry);
+  };
+
+  for (const dir of HOLLYWOOD_ASSISTANT_EDITOR_DIRS) {
+    pushUnique({
+      relPath: `${dir}/.gitkeep`,
+      kind: 'directory_keep',
+      isPlaceholder: false,
+    });
+  }
+
+  for (const compFolder of input.compoundFolders ?? []) {
+    const safeFolder = craftSafeFileName(compFolder, '');
+    if (safeFolder) {
+      pushUnique({
+        relPath: `01_PLATES/SCENES/${safeFolder}/.gitkeep`,
+        kind: 'directory_keep',
+        isPlaceholder: false,
+      });
+    }
+  }
+
+  pushUnique({
+    relPath: `00_PROJECT/autoload_workspace.carbon.json`,
+    kind: 'project_manifest',
+    isPlaceholder: false,
+  });
+
+  if (input.includeAllSceneSubfolders !== false) {
+    for (const sc of input.scenes) {
+      const scCode = `SC${String(Math.max(1, Math.trunc(sc.sceneNumber))).padStart(3, '0')}`;
+      for (const parent of [
+        '02_STAGE_REFS',
+        '03_OCF_DAILIES',
+        '04_POST_AUDIO/DIALOGUE_MASTER',
+        '05_EDITORIAL_MEZZANINE',
+        '06_EDITORIAL_CUTS/01_SCENE_CUTS',
+      ]) {
+        pushUnique({
+          relPath: `${parent}/${scCode}/.gitkeep`,
+          kind: 'directory_keep',
+          isPlaceholder: false,
+          sceneNumber: sc.sceneNumber,
+        });
+      }
+    }
+  }
+
+  for (const baseEntry of planCompleteProjectScaffoldTree(input)) {
+    pushUnique(baseEntry);
   }
 
   return entries;

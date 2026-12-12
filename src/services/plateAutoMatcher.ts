@@ -1192,9 +1192,73 @@ export function collectSceneRequiredPlates(
   });
 }
 
+const POSSESSIVE_NON_BODY_REGEX =
+  /\b[a-z]+(?:'s|’s)\s+(?!(?:forehead|chin|cheek|cheeks|shoulder|shoulders|arm|arms|hand|hands|wrist|wrists|sleeve|sleeves|collar|back|chest|face|lap|hair|neck|elbow|knee|fingers|palm|thumb)\b)[a-z]+\b/gi;
+
+const OFFSCREEN_ADDRESS_OR_REFERENCE_REGEX =
+  /\b(?:calls?|calling|shouts?|shouting|yells?|yelling|holler(?:s|ing)?|waits?|waiting|listens?|listening|writes?|writing|asks?|asking|thinks?|thinking|remembers?|remembering)\s+(?:down\s+the\s+hall\s+|back\s+|out\s+|up\s+|over\s+)?(?:to|for|about|of)\s+[a-z]+\b/gi;
+
+const PORTRAIT_OR_MEMORY_OF_REGEX =
+  /\b(?:portrait|photo|photograph|picture|memory|voice|letter|note)\s+(?:of|from|to)\s+[a-z]+(?:\s+[a-z]+)?\b/gi;
+
+const GENERIC_HONORIFIC_TOKENS = new Set([
+  'mr',
+  'mrs',
+  'ms',
+  'dr',
+  'aunt',
+  'uncle',
+  'mama',
+  'papa',
+  'abuelo',
+  'abuela',
+  'sister',
+  'brother',
+  'father',
+  'mother',
+  'detective',
+  'officer',
+  'doctor',
+  'nurse',
+  'the',
+]);
+
+function escapeWholeWordRegex(token: string): string {
+  return token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const WHOLE_WORD_REGEX_CACHE = new Map<string, RegExp>();
+
+function hasWholeWordMatch(text: string, token: string): boolean {
+  if (!token || token.length < 3) return false;
+  let re = WHOLE_WORD_REGEX_CACHE.get(token);
+  if (!re) {
+    re = new RegExp(`\\b${escapeWholeWordRegex(token)}\\b`, 'i');
+    WHOLE_WORD_REGEX_CACHE.set(token, re);
+  }
+  return re.test(text);
+}
+
 /**
- * Detects co-present onscreen characters mentioned in a shot's action text or dialogue
- * so that both characters are bound to Flow reference slots (e.g. Esperanza in SC001_SH15).
+ * Strips non-body possessives ("Freddie's Bedroom", "Freddie's kneaded eraser",
+ * "Lorene's answer", "Mama's doorway"), framed photo/letter mentions ("portrait of Abuelo Wilfredo"),
+ * and offscreen address cues ("calls back to Mama", "waiting for Lorene") so offscreen people
+ * or owned props do not falsely trigger co-present physical character detection.
+ */
+export function stripPossessiveLocationAndPropMentions(text: string): string {
+  return text
+    .replace(POSSESSIVE_NON_BODY_REGEX, ' ')
+    .replace(OFFSCREEN_ADDRESS_OR_REFERENCE_REGEX, ' ')
+    .replace(PORTRAIT_OR_MEMORY_OF_REGEX, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Detects co-present onscreen characters explicitly staged in a shot's visual action text
+ * (or distinct onscreen speaker list) so that both characters are bound to Flow reference slots
+ * (e.g. Esperanza kneeling beside Lorene in SC001_SH15), while never false-triggering on
+ * possessive room names ("Freddie's Bedroom") or offscreen people mentioned in dialogue.
  */
 export function detectCoPresentCharactersInShot(params: {
   actionText: string;
@@ -1202,23 +1266,66 @@ export function detectCoPresentCharactersInShot(params: {
   characterIngredients: readonly { handle: `@${string}`; label: string; characterKey?: string }[];
   primaryCharacterHandle?: `@${string}` | null;
 }): { handle: `@${string}`; label: string } | null {
-  const combined = `${params.actionText} ${params.dialogueText ?? ''}`.toLowerCase();
+  const cleanedAction = stripPossessiveLocationAndPropMentions(params.actionText || '').toLowerCase();
+  const speakerHintText = (params.dialogueText ?? '').trim().toLowerCase();
+  // Only inspect visual action text (+ short speaker-prefix hints if provided without full quoted lines)
+  const searchPool = cleanedAction;
+  if (!searchPool && !speakerHintText) {
+    return null;
+  }
+
   for (const cand of params.characterIngredients) {
     if (params.primaryCharacterHandle && cand.handle === params.primaryCharacterHandle) {
       continue;
     }
-    const rawTokens = cand.label
-      .split(/[—(\s]+/)[0]
-      ?.trim()
-      .toLowerCase();
+
+    const isPet =
+      Boolean(cand.characterKey?.startsWith('flores_cat')) ||
+      /^@flores_cat/i.test(cand.handle);
+    if (isPet) {
+      if (/\b(?:cat|calico|tabby|chico|feline)\b/i.test(searchPool)) {
+        return { handle: cand.handle, label: cand.label };
+      }
+      continue;
+    }
+
+    const labelHead = cand.label.split(/[—(]/)[0]?.trim() ?? '';
+    const labelTokens = labelHead
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3 && !GENERIC_HONORIFIC_TOKENS.has(t));
     const handleStem = cand.handle.replace(/^@/, '').toLowerCase();
-    const aliasGroup = findCanonicalCharacterGroup(`${rawTokens} ${handleStem}`);
+    const aliasGroup = findCanonicalCharacterGroup(`${labelHead} ${handleStem}`);
+
+    const candidateTokens = new Set<string>();
+    if (labelTokens[0]) candidateTokens.add(labelTokens[0]);
+    if (labelTokens.length > 1 && labelTokens[1].length >= 4) {
+      // Include distinctive surnames (e.g., Landesman, Schwartzberg, Matilda) when label starts with honorific
+      const firstRaw = labelHead.toLowerCase().split(/[^a-z0-9]+/)[0] ?? '';
+      if (GENERIC_HONORIFIC_TOKENS.has(firstRaw)) {
+        candidateTokens.add(labelTokens[0]);
+      }
+    }
+    if (aliasGroup && aliasGroup.length >= 3 && !GENERIC_HONORIFIC_TOKENS.has(aliasGroup)) {
+      candidateTokens.add(aliasGroup);
+    }
 
     let matches = false;
-    if (rawTokens && rawTokens.length >= 3 && combined.includes(rawTokens)) {
-      matches = true;
-    } else if (aliasGroup && combined.includes(aliasGroup)) {
-      matches = true;
+    for (const token of candidateTokens) {
+      if (hasWholeWordMatch(searchPool, token)) {
+        matches = true;
+        break;
+      }
+      // Also match explicit speaker-list cues (e.g. multi-speaker onscreen shot)
+      if (
+        speakerHintText &&
+        speakerHintText.length <= 64 &&
+        !/[.!?]/.test(speakerHintText) &&
+        hasWholeWordMatch(speakerHintText, token)
+      ) {
+        matches = true;
+        break;
+      }
     }
     if (matches) {
       return {

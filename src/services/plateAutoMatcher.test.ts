@@ -815,4 +815,173 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
       expect(cutawaySpec.slot3ManualLink.masterFilename).toContain('Props_Master.png');
     }
   });
+
+  it('enforces 1:1 shot prompt vs Reference Sheet character parity across all 135 scenes (zero phantom leaks)', () => {
+    const defaultProject = buildDefaultGoldStandardProjectPack();
+
+    // 1. Spot-check previously mismatched shots in Scenes 1, 2, 3, 68, 75, 92
+    const sc001 = compileProjectSceneFlowPackage(defaultProject, 1);
+    const sh12 = sc001.shots.find((s) => s.shotId === 'SC001_SH12')!;
+    expect(sh12.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Flores_Parents_Bedroom_01',
+      '@Irene_01',
+    ]);
+    expect(sh12.compiledFlowPrompt).not.toContain('@Lorene_01');
+    expect(sh12.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
+
+    const sh13 = sc001.shots.find((s) => s.shotId === 'SC001_SH13')!;
+    expect(sh13.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Flores_Hallway_01',
+      '@Flores_Cat_01',
+    ]);
+    expect(sh13.compiledFlowPrompt).not.toContain('@Irene_01');
+    expect(sh13.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
+
+    const sh15 = sc001.shots.find((s) => s.shotId === 'SC001_SH15')!;
+    expect(sh15.compositionLabel).toBe('Shared Two-Shot');
+    expect(sh15.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Flores_Sisters_Bedroom_01',
+      '@Lorene_01',
+      '@Esperanza_01',
+    ]);
+    expect(sh15.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
+
+    const sh16 = sc001.shots.find((s) => s.shotId === 'SC001_SH16')!;
+    expect(sh16.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Flores_Sisters_Bedroom_01',
+      '@Aviator_Snoopy_01',
+    ]);
+    expect(sh16.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
+
+    const sc002 = compileProjectSceneFlowPackage(defaultProject, 2);
+    const sc2Sh09 = sc002.shots.find((s) => s.shotId === 'SC002_SH09')!;
+    expect(sc2Sh09.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Santa_Amelia_Art_Room_01',
+      '@Mr_Landesman_01',
+    ]);
+    expect(sc2Sh09.compiledFlowPrompt).not.toContain('@Freddie_');
+    expect(sc2Sh09.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
+
+    const sc2Sh10 = sc002.shots.find((s) => s.shotId === 'SC002_SH10')!;
+    expect(sc2Sh10.deliveryType).toBe('silent');
+    expect(sc2Sh10.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Santa_Amelia_Art_Room_01',
+      '@Freddie_June_Plaid_02',
+    ]);
+
+    const sc003 = compileProjectSceneFlowPackage(defaultProject, 3);
+    const sc3Cat = sc003.shots.find((s) => s.shotId === 'SC003_SH12')!;
+    expect(sc3Cat.flowReferenceSlots.map((s) => s.handle)).toEqual([
+      '@Flores_Bedroom_01',
+      '@Flores_Cat_01',
+    ]);
+    expect(sc3Cat.compiledFlowPrompt).not.toContain('@Freddie_');
+
+    for (const [sceneNum, shotId] of [
+      [68, 'SC068_SH09'],
+      [75, 'SC075_SH07'],
+      [92, 'SC092_SH08'],
+    ] as const) {
+      const pkg = compileProjectSceneFlowPackage(defaultProject, sceneNum);
+      const sh = pkg.shots.find((s) => s.shotId === shotId)!;
+      expect(sh.flowReferenceSlots.some((s) => s.handle.startsWith('@Freddie_'))).toBe(true);
+    }
+
+    // 2. Full 135-scene invariant sweep: zero ensemble leaks on non-group shots, zero cat+human slots,
+    //    zero listener-reaction onscreen speaker collisions, zero @Handles absent from Reference Sheet slots,
+    //    and zero Freddie watch-clause leaks onto non-Freddie shots.
+    for (let scNum = 1; scNum <= 135; scNum += 1) {
+      const pkg = compileProjectSceneFlowPackage(defaultProject, scNum);
+      for (const sh of pkg.shots) {
+        const slotHandles = new Set<string>(sh.flowReferenceSlots.map((s) => s.handle));
+        const charSlots = sh.flowReferenceSlots.filter(
+          (s) =>
+            s.slotRole === 'character_primary_master' ||
+            s.slotRole === 'character_secondary_master',
+        );
+
+        if (sh.compositionLabel !== 'Ensemble Group Tableau') {
+          expect(sh.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
+        }
+        if (sh.compositionLabel === 'Isolated Single') {
+          expect(charSlots.length).toBeLessThanOrEqual(1);
+        }
+        if (charSlots.some((s) => /^@Flores_Cat/i.test(s.handle))) {
+          expect(charSlots.length).toBe(1);
+        }
+        if (/Silent Listener Reaction/i.test(sh.title)) {
+          expect(sh.deliveryType).not.toBe('onscreen');
+        }
+        const promptHandles = Array.from(
+          new Set(sh.compiledFlowPrompt.match(/@[A-Za-z0-9_]+/g) ?? []),
+        );
+        for (const ph of promptHandles) {
+          if (slotHandles.size > 0) {
+            expect(slotHandles.has(ph)).toBe(true);
+          }
+        }
+        const hasFreddieSlot = sh.flowReferenceSlots.some((s) => s.handle.startsWith('@Freddie_'));
+        const hasWatchPropSlot = sh.flowReferenceSlots.some(
+          (s) => s.handle === '@Callen_10th_Watch_01',
+        );
+        if (!hasFreddieSlot && !hasWatchPropSlot) {
+          expect(sh.compiledFlowPrompt).not.toMatch(/bare watchless left wrist|scratched.*wristwatch/i);
+        }
+      }
+    }
+  });
+
+  it('propagates manual Slot 2 character plate overrides into compiledFlowPrompt and guards scene-bubble Freddie leaks', () => {
+    const defaultProject = buildDefaultGoldStandardProjectPack();
+    const projectWithOverride = {
+      ...defaultProject,
+      shotManualSlotLinksByShotId: {
+        ...defaultProject.shotManualSlotLinksByShotId,
+        SC001_SH12: {
+          2: {
+            slotNumber: 2 as const,
+            plateId: 'manual-jose-slot2',
+            handle: '@Jose_01' as const,
+            label: 'Jose Flores',
+            humanDisplayBadge: 'Plate #01 · Jose Flores',
+            masterFilename: 'Jose_01_Outfit_Master.png',
+            lightingClock: 'OUTFIT' as const,
+          },
+        },
+      },
+      scenePromptBubblesByScene: {
+        ...defaultProject.scenePromptBubblesByScene,
+        1: [
+          {
+            id: 'char_freddie_watchless_pre28',
+            category: 'character_look' as const,
+            label: 'Freddie Watchless Wrist',
+            artistDescription: 'Bare left wrist pre-Scene 28.',
+            promptClause: 'Freddie maintains a bare watchless left wrist.',
+            authorityMode: 'blend_both' as const,
+          },
+          {
+            id: 'custom_lighting_note',
+            category: 'location_lighting' as const,
+            label: 'Morning Sun',
+            artistDescription: 'Warm morning sunlight.',
+            promptClause: 'Soft morning sun through linen curtains.',
+            authorityMode: 'blend_both' as const,
+          },
+        ],
+      },
+    };
+    const sc001WithOverride = compileProjectSceneFlowPackage(projectWithOverride, 1);
+
+    const sh12 = sc001WithOverride.shots.find((s) => s.shotId === 'SC001_SH12')!;
+    // Manual Slot 2 swap to @Jose_01 must replace @Irene_01 in BOTH slots and compiled prompt
+    expect(sh12.flowReferenceSlots.map((s) => s.handle)).toContain('@Jose_01');
+    expect(sh12.compiledFlowPrompt).toContain('@Jose_01');
+    expect(sh12.compiledFlowPrompt).not.toContain('@Irene_01');
+    expect(sh12.characterIngredient?.handle).toBe('@Jose_01');
+    // Scene-level Freddie watch bubble must NOT leak onto non-Freddie shots (SC001_SH12 or SC001_SH13)
+    expect(sh12.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
+    const sh13 = sc001WithOverride.shots.find((s) => s.shotId === 'SC001_SH13')!;
+    expect(sh13.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
+  });
 });

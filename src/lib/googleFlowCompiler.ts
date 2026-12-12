@@ -16,6 +16,7 @@ import {
 import {
   ALL_12_FILM_LANGUAGE_TRIGGER_IDS,
   COMPOSITION_LABELS,
+  CompositionType,
   FILM_LANGUAGE_TRIGGER_LABELS,
   type FilmLanguageTriggerId,
   SHOT_SCALE_LABELS,
@@ -356,12 +357,22 @@ function resolveCharacterIngredientForCut(
       c.characterKey?.toLowerCase() === spk ||
       (spk === 'freddie' && c.characterKey?.startsWith('freddie_')) ||
       (spk === 'lenny' && c.characterKey?.startsWith('lenny_')) ||
-      (spk === 'cat' && c.characterKey?.startsWith('flores_cat')),
+      (spk === 'cat' && c.characterKey?.startsWith('flores_cat')) ||
+      (spk === 'tilda' && /matilda|tilda/i.test(`${c.characterKey ?? ''} ${c.label}`)) ||
+      (spk === 'matilda' && /matilda|tilda/i.test(`${c.characterKey ?? ''} ${c.label}`)) ||
+      (spk === 'mama' && /irene/i.test(`${c.characterKey ?? ''} ${c.label}`)) ||
+      (spk === 'papa' && /jose/i.test(`${c.characterKey ?? ''} ${c.label}`)) ||
+      new RegExp(`\\b${spk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(
+        `${c.label.split('—')[0]} ${c.handle.replace(/^@/, '').replace(/_/g, ' ')}`,
+      ),
   );
   if (direct) {
     return direct;
   }
-  return roadmap.characterIngredients[0] ?? null;
+  if (spk === 'ensemble' || roadmap.characterIngredients.length === 1) {
+    return roadmap.characterIngredients[0] ?? null;
+  }
+  return null;
 }
 
 function resolveSceneAndPropIngredientsForCut(
@@ -1183,56 +1194,64 @@ export function compileSceneFlowPackage(
       mergedSceneOverlayBubbles = merged;
     }
 
-    const ensembleCastLabels = roadmap.characterIngredients
-      .filter((c) => c.handle !== characterIngredient?.handle)
-      .map((c) => c.label.split('—')[0].trim());
-
     const dialogueLinesForShot =
       cut.dialogueLines ??
       options.shotDialogueByShotId?.[shotId] ??
       options.shotDialogueByShotId?.[legacyShotId] ??
       [];
-    const dialogueTextForMatch = dialogueLinesForShot
-      .filter((d) => d.deliveryType !== 'offscreen_os' && d.deliveryType !== 'voiceover_vo')
-      .map((d) => `${d.speaker} ${d.text}`)
-      .join(' ');
+    // Pass ONLY onscreen speaker names (never spoken words inside quotes!) so mentioning
+    // someone offscreen in dialogue never shoves them into the shot's Reference Sheet slots.
+    const onscreenSpeakerHints = Array.from(
+      new Set(
+        dialogueLinesForShot
+          .filter((d) => d.deliveryType === 'onscreen')
+          .map((d) => d.speaker.trim())
+          .filter(Boolean),
+      ),
+    ).join(' ');
 
-    const shotCombinedTextLower =
-      `${cut.title} ${cut.settleBeat0to2s} ${cut.coreActionBeat2to13s} ${cut.landingHold13to15s} ${cut.spokenLine ?? ''} ${cut.screenplayBeatRef} ${settleClean} ${coreClean} ${dialogueTextForMatch} ${COMPOSITION_LABELS[cut.composition]}`.toLowerCase();
-    const coPresentChar = characterIngredient
-      ? detectCoPresentCharactersInShot({
-          actionText: `${cut.title} ${cut.settleBeat0to2s} ${cut.coreActionBeat2to13s} ${cut.landingHold13to15s} ${cut.spokenLine ?? ''} ${cut.screenplayBeatRef} ${settleClean} ${coreClean}`,
-          dialogueText: dialogueTextForMatch,
-          characterIngredients: roadmap.characterIngredients,
-          primaryCharacterHandle: characterIngredient.handle,
-        })
-      : null;
+    // Only allow a secondary co-present character on frames that physically stage human subjects
+    // (NEVER on empty architectural pillows, tactile prop inserts, POV, landscapes, or cat-only cutaways).
+    const isCatOnlyPrimary = Boolean(
+      characterIngredient?.characterKey?.startsWith('flores_cat') ||
+        (characterIngredient?.handle && /^@flores_cat/i.test(characterIngredient.handle)),
+    );
+    const isCharacterlessComposition =
+      cut.composition === CompositionType.TACTILE_INSERT ||
+      cut.composition === CompositionType.EMPTY_THRESHOLD_PILLOW ||
+      cut.composition === CompositionType.POV_EYELINE ||
+      cut.composition === CompositionType.DISTANT_LANDSCAPE;
+    const isExplicitMultiCharacterComposition =
+      cut.composition === CompositionType.TWO_SHOT ||
+      cut.composition === CompositionType.OVER_THE_SHOULDER ||
+      cut.composition === CompositionType.GROUP_TABLEAU;
+
+    // Scan ONLY the shot's own visual action prose (never cut.title, which embeds the scene title,
+    // and never spoken dialogue quotes).
+    const visualActionOnlyText = `${settleClean} ${coreClean} ${holdClean}`;
+    const coPresentChar =
+      characterIngredient && !isCatOnlyPrimary && !isCharacterlessComposition
+        ? detectCoPresentCharactersInShot({
+            actionText: visualActionOnlyText,
+            dialogueText: onscreenSpeakerHints,
+            characterIngredients: roadmap.characterIngredients,
+            primaryCharacterHandle: characterIngredient.handle,
+          })
+        : null;
 
     const secondaryCharacterCandidate =
-      characterIngredient !== null
+      characterIngredient !== null && !isCatOnlyPrimary && !isCharacterlessComposition
         ? coPresentChar
           ? (roadmap.characterIngredients.find((c) => c.handle === coPresentChar.handle) ?? null)
-          : (roadmap.characterIngredients
-              .filter((c) => c.handle !== characterIngredient.handle)
-              .sort((a, b) => {
-                const aIsPet = a.characterKey?.startsWith('flores_cat') ? 1 : 0;
-                const bIsPet = b.characterKey?.startsWith('flores_cat') ? 1 : 0;
-                return aIsPet - bIsPet;
-              })
-              .find((c) => {
-                const firstName = c.label
-                  .split(/[—(\s]+/)[0]
-                  ?.trim()
-                  .toLowerCase();
-                if (c.characterKey?.startsWith('flores_cat')) {
-                  return /\b(?:cat|tabby|chico)\b/.test(shotCombinedTextLower);
-                }
-                return (
-                  /\b(?:two-shot|over-the-shoulder|ots|ensemble|group)\b/.test(shotCombinedTextLower) ||
-                  Boolean(firstName && firstName.length >= 3 && shotCombinedTextLower.includes(firstName)) ||
-                  Boolean(c.characterKey && shotCombinedTextLower.includes(c.characterKey.toLowerCase()))
-                );
-              }) ?? null)
+          : isExplicitMultiCharacterComposition
+            ? (roadmap.characterIngredients
+                .filter(
+                  (c) =>
+                    c.handle !== characterIngredient.handle &&
+                    !c.characterKey?.startsWith('flores_cat') &&
+                    !/^@flores_cat/i.test(c.handle),
+                )[0] ?? null)
+            : null
         : null;
 
     const slotTargetAngles =
@@ -1272,33 +1291,102 @@ export function compileSceneFlowPackage(
       sceneManualSlotLinks,
     });
 
-    const secondaryCharacterBoundInSlot = Boolean(
-      secondaryCharacterCandidate &&
-        flowReferenceSlots.some((s) => s.handle === secondaryCharacterCandidate.handle),
-    );
-    const hasFreddieInAnySlot = Boolean(
-      characterIngredient?.characterKey?.startsWith('freddie_') ||
-        (secondaryCharacterBoundInSlot &&
-          secondaryCharacterCandidate?.characterKey?.startsWith('freddie_')),
-    );
+    // Synchronize the effective primary character strictly FROM `flowReferenceSlots` so
+    // manually linked Slot 2 plates always drive the prompt's character handle, label, and continuity lock.
+    const boundPrimaryCharSlot =
+      flowReferenceSlots.find((s) => s.slotRole === 'character_primary_master') ?? null;
+    const matchedBoundPrimaryIng = boundPrimaryCharSlot
+      ? roadmap.characterIngredients.find((c) => c.handle === boundPrimaryCharSlot.handle) ?? null
+      : null;
+    const effectivePrimaryHandle =
+      boundPrimaryCharSlot?.handle ?? characterIngredient?.handle ?? null;
+    const effectivePrimaryLabel =
+      matchedBoundPrimaryIng?.label ??
+      boundPrimaryCharSlot?.label ??
+      characterIngredient?.label ??
+      null;
+    const effectivePrimaryDescriptor = boundPrimaryCharSlot
+      ? matchedBoundPrimaryIng?.visualDescriptor ??
+        (boundPrimaryCharSlot.handle === characterIngredient?.handle
+          ? characterIngredient.visualDescriptor
+          : null)
+      : characterIngredient?.visualDescriptor ?? null;
+
+    const boundSlotHandleSet = new Set<string>(flowReferenceSlots.map((s) => s.handle));
+    const hasFreddieInAnySlot =
+      flowReferenceSlots.length > 0
+        ? flowReferenceSlots.some((s) => s.handle.startsWith('@Freddie_'))
+        : Boolean(characterIngredient?.characterKey?.startsWith('freddie_'));
+
+    // Never leak auto-baseline Freddie wristwatch bubbles onto shots where Freddie is NOT bound in any slot
+    if (mergedSceneOverlayBubbles && !hasFreddieInAnySlot) {
+      mergedSceneOverlayBubbles = mergedSceneOverlayBubbles.filter(
+        (b) =>
+          b.authorityMode === 'lock_exact_prompt' ||
+          !(
+            b.id === 'char_freddie_watchless_pre28' ||
+            b.id === 'char_freddie_scratched_watch_28plus'
+          ),
+      );
+    }
+
+    // Only mention overflow background cast on true multi-character ensemble tableaus (`GROUP_TABLEAU`),
+    // strictly excluding every character already bound in `flowReferenceSlots` and excluding unmentioned pets.
+    const ensembleCastLabels =
+      effectivePrimaryHandle !== null &&
+      !isCatOnlyPrimary &&
+      cut.composition === CompositionType.GROUP_TABLEAU
+        ? roadmap.characterIngredients
+            .filter(
+              (c) =>
+                !boundSlotHandleSet.has(c.handle) &&
+                c.handle !== effectivePrimaryHandle &&
+                !c.characterKey?.startsWith('flores_cat') &&
+                !/^@flores_cat/i.test(c.handle),
+            )
+            .map((c) => c.label.split('—')[0].trim())
+        : [];
 
     const allHandlesWithSlots: `@${string}`[] =
       flowReferenceSlots.length > 0
         ? Array.from(new Set<`@${string}`>(flowReferenceSlots.map((s) => s.handle))).slice(0, 3)
         : allHandles.slice(0, 3);
     for (const sl of flowReferenceSlots) {
-      if (!usedIngredientsMap.has(sl.handle) && secondaryCharacterCandidate?.handle === sl.handle) {
-        usedIngredientsMap.set(sl.handle, secondaryCharacterCandidate);
+      if (!usedIngredientsMap.has(sl.handle)) {
+        const matchedIng =
+          roadmap.characterIngredients.find((c) => c.handle === sl.handle) ??
+          (secondaryCharacterCandidate?.handle === sl.handle ? secondaryCharacterCandidate : null);
+        if (matchedIng) {
+          usedIngredientsMap.set(sl.handle, matchedIng);
+        }
       }
     }
 
     const routedNonPrimaryHandles: `@${string}`[] =
       flowReferenceSlots.length > 0
         ? flowReferenceSlots
-            .filter((s) => s.handle !== characterIngredient?.handle)
+            .filter((s) => s.handle !== effectivePrimaryHandle)
             .map((s) => s.handle)
-            .slice(0, characterIngredient ? 2 : 3)
+            .slice(0, effectivePrimaryHandle ? 2 : 3)
         : sceneIngredients.map((s) => s.handle);
+
+    const effectiveSpeakerHandle =
+      boundPrimaryCharSlot &&
+      characterIngredient &&
+      boundPrimaryCharSlot.handle !== characterIngredient.handle &&
+      deliveryType === 'onscreen'
+        ? boundPrimaryCharSlot.handle
+        : firstDialogueLine?.speakerHandle ?? effectivePrimaryHandle;
+
+    const boundCharacterSlotCount = flowReferenceSlots.filter(
+      (s) =>
+        s.slotRole === 'character_primary_master' ||
+        s.slotRole === 'character_secondary_master',
+    ).length;
+    const effectiveCompositionLabel =
+      cut.composition === CompositionType.SINGLE && boundCharacterSlotCount >= 2
+        ? COMPOSITION_LABELS[CompositionType.TWO_SHOT]
+        : COMPOSITION_LABELS[cut.composition];
 
     const camAssignment = cameraAssignmentByShotId.get(shotId);
 
@@ -1317,17 +1405,14 @@ export function compileSceneFlowPackage(
       durationSec: editorialDurationSec,
       lensMm: cut.lensMm,
       shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
-      compositionLabel: COMPOSITION_LABELS[cut.composition],
+      compositionLabel: effectiveCompositionLabel,
       trackRole: cut.trackRole,
-      characterHandle: characterIngredient?.handle ?? null,
-      characterLabel: characterIngredient?.label ?? null,
-      characterVisualDescriptor: characterIngredient?.visualDescriptor ?? null,
+      characterHandle: effectivePrimaryHandle,
+      characterLabel: effectivePrimaryLabel,
+      characterVisualDescriptor: effectivePrimaryDescriptor,
       sceneHandles: routedNonPrimaryHandles,
       sceneLabels: sceneIngredients.map((s) => s.label),
-      ensembleCastLabels:
-        allHandlesWithSlots.length >= 3 || roadmap.characterIngredients.length >= 3
-          ? ensembleCastLabels
-          : undefined,
+      ensembleCastLabels: ensembleCastLabels.length > 0 ? ensembleCastLabels : undefined,
       settleBeat0to2s: settleClean,
       coreActionBeat2to13s: coreClean,
       landingHold13to15s: holdClean,
@@ -1339,7 +1424,7 @@ export function compileSceneFlowPackage(
             idx === 0 ? { ...l, text: veoBaseOverrideText } : l,
           )
         : shotDialogueLines,
-      speakerHandle: firstDialogueLine?.speakerHandle ?? characterIngredient?.handle ?? null,
+      speakerHandle: effectiveSpeakerHandle,
       speakerDisplayName: speakerName ?? (voiceoverSpeakerName ?? null),
       spokenDialogue: sanitizedSpoken ?? cut.spokenLine ?? null,
       dialogueTone: firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? null,
@@ -1411,12 +1496,18 @@ export function compileSceneFlowPackage(
           ? 'arrival'
           : null;
 
-    const candidateCharHandles: `@${string}`[] = [
-      ...(characterIngredient ? [characterIngredient.handle] : []),
-      ...(secondaryCharacterBoundInSlot && secondaryCharacterCandidate
-        ? [secondaryCharacterCandidate.handle]
-        : []),
-    ];
+    const candidateCharHandles: `@${string}`[] =
+      flowReferenceSlots.length > 0
+        ? flowReferenceSlots
+            .filter(
+              (s) =>
+                s.slotRole === 'character_primary_master' ||
+                s.slotRole === 'character_secondary_master',
+            )
+            .map((s) => s.handle)
+        : effectivePrimaryHandle
+          ? [effectivePrimaryHandle]
+          : [];
     const voiceCarryover = resolveSpeakingCharacterVoiceCarryover({
       deliveryType,
       speakerName: speakerName ?? voiceoverSpeakerName,
@@ -1434,7 +1525,7 @@ export function compileSceneFlowPackage(
             sceneNumber,
             durationSeconds: editorialDurationSec,
             focalMm: camAssignment?.canonicalFocalMm ?? 35,
-            cameraMoveClause: `${SHOT_SCALE_LABELS[cut.shotSize]} ${COMPOSITION_LABELS[cut.composition]}`,
+            cameraMoveClause: `${SHOT_SCALE_LABELS[cut.shotSize]} ${effectiveCompositionLabel}`,
             singleBeatActionClause:
               lockedStageShot?.plainStagingOverrideLine?.trim() ||
               `${settleClean} ${coreClean}`,
@@ -1482,7 +1573,7 @@ export function compileSceneFlowPackage(
       lensMm: cut.lensMm,
       shotScale: cut.shotSize,
       shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
-      compositionLabel: COMPOSITION_LABELS[cut.composition],
+      compositionLabel: effectiveCompositionLabel,
       editorialLens: cut.editorialLens,
       scenePacingMode: cut.scenePacingMode,
       triggerId,
@@ -1501,7 +1592,18 @@ export function compileSceneFlowPackage(
       lightingClock: sceneLightingClock,
       flowReferenceSlots,
       stagingGuide,
-      characterIngredient,
+      characterIngredient:
+        matchedBoundPrimaryIng ??
+        (boundPrimaryCharSlot &&
+        characterIngredient &&
+        boundPrimaryCharSlot.handle !== characterIngredient.handle
+          ? {
+              ...characterIngredient,
+              handle: boundPrimaryCharSlot.handle,
+              label: boundPrimaryCharSlot.label,
+              refId: boundPrimaryCharSlot.linkedPlateId ?? characterIngredient.refId,
+            }
+          : characterIngredient),
       sceneIngredients,
       totalIngredientCount: (characterIngredient ? 1 : 0) + sceneIngredients.length,
       allHandles: allHandlesWithSlots,
@@ -2134,11 +2236,15 @@ function buildDeduplicatedSceneFlowPacketInternal(
   const batchIngredients = pkg.activeIngredientsUsed.filter((ing) =>
     usedHandlesSet.has(ing.handle),
   );
-  const watchRule = isCustomProject
-    ? 'Maintain consistent character wardrobe and prop state across every cut in this scene.'
-    : pkg.roadmap.freddieWatchAllowed
-      ? 'Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist (Scene 28+).'
-      : 'Freddie keeps a bare watchless left wrist (pre-Scene 28).';
+  const batchHasFreddie = batchIngredients.some(
+    (ing) => ing.characterKey?.startsWith('freddie_') || ing.handle.startsWith('@Freddie_'),
+  );
+  const watchRule =
+    isCustomProject || !batchHasFreddie
+      ? 'Maintain consistent character wardrobe and prop state across every cut in this scene.'
+      : pkg.roadmap.freddieWatchAllowed
+        ? 'Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist (Scene 28+).'
+        : 'Freddie keeps a bare watchless left wrist (pre-Scene 28).';
   const voRule =
     pkg.voFlowMode === 'scratch_flow'
       ? 'Speak Scratch V.O. in Flow (unseen off-camera narrator speaks steadily while onscreen character keeps natural closed silent lips).'

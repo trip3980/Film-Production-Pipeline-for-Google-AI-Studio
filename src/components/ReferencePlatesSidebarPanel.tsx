@@ -37,6 +37,11 @@ import type {
   ProjectPack,
 } from '../types/projectPack';
 import type { LightingClock } from '../types/promptBubbles';
+import type { HollywoodDropContext } from '../services/hollywoodAssetPropagator';
+import {
+  attachOutbound4kPlateToDragEvent,
+  prehydrateShotPlatesForOutboundDrag,
+} from '../services/outboundFlowDragService';
 import { copyTextSafe, downloadBlobSafe, isAllowedFlowImagePlateFile } from '../utils/exportSafe';
 import { isZipArchiveFile } from '../utils/zipReader';
 
@@ -45,8 +50,13 @@ export interface ReferencePlatesSidebarPanelProps {
   activeScenePackage: CompiledSceneFlowPackage;
   blobCacheVersion: number;
   masterThumbUrlsByKey?: ReadonlyMap<string, string>;
+  rootHandle?: FileSystemDirectoryHandle | null;
   onIngestFiles: (files: FileList | readonly File[] | null) => void;
   onLinkPlatesFolder: (files: FileList | readonly File[] | null) => void;
+  onHollywoodDrop?: (
+    files: FileList | readonly File[],
+    context: HollywoodDropContext,
+  ) => void | Promise<void>;
   onOpenMasterStitcher: (handle?: `@${string}`, clock?: LightingClock | 'OUTFIT') => void;
   onMasterSheetSaved: (record: FlowMasterSheetRecord, statusMessage: string) => void;
   onRejectPdfUpload: (message: string) => void;
@@ -96,8 +106,10 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
   activeScenePackage,
   blobCacheVersion,
   masterThumbUrlsByKey,
+  rootHandle,
   onIngestFiles,
   onLinkPlatesFolder,
+  onHollywoodDrop,
   onOpenMasterStitcher,
   onMasterSheetSaved,
   onRejectPdfUpload,
@@ -483,14 +495,28 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     }
   };
 
-  const handleFilesReceived = async (fileList: FileList | readonly File[] | null) => {
+  const handleFilesReceived = async (
+    fileList: FileList | readonly File[] | null,
+    dropContextOverride?: Partial<HollywoodDropContext>,
+  ) => {
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     const hasZip = files.some((f) => isZipArchiveFile(f));
     const hasPdf = files.some(
       (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
     );
+    const hasEditorialMedia = files.some((f) => /\.(m4v|mp4|mov|wav)$/i.test(f.name));
     const validImages = files.filter((f) => isAllowedFlowImagePlateFile(f));
+
+    if (onHollywoodDrop) {
+      setPdfNotice(null);
+      await onHollywoodDrop(files, {
+        targetKind: dropContextOverride?.targetKind ?? 'ingredients',
+        sceneNumber: activeScenePackage.sceneNumber,
+        ...dropContextOverride,
+      });
+      return;
+    }
 
     if (hasZip) {
       setPdfNotice(null);
@@ -502,6 +528,8 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       setPdfNotice(FLOW_PDF_REJECTION_TOAST);
       onRejectPdfUpload(FLOW_PDF_REJECTION_TOAST);
       if (validImages.length === 0) return;
+    } else if (hasEditorialMedia) {
+      setPdfNotice(null);
     } else {
       setPdfNotice(null);
     }
@@ -637,15 +665,47 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       isVehicleOrCabinSubject: entry.isVehicle,
     };
 
+    const matchedLinkedPlate = Object.values(project.linkedPlatesById ?? {}).find(
+      (p) => p.matchedHandle === entry.handle && Boolean(p.docLink?.relPath),
+    );
+
     return (
       <div
         key={entry.masterId}
         draggable
-        onDragStart={(e) => {
-          e.dataTransfer.setData('application/x-flow-manual-link', JSON.stringify(dragManualLink));
-          e.dataTransfer.effectAllowed = 'copy';
+        onPointerEnter={() => {
+          if (matchedLinkedPlate?.docLink?.relPath) {
+            void prehydrateShotPlatesForOutboundDrag(rootHandle ?? null, [
+              matchedLinkedPlate.docLink.relPath,
+            ]);
+          }
         }}
-        title="Drag onto any Shot slot or click to inspect"
+        onDragStart={(e) => {
+          attachOutbound4kPlateToDragEvent(e, {
+            canonicalRelPath: matchedLinkedPlate?.docLink?.relPath,
+            canonicalFilename: entry.masterFilename,
+            internalManualLink: dragManualLink,
+            internalPlateId: matchedLinkedPlate?.plateId,
+          });
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            void handleFilesReceived(e.dataTransfer.files, {
+              targetKind: entry.kind === 'character' ? 'character' : 'ingredients',
+              characterHandle: entry.kind === 'character' ? entry.handle : undefined,
+              characterName: entry.kind === 'character' ? entry.humanDisplayBadge : undefined,
+            });
+          }
+        }}
+        title="Drag 4K Master PNG onto any Shot slot or straight into Google Flow — or drop files here to link"
         className={`rounded-[3px] border p-2 transition-colors cursor-grab active:cursor-grabbing ${
           entry.inActiveScene
             ? 'border-white/20 bg-[#14161b]'
@@ -778,6 +838,21 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
     return (
       <section
         data-testid={`plates-group-${params.groupKey}`}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            void handleFilesReceived(e.dataTransfer.files, {
+              targetKind: params.groupKey === 'characters' ? 'character' : 'ingredients',
+            });
+          }
+        }}
         className="space-y-2 pt-2 border-t border-[var(--st-border)] first:border-t-0 first:pt-0"
       >
         <div className="flex items-center justify-between gap-2">
@@ -803,15 +878,22 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
                   key={plate.plateId}
                   draggable
                   data-testid={`linked-plate-item-${plate.plateId}`}
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData('application/x-flow-plate-id', plate.plateId);
-                    e.dataTransfer.setData(
-                      'application/x-flow-manual-link',
-                      JSON.stringify(dragLink),
-                    );
-                    e.dataTransfer.effectAllowed = 'copy';
+                  onPointerEnter={() => {
+                    if (plate.docLink?.relPath) {
+                      void prehydrateShotPlatesForOutboundDrag(rootHandle ?? null, [
+                        plate.docLink.relPath,
+                      ]);
+                    }
                   }}
-                  title="Drag onto any Shot Card slot or Inspector slot"
+                  onDragStart={(e) => {
+                    attachOutbound4kPlateToDragEvent(e, {
+                      canonicalRelPath: plate.docLink?.relPath,
+                      canonicalFilename: plate.filename,
+                      internalManualLink: dragLink,
+                      internalPlateId: plate.plateId,
+                    });
+                  }}
+                  title="Drag 4K Master PNG onto any Shot slot or straight into Google Flow"
                   className={`flex items-center gap-2 rounded-[3px] border p-1.5 cursor-grab active:cursor-grabbing ${
                     matchesActiveScene
                       ? 'border-white/25 bg-[#171a1f]'
@@ -965,7 +1047,7 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
       <input
         ref={uploadInputRef}
         type="file"
-        accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
+        accept=".png,.jpg,.jpeg,.webp,.pdf,.zip,.m4v,.mp4,.mov,.wav,image/png,image/jpeg,image/webp,application/pdf,application/zip"
         multiple
         className="sr-only"
         onChange={(e) => {
@@ -991,8 +1073,9 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         </span>
       </div>
 
-      {/* Deterministic Zero-AI Plates Folder Matcher + Image Dropzone */}
+      {/* Deterministic Zero-AI Plates Folder Matcher + Hollywood Asset Dropzone */}
       <div
+        data-testid="ingredients-master-dropzone"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -1003,8 +1086,8 @@ export const ReferencePlatesSidebarPanel: React.FC<ReferencePlatesSidebarPanelPr
         className="rounded-[3px] border border-dashed border-white/20 bg-[#14161b] p-2.5 text-center space-y-2"
       >
         <p className="text-[11px] text-slate-300 leading-snug">
-          3840×2160 Master PNGs (#FAF5E8) or .zip · Auto-matches across all{' '}
-          {project.scenes.length} scenes
+          Drop 4K Master PNGs, Bible PDFs, .zip, .m4v, ProRes .mov, or .wav · Auto-renames &amp;
+          propagates across {project.scenes.length} scenes
         </p>
 
         <div className="flex flex-col gap-1.5">

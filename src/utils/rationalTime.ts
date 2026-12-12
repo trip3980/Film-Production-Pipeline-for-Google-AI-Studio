@@ -27,6 +27,24 @@ export interface OtioTimeRangeSchema {
 }
 
 /**
+ * Whole-second ceiling lock for shot editorial cut durations (`[2..13]` integers).
+ * Always rounds fractional seconds UP (e.g. `4.1` -> `5`, `5.2` -> `6`), never `.5`.
+ */
+export function toWholeCutSeconds(rawSec: number, minSec = 2, maxSec = 13): number {
+  const numeric = Number.isFinite(rawSec) && rawSec > 0 ? rawSec : 5;
+  return Math.max(minSec, Math.min(maxSec, Math.ceil(numeric - 1e-9)));
+}
+
+/**
+ * Whole-second ceiling lock for total Flow clip durations (`[4..15]` integers),
+ * keeping editorial cut duration synchronized at `totalSec - 2`.
+ */
+export function toWholeTotalSeconds(rawTotalSec: number, minTotalSec = 4, maxTotalSec = 15): number {
+  const numeric = Number.isFinite(rawTotalSec) && rawTotalSec > 0 ? rawTotalSec : 7;
+  return Math.max(minTotalSec, Math.min(maxTotalSec, Math.ceil(numeric - 1e-9)));
+}
+
+/**
  * Converts a duration in seconds to an exact integer 24fps frame count.
  */
 export function secondsToFrames24(seconds: number, minFrames = 24): number {

@@ -32,6 +32,13 @@ function getScriptLiningNotation(deliveryType: string, spokenLine?: string): {
   description: string;
   cssClass: string;
 } {
+  if (deliveryType === 'vocal_nonverbal') {
+    return {
+      badge: '〰 Vocal Sound (Mouth SFX)',
+      description: 'Solo human mouth vocalization without mechanical SFX',
+      cssClass: 'lining-os-vo',
+    };
+  }
   const hasSpoken = Boolean(spokenLine && spokenLine.trim().length > 0);
   if (deliveryType === 'onscreen' || (hasSpoken && deliveryType !== 'offscreen_os' && deliveryType !== 'voiceover_vo')) {
     return {

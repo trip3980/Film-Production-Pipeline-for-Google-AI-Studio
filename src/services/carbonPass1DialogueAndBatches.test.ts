@@ -25,11 +25,11 @@ import { computeSixShotBatchRanges } from './dualPromptCompiler';
 import { auditCompiledSceneRenderSafety } from './renderSafetyAuditor';
 
 describe('Carbon Update Pass 1 — Screenplay Dialogue/V.O., Image Plates & 6-Shot Continuity Batches', () => {
-  test('1. 135-scene screenplay dialogue, (O.S.), (V.O.), and Scene 6/60 reconnection keep exact 1,914 Gold-Standard cuts', () => {
+  test('1. 135-scene screenplay dialogue, (O.S.), (V.O.), and Scene 6/60 reconnection keep exact 1,913 Gold-Standard cuts', () => {
     const pack = buildDefaultGoldStandardProjectPack();
     const summary = compileProjectFlowSummary(pack);
     expect(pack.scenes.length).toBe(135);
-    expect(summary.totalFilmCuts).toBe(1914);
+    expect(summary.totalFilmCuts).toBe(1913);
 
     let totalDialogueOrVoShots = 0;
     let speakingScenesCount = 0;

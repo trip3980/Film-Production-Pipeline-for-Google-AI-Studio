@@ -23,7 +23,11 @@ import {
   compileProjectSceneFlowPackage,
 } from '../googleFlowCompiler';
 import { DEFAULT_GOLD_STANDARD_PROJECT_ID } from '../projectOnboarder';
-import { BLENDER_3D_LEAK_REGEX } from '../../services/dualPromptCompiler';
+import {
+  BLENDER_3D_LEAK_REGEX,
+  computeCutMatchedDurationTiming,
+  formatDurationSecCompact,
+} from '../../services/dualPromptCompiler';
 import {
   type RenderSafetyRuleStatus,
   type SceneRenderSafetyAudit,
@@ -483,16 +487,52 @@ export function autoHealProjectContinuityAndStage(
       );
     }
 
+    // Dynamic Cut-Matched Duration auto-heal: replace hardcoded 15s / decimal handle padding with integer Cut + 2s handles
+    if (baseShot) {
+      const timing = computeCutMatchedDurationTiming(baseShot.editorialDurationSec);
+      const genStr = formatDurationSecCompact(timing.dailyTotalDurationSec);
+      const cutStr = formatDurationSecCompact(timing.editorialDurationSec);
+      const coreEndStr = formatDurationSecCompact(timing.coreEndSec);
+      if (timing.dailyTotalDurationSec !== 15) {
+        healed = healed
+          .replace(
+            /ACTION\s*\(\s*15(?:\.0)?s\s+REAL-TIME(?:\s+1\.0x)?\s*\):/gi,
+            `ACTION (${genStr}s REAL-TIME 1.0x):`,
+          )
+          .replace(
+            /Continuous\s+15(?:\.0)?-?second\s+24fps\s+shot/gi,
+            `Continuous ${genStr}-second 24fps shot (${cutStr}s cut + 2s handles)`,
+          )
+          .replace(/(?:From\s+)?0\.0s\s+to\s+2\.0s/gi, 'From 0s to 1s (Lead-In Handle)')
+          .replace(
+            /(?:from\s+)?2\.0s\s+to\s+13\.0s/gi,
+            `From 1s to ${coreEndStr}s (Core Cut Action — ${cutStr}s)`,
+          )
+          .replace(
+            /(?:from\s+)?13\.0s\s+to\s+15\.0s/gi,
+            `From ${coreEndStr}s to ${genStr}s (Lead-Out Handle)`,
+          );
+      }
+      healed = healed
+        .replace(/(?:From\s+)?0\.0s\s+to\s+1\.0s/gi, 'From 0s to 1s')
+        .replace(/1\.0s\s+to\s+(\d+)\.0s/gi, '1s to $1s')
+        .replace(/(\d+)\.0s\s+to\s+(\d+)\.0s/gi, '$1s to $2s')
+        .replace(/\+\s*1\.0s\s+lead-in\s+\+\s*1\.0s\s+lead-out/gi, '+ 2s handles');
+    }
+
     // Ensure every custom prompt override includes a compliant Hard Rule 1 AUDIO: line
     if (!/\bAUDIO:\s*/i.test(healed)) {
       const defaultAudio =
         shotPop && shotPop.visibleHumanCount === 0
           ? 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, zero music.'
-          : 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, zero music.';
+          : baseShot?.deliveryType === 'vocal_nonverbal'
+            ? 'AUDIO: Clean dry solo human voice of the onscreen character making the vocal sound synced naturally to their mouth, settling into quiet silence when finished. Zero synthetic sound effects, zero other voices, and no background music.'
+            : 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, zero music.';
       healed = `${healed.trim()}\n${defaultAudio}`;
     }
+    healed = healed.replace(/\u2026/g, '').trim();
     if (healed !== rawCustom) {
-      nextCustomFlowPrompts[shotId] = healed.trim();
+      nextCustomFlowPrompts[shotId] = healed;
       if (!healedCustomPromptShotIds.includes(shotId)) {
         healedCustomPromptShotIds.push(shotId);
       }

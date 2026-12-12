@@ -12,6 +12,7 @@ import {
   parseJsonSafe,
   stripSensitiveExportKeys,
 } from '../utils/exportSafe';
+import { toWholeCutSeconds } from '../utils/rationalTime';
 
 export const SAVE_SLOT_DB_NAME = 'google_flow_film_studio_v2_2';
 export const SAVE_SLOT_DB_VERSION = 2;
@@ -310,9 +311,18 @@ function migrateSceneOverridesShotIds(
       if (normId && normId !== cut.cutId) {
         counter.count += 1;
       }
+      const normalizedDurationSec = toWholeCutSeconds(
+        typeof cut.editorialDurationSec === 'number' ? cut.editorialDurationSec : 5,
+        2,
+        13,
+      );
+      if (normalizedDurationSec !== cut.editorialDurationSec) {
+        counter.count += 1;
+      }
       return {
         ...cut,
         cutId: normId || cut.cutId,
+        editorialDurationSec: normalizedDurationSec,
       };
     });
   }

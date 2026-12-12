@@ -206,7 +206,7 @@ export function formatShortSceneLocation(slugline: string): string {
     .replace(/\bEr\b/g, 'ER')
     .replace(/\bIcu\b/g, 'ICU');
 
-  return titled.length > 26 ? `${titled.slice(0, 25).trimEnd()}…` : titled;
+  return titled.replace(/\s*(?:…|\.\.\.)+$/g, '').trim();
 }
 
 /**
@@ -310,6 +310,8 @@ export function inferEffectiveSlotAngle(params: {
   explicitAngle: FlowSlotTargetAngle;
   slugline: string;
   shotScaleLabel: string;
+  compositionLabel?: string;
+  isTactileInsert?: boolean;
   actionText: string;
   isVehicle: boolean;
   isInsideVehicleCabin?: boolean;
@@ -319,16 +321,20 @@ export function inferEffectiveSlotAngle(params: {
   }
 
   const scaleLower = params.shotScaleLabel.toLowerCase();
+  const compLower = (params.compositionLabel ?? '').toLowerCase();
   const slugUpper = params.slugline.trim().toUpperCase();
   const actionLower = params.actionText.toLowerCase();
+  const isInsertShot =
+    Boolean(params.isTactileInsert) ||
+    /\b(?:tactile\s+insert|hand\s+insert|insert|extreme\s+close|macro)\b/.test(scaleLower) ||
+    /\b(?:tactile\s+insert|hand\s+insert|insert)\b/.test(compLower);
+  const isCloseSingleNonInsert =
+    !isInsertShot && /\b(?:medium\s+close|close-up|mcu|cu)\b/.test(scaleLower);
   const isArmWristShot =
-    /\b(?:insert|extreme\s+close|macro)\b/.test(scaleLower) &&
+    isInsertShot &&
     /\b(?:wrist|watch|forearm|sleeve|hand|hands|fingers|palm|charcoal|eraser|dipstick|wrench)\b/.test(
       actionLower,
     );
-  const isCloseShot =
-    /\b(?:insert|extreme\s+close|close-up|macro|detail)\b/.test(scaleLower) ||
-    /\b(?:wrist|watch|hands|fingers|sketch|dial|steering\s+wheel|collar)\b/.test(actionLower);
 
   if (params.isVehicle) {
     if (
@@ -340,19 +346,22 @@ export function inferEffectiveSlotAngle(params: {
     if (isExteriorOpenRigAction(params.slugline, params.actionText)) {
       return 'all_open_rig';
     }
-    if (isCloseShot) return 'closeup_detail';
+    if (isInsertShot) return 'closeup_detail';
     return 'exterior_closed';
   }
 
   if (params.slotRole === 'vehicle_or_prop_master') {
-    return isCloseShot ? 'closeup_detail' : 'exterior_closed';
+    return isInsertShot || isCloseSingleNonInsert ? 'closeup_detail' : 'exterior_closed';
   }
 
   if (params.slotRole === 'location_master') {
     if (slugUpper.startsWith('EXT.')) {
       return 'exterior_closed';
     }
-    if (isCloseShot) {
+    if (isInsertShot) {
+      return 'arm_hand_wrist_detail';
+    }
+    if (isCloseSingleNonInsert) {
       return 'closeup_detail';
     }
     return 'interior_cabin';
@@ -365,7 +374,7 @@ export function inferEffectiveSlotAngle(params: {
   if (params.isInsideVehicleCabin) {
     return 'interior_cabin';
   }
-  return isCloseShot ? 'closeup_detail' : 'auto';
+  return isCloseSingleNonInsert || isInsertShot ? 'closeup_detail' : 'auto';
 }
 
 /**
@@ -377,12 +386,21 @@ export function describeMasterSlotAngleCue(params: {
   lightingClock: LightingClock | 'OUTFIT';
   isVehicle: boolean;
   shotScaleLabel: string;
+  compositionLabel?: string;
+  isTactileInsert?: boolean;
   isPropsGroup?: boolean;
   propItemLabel?: string;
   isPet?: boolean;
 }): string {
   const isNight = params.lightingClock === 'NIGHT';
   const clockWord = isNight ? 'night' : params.lightingClock === 'DUSK' ? 'dusk' : 'day';
+  const scaleLower = params.shotScaleLabel.toLowerCase();
+  const compLower = (params.compositionLabel ?? '').toLowerCase();
+  const isInsertShot =
+    Boolean(params.isTactileInsert) ||
+    params.effectiveAngle === 'arm_hand_wrist_detail' ||
+    /\b(?:tactile\s+insert|hand\s+insert|insert|extreme\s+close|macro)\b/.test(scaleLower) ||
+    /\b(?:tactile\s+insert|hand\s+insert|insert)\b/.test(compLower);
 
   if (
     params.slotRole === 'character_primary_master' ||
@@ -391,23 +409,23 @@ export function describeMasterSlotAngleCue(params: {
     if (params.isPet) {
       return 'sample calico housecat feline anatomy and coat-pattern reference view';
     }
+    if (params.effectiveAngle === 'arm_hand_wrist_detail') {
+      return 'sample right-column 8-pose forearm, sleeve, wrist, and hand continuity study';
+    }
+    if (params.effectiveAngle === 'closeup_detail') {
+      return isInsertShot
+        ? 'sample right-column 8-pose forearm, sleeve, wrist, and hand continuity study'
+        : 'sample center-column 2x2 facial expression bust and right-column sleeve/hand continuity study';
+    }
     switch (params.effectiveAngle) {
-      case 'arm_hand_wrist_detail':
-        return 'sample right-column 8-pose full-arm, sleeve, and wrist/hand continuity study';
-      case 'closeup_detail':
-        return 'sample center-column 2x2 facial expression bust and right-column hand continuity study';
       case 'exterior_closed':
-        return 'sample left-column full-body standing front turnaround view';
+        return 'sample left-column full-body outfit silhouette, center-column 2x2 facial expression bust, and right-column hand continuity study';
       case 'all_open_rig':
-        return 'sample left-column full-body turnaround and right-column full-arm gesture study';
+        return 'sample left-column full-body outfit silhouette and right-column hand continuity study';
       case 'interior_cabin':
         return 'sample seated waist-up three-quarter conversation view with matching sleeve and wrist state';
       default: {
-        const scaleLower = params.shotScaleLabel.toLowerCase();
-        if (/\b(?:wide|master|establishing|full)\b/.test(scaleLower)) {
-          return 'sample left-column full-body turnaround silhouette view';
-        }
-        return 'sample medium 3/4 character turnaround and center 2x2 expression bust';
+        return 'sample left-column full-body outfit silhouette, center-column 2x2 facial expression bust, and right-column hand continuity study';
       }
     }
   }
@@ -441,11 +459,14 @@ export function describeMasterSlotAngleCue(params: {
         return `sample exterior approach and facade ${clockWord} view`;
       case 'all_open_rig':
         return `sample wide 4-wall architectural cutaway ${clockWord} view`;
-      case 'closeup_detail':
       case 'arm_hand_wrist_detail':
-        return `sample architectural surface and tabletop detail ${clockWord} view`;
+        return `sample architectural tabletop and surface grain detail ${clockWord} view`;
+      case 'closeup_detail':
+        return isInsertShot
+          ? `sample architectural tabletop and surface grain detail ${clockWord} view`
+          : `sample eye-level background wall and doorway depth plane ${clockWord} view`;
       default:
-        return `sample character-free interior eye-level room ${clockWord} view`;
+        return `sample character-free interior eye-level room and doorway geography ${clockWord} view`;
     }
   }
 
@@ -616,6 +637,8 @@ export function resolveShotFlowReferenceSlots(params: {
   era?: string;
   isNocturnalHint?: boolean;
   shotScaleLabel: string;
+  compositionLabel?: string;
+  isTactileInsert?: boolean;
   actionText: string;
   primaryCharacter: FlowIngredientSpec | null;
   secondaryCharacter?: FlowIngredientSpec | null;
@@ -776,6 +799,8 @@ export function resolveShotFlowReferenceSlots(params: {
       explicitAngle,
       slugline: params.slugline,
       shotScaleLabel: params.shotScaleLabel,
+      compositionLabel: params.compositionLabel,
+      isTactileInsert: params.isTactileInsert,
       actionText: params.actionText,
       isVehicle: false,
     });
@@ -803,6 +828,8 @@ export function resolveShotFlowReferenceSlots(params: {
         lightingClock: effectiveClock,
         isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
+        compositionLabel: params.compositionLabel,
+        isTactileInsert: params.isTactileInsert,
       }),
       isVehicleOrCabinSubject: false,
     };
@@ -837,6 +864,8 @@ export function resolveShotFlowReferenceSlots(params: {
       explicitAngle,
       slugline: params.slugline,
       shotScaleLabel: params.shotScaleLabel,
+      compositionLabel: params.compositionLabel,
+      isTactileInsert: params.isTactileInsert,
       actionText: params.actionText,
       isVehicle: false,
       isInsideVehicleCabin: isInsideCabin,
@@ -867,6 +896,8 @@ export function resolveShotFlowReferenceSlots(params: {
         lightingClock: 'OUTFIT',
         isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
+        compositionLabel: params.compositionLabel,
+        isTactileInsert: params.isTactileInsert,
         isPet: isPetCharacter({
           characterKey: params.primaryCharacter.characterKey,
           handle: params.primaryCharacter.handle,
@@ -994,6 +1025,8 @@ export function resolveShotFlowReferenceSlots(params: {
       explicitAngle,
       slugline: params.slugline,
       shotScaleLabel: params.shotScaleLabel,
+      compositionLabel: params.compositionLabel,
+      isTactileInsert: params.isTactileInsert,
       actionText: params.actionText,
       isVehicle: false,
       isInsideVehicleCabin: isInsideCabin,
@@ -1024,6 +1057,8 @@ export function resolveShotFlowReferenceSlots(params: {
         lightingClock: 'OUTFIT',
         isVehicle: false,
         shotScaleLabel: params.shotScaleLabel,
+        compositionLabel: params.compositionLabel,
+        isTactileInsert: params.isTactileInsert,
         isPet: isPetCharacter({
           characterKey: params.secondaryCharacter.characterKey,
           handle: params.secondaryCharacter.handle,

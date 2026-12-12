@@ -145,7 +145,7 @@ export interface InterchangeClip {
   shotScaleLabel: string;
   compositionLabel: string;
   trackRole: 'V1' | 'V2';
-  deliveryType: 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'none';
+  deliveryType: 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'vocal_nonverbal' | 'none';
   actionSummary: string;
   dialogueLine: string;
   dryDialogueStemFileName?: string;
@@ -497,7 +497,7 @@ export function buildInterchangeProject(
         : isConsecutiveIntraSceneBridge && nextShot && nextShot.deliveryType !== 'silent'
           ? nextShot.deliveryType
           : 'none'
-    ) as 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'none';
+    ) as 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'vocal_nonverbal' | 'none';
 
     const hasDryDialogueStem = resolvedDelivery !== 'none' && dialogueLine.length > 0;
     const dryStemLeaf =

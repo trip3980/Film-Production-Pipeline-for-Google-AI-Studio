@@ -854,17 +854,17 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(sh16.compiledFlowPrompt).not.toMatch(/softly visible in background depth/i);
 
     const sc002 = compileProjectSceneFlowPackage(defaultProject, 2);
-    const sc2Sh09 = sc002.shots.find((s) => s.shotId === 'SC002_SH09')!;
-    expect(sc2Sh09.flowReferenceSlots.map((s) => s.handle)).toEqual([
+    const sc2Landesman = sc002.shots.find((s) => s.shotId === 'SC002_SH07')!;
+    expect(sc2Landesman.flowReferenceSlots.map((s) => s.handle)).toEqual([
       '@Santa_Amelia_Art_Room_01',
       '@Mr_Landesman_01',
     ]);
-    expect(sc2Sh09.compiledFlowPrompt).not.toContain('@Freddie_');
-    expect(sc2Sh09.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
+    expect(sc2Landesman.compiledFlowPrompt).not.toContain('@Freddie_');
+    expect(sc2Landesman.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
 
-    const sc2Sh10 = sc002.shots.find((s) => s.shotId === 'SC002_SH10')!;
-    expect(sc2Sh10.deliveryType).toBe('silent');
-    expect(sc2Sh10.flowReferenceSlots.map((s) => s.handle)).toEqual([
+    const sc2Freddie = sc002.shots.find((s) => s.shotId === 'SC002_SH09')!;
+    expect(sc2Freddie.deliveryType).toBe('silent');
+    expect(sc2Freddie.flowReferenceSlots.map((s) => s.handle)).toEqual([
       '@Santa_Amelia_Art_Room_01',
       '@Freddie_June_Plaid_02',
     ]);
@@ -983,5 +983,55 @@ describe('plateAutoMatcher & 4-Bucket Vehicle/Prop Slot Router (0 AI calls)', ()
     expect(sh12.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
     const sh13 = sc001WithOverride.shots.find((s) => s.shotId === 'SC001_SH13')!;
     expect(sh13.compiledFlowPrompt).not.toMatch(/bare watchless left wrist/i);
+  });
+
+  it('uses scale-aware background/doorway geography cues on 24-65mm non-insert shots and reserves tabletop cues strictly for tactile inserts', () => {
+    const bedroomIng = {
+      handle: '@Flores_Bedroom_01' as const,
+      refId: 'LOC_BEDROOM',
+      kind: 'scene' as const,
+      label: 'Flores Bedroom',
+      pdfName: 'Scenes.pdf',
+      pdfPage: 1,
+      filePath: 'Flores_Bedroom_01.png',
+      visualDescriptor: 'Painted oak bedroom walls and doorway',
+      negativeSurfaceLock: 'No extra modern furniture',
+    };
+    const mcuResolved = resolveShotFlowReferenceSlots({
+      sceneNumber: 1,
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      shotScaleLabel: 'Medium Close-Up (50mm)',
+      compositionLabel: 'Single',
+      isTactileInsert: false,
+      actionText: 'Freddie reacts quietly near the doorway.',
+      primaryCharacter: {
+        handle: '@Freddie_July_01',
+        refId: 'CHAR_FREDDIE',
+        kind: 'character',
+        label: 'Freddie Flores — Look 01 (Navy striped polo)',
+        pdfName: 'Chars.pdf',
+        pdfPage: 1,
+        filePath: 'Freddie_July_01.png',
+        visualDescriptor: 'Freddie in polo',
+        negativeSurfaceLock: 'None',
+      },
+      sceneAndPropIngredients: [bedroomIng],
+    });
+    expect(mcuResolved.slots[0]?.resolvedAngleCue).toContain(
+      'eye-level background wall and doorway depth plane',
+    );
+    expect(mcuResolved.slots[0]?.resolvedAngleCue).not.toContain('tabletop');
+
+    const insertResolved = resolveShotFlowReferenceSlots({
+      sceneNumber: 1,
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      shotScaleLabel: 'Extreme Close-Up (85mm)',
+      compositionLabel: 'Tactile Insert',
+      isTactileInsert: true,
+      actionText: 'Fingers touch the desk.',
+      primaryCharacter: null,
+      sceneAndPropIngredients: [bedroomIng],
+    });
+    expect(insertResolved.slots[0]?.resolvedAngleCue).toContain('tabletop');
   });
 });

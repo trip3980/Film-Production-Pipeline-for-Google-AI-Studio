@@ -169,9 +169,13 @@ describe('v2.2.0 Multi-Project, Ingredients Hub, Git-Diff Commits, Static PDF Co
 
     const sc1After = compileProjectSceneFlowPackage(packWithCustomShot, 1);
     expect(sc1After.totalCuts).toBe(initialCount + 1);
+    const appendedShot = sc1After.shots[sc1After.shots.length - 1];
+    expect(appendedShot.editorialDurationSec).toBe(4);
+    expect(appendedShot.dailyTotalDurationSec).toBe(6);
 
     const combinedPrompt = compileCombinedSceneFlowPrompt(packWithCustomShot, 1);
     expect(combinedPrompt).toContain('WHOLE-SCENE GOOGLE FLOW MASTER PROMPT — COASTAL OBSERVATORY');
+    expect(combinedPrompt).toContain('6s Prompt [4s Cut + 2s Handles]');
     expect(combinedPrompt).toContain('Custom Brass Telescope Insert');
     expect(combinedPrompt).toContain('Brass focus ring turns smoothly.');
 
@@ -499,11 +503,30 @@ Every lens remembers what the eye tries to hurry past.`;
     const dup = await duplicateSaveSlot('slot-1', slotDriver);
     expect(dup?.saveName).toContain('Act I Director Lock');
 
-    const slotJson = exportSaveSlotToJson(slot1);
-    expect(slotJson).not.toContain('GEMINI_API_KEY');
-    const reimported = parseImportedSaveSlotJson(slotJson);
+    const legacyFractionJson = exportSaveSlotToJson({
+      ...slot1,
+      snapshot: {
+        ...snap,
+        projects: [
+          {
+            ...goldProj,
+            sceneShotOverrides: {
+              1: compileSceneFlowPackage(1).rawCuts.map((c, idx) => ({
+                ...c,
+                editorialDurationSec: idx === 0 ? 4.5 : idx === 1 ? 5.2 : c.editorialDurationSec,
+              })),
+            },
+          },
+          customProj,
+        ],
+      },
+    });
+    expect(legacyFractionJson).not.toContain('GEMINI_API_KEY');
+    const reimported = parseImportedSaveSlotJson(legacyFractionJson);
     expect(reimported.snapshot.selectedSceneNumber).toBe(2);
     expect(reimported.snapshot.projects[0].scenes).toHaveLength(135);
+    expect(reimported.snapshot.projects[0].sceneShotOverrides[1]?.[0]?.editorialDurationSec).toBe(5);
+    expect(reimported.snapshot.projects[0].sceneShotOverrides[1]?.[1]?.editorialDurationSec).toBe(6);
 
     const extraSlot = await createNewNamedSaveSlot(
       { saveName: 'Slot 5 Extra', snapshot: snap },

@@ -8,7 +8,7 @@ import {
   type EditorialLens,
   type ScenePacingMode,
 } from './movieBibleData';
-import { ShotScale, SpeechMode, snapToFrame24 } from './pipelineRules';
+import { ShotScale, SpeechMode } from './pipelineRules';
 import type { ChronologicalSceneRoadmap } from './sceneAutoResolver';
 import {
   CompositionType,
@@ -17,6 +17,10 @@ import {
   type TheatricalCutRole,
 } from './shotDecisionEngine';
 import { parseJsonSafe } from '../utils/exportSafe';
+import type { DialogueDeliveryType } from '../types/promptBubbles';
+import { toWholeCutSeconds, toWholeTotalSeconds } from '../utils/rationalTime';
+
+export { toWholeCutSeconds, toWholeTotalSeconds };
 
 export const DIRECTOR_OVERRIDES_STORAGE_KEY = 'open_reel_flow_v2_director_overrides';
 
@@ -157,8 +161,7 @@ export function renumberDirectorCuts(
 }
 
 function clampEditorialDuration(rawSec: number): number {
-  const numeric = Number.isFinite(rawSec) ? rawSec : 4.5;
-  return snapToFrame24(Math.max(1.5, Math.min(13.5, numeric)));
+  return toWholeCutSeconds(rawSec, 2, 13);
 }
 
 function resolveSpeakerIdFromHandle(
@@ -194,9 +197,11 @@ export interface InsertDirectorShotParams {
   title?: string;
   actionText: string;
   speechMode: SpeechMode;
+  deliveryType?: DialogueDeliveryType;
   dialogueOrVoLine?: string;
   speakerId?: string | null;
   editorialDurationSec?: number;
+  totalDurationSec?: number | null;
   trackRole?: 'V1_PRIMARY' | 'V2_CUTAWAY';
   painterlyNonGibberishPrintLock?: boolean;
   roadmap?: ChronologicalSceneRoadmap;
@@ -235,13 +240,24 @@ export function insertDirectorShotBelow(
     (params.speechMode === SpeechMode.OFFSCREEN_VOICEOVER ? 'freddie' : null);
 
   const rawLine = (params.dialogueOrVoLine ?? '').trim();
-  const isVo = params.speechMode === SpeechMode.OFFSCREEN_VOICEOVER && rawLine.length > 0;
+  const isVo =
+    (params.deliveryType === 'voiceover_vo' ||
+      params.speechMode === SpeechMode.OFFSCREEN_VOICEOVER) &&
+    rawLine.length > 0;
+  const isVocalNonverbal =
+    params.deliveryType === 'vocal_nonverbal' && rawLine.length > 0 && includeCharacter;
   const isLipSync =
-    params.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && rawLine.length > 0 && includeCharacter;
+    !isVo &&
+    !isVocalNonverbal &&
+    (params.deliveryType === 'onscreen' ||
+      params.deliveryType === 'offscreen_os' ||
+      params.speechMode === SpeechMode.ONSCREEN_LIP_SYNC) &&
+    rawLine.length > 0 &&
+    (includeCharacter || params.deliveryType === 'offscreen_os');
 
   const effectiveSpeechMode = isVo
     ? SpeechMode.OFFSCREEN_VOICEOVER
-    : isLipSync
+    : isVocalNonverbal || isLipSync
       ? SpeechMode.ONSCREEN_LIP_SYNC
       : SpeechMode.NONE;
 
@@ -293,7 +309,14 @@ export function insertDirectorShotBelow(
     editorialLens: params.editorialLens ?? anchorCut?.editorialLens ?? 'JUNO',
     scenePacingMode:
       params.pacingMode ?? anchorCut?.scenePacingMode ?? 'STANDARD_DIALOGUE',
-    editorialDurationSec: clampEditorialDuration(params.editorialDurationSec ?? 4.5),
+    editorialDurationSec:
+      params.totalDurationSec !== undefined && params.totalDurationSec !== null && params.editorialDurationSec === undefined
+        ? clampEditorialDuration(toWholeTotalSeconds(params.totalDurationSec) - 2)
+        : clampEditorialDuration(params.editorialDurationSec ?? 5),
+    totalDurationSec:
+      params.totalDurationSec !== undefined && params.totalDurationSec !== null && params.editorialDurationSec === undefined
+        ? toWholeTotalSeconds(params.totalDurationSec)
+        : clampEditorialDuration(params.editorialDurationSec ?? 5) + 2,
     primarySpeakerId: includeCharacter ? resolvedSpeaker : null,
     includeCharacterInFrame: includeCharacter,
     isChairFreePov: isChairFree,
@@ -302,9 +325,18 @@ export function insertDirectorShotBelow(
     propRefHint: params.propRefHint ?? null,
     settleBeat0to2s: `Locked ${preset.lensMm} plane settles cleanly inside the current scene geometry.`,
     coreActionBeat2to13s: cleanAction,
-    landingHold13to15s: `Holds composed frame stillness through frame 360 for clean 24fps editorial trim handles.`,
-    spokenLine: isLipSync ? rawLine : null,
+    landingHold13to15s: `Holds composed frame stillness through the 1s lead-out hold for clean 24fps editorial trim handles.`,
+    spokenLine: isLipSync || isVocalNonverbal ? rawLine : null,
     speechMode: effectiveSpeechMode,
+    deliveryType: isVo
+      ? 'voiceover_vo'
+      : isVocalNonverbal
+        ? 'vocal_nonverbal'
+        : params.deliveryType === 'offscreen_os' && rawLine.length > 0
+          ? 'offscreen_os'
+          : isLipSync
+            ? 'onscreen'
+            : 'silent',
     screenplayBeatRef: `Director Markup Custom Cut (Scene ${String(sceneNumber).padStart(3, '0')})`,
     triggerId,
     shotPurpose: cleanPurpose,
@@ -364,7 +396,7 @@ export function splitDirectorShotBeat(
   if (shotIndex < 0 || shotIndex >= cuts.length) return cuts;
   const target = cuts[shotIndex];
 
-  const halfDur = clampEditorialDuration(Math.max(2.2, target.editorialDurationSec / 2));
+  const halfDur = clampEditorialDuration(Math.max(2, Math.ceil(target.editorialDurationSec / 2 - 1e-9)));
   const [actA, actB] = splitProseInTwo(target.coreActionBeat2to13s);
 
   let spokenA: string | null = target.spokenLine;
@@ -483,8 +515,10 @@ export interface EditDirectorShotPatch {
   triggerId?: FilmLanguageTriggerId;
   actionText?: string;
   speechMode?: SpeechMode;
+  deliveryType?: DialogueDeliveryType;
   dialogueOrVoLine?: string;
   editorialDurationSec?: number;
+  totalDurationSec?: number | null;
   characterHandle?: `@${string}` | null;
   roomRefOverride?: string | null;
   propRefHint?: string | null;
@@ -517,22 +551,77 @@ export function editDirectorShotActionAndAudio(
         : cut.primarySpeakerId;
 
     const nextSpeechMode = patch.speechMode ?? cut.speechMode;
+    const requestedDelivery =
+      patch.deliveryType !== undefined
+        ? patch.deliveryType
+        : patch.speechMode !== undefined
+          ? undefined
+          : cut.deliveryType;
+    const existingLineText = (cut.dialogueLines?.[0]?.text ?? '').trim();
     const rawLine =
       patch.dialogueOrVoLine !== undefined
         ? patch.dialogueOrVoLine.trim()
-        : nextSpeechMode === SpeechMode.OFFSCREEN_VOICEOVER
-          ? (cut.voiceoverEditorialLine ?? cut.spokenLine ?? '').trim()
-          : (cut.spokenLine ?? '').trim();
+        : nextSpeechMode === SpeechMode.OFFSCREEN_VOICEOVER || requestedDelivery === 'voiceover_vo'
+          ? (cut.voiceoverEditorialLine ?? cut.spokenLine ?? existingLineText).trim()
+          : (cut.spokenLine ?? existingLineText).trim();
 
-    const isVo = nextSpeechMode === SpeechMode.OFFSCREEN_VOICEOVER && rawLine.length > 0;
+    const isVo =
+      (requestedDelivery === 'voiceover_vo' ||
+        (!requestedDelivery && nextSpeechMode === SpeechMode.OFFSCREEN_VOICEOVER)) &&
+      rawLine.length > 0;
+    const isVocalNonverbal =
+      requestedDelivery === 'vocal_nonverbal' && rawLine.length > 0 && includeCharacter;
+    const isOffscreenOs = requestedDelivery === 'offscreen_os' && rawLine.length > 0;
     const isLipSync =
-      nextSpeechMode === SpeechMode.ONSCREEN_LIP_SYNC && rawLine.length > 0 && includeCharacter;
+      !isVo &&
+      !isVocalNonverbal &&
+      !isOffscreenOs &&
+      (requestedDelivery === 'onscreen' ||
+        (!requestedDelivery && nextSpeechMode === SpeechMode.ONSCREEN_LIP_SYNC)) &&
+      rawLine.length > 0 &&
+      includeCharacter;
 
     const finalSpeechMode = isVo
       ? SpeechMode.OFFSCREEN_VOICEOVER
-      : isLipSync
+      : isVocalNonverbal || isOffscreenOs || isLipSync
         ? SpeechMode.ONSCREEN_LIP_SYNC
         : SpeechMode.NONE;
+
+    const resolvedCutSec =
+      patch.editorialDurationSec !== undefined
+        ? clampEditorialDuration(patch.editorialDurationSec)
+        : patch.totalDurationSec !== undefined && patch.totalDurationSec !== null
+          ? clampEditorialDuration(toWholeTotalSeconds(patch.totalDurationSec) - 2)
+          : cut.editorialDurationSec;
+    const resolvedTotalSec =
+      patch.totalDurationSec !== undefined &&
+      patch.totalDurationSec !== null &&
+      patch.editorialDurationSec === undefined
+        ? toWholeTotalSeconds(patch.totalDurationSec)
+        : resolvedCutSec + 2;
+
+    const nextDeliveryType: DialogueDeliveryType = isVo
+      ? 'voiceover_vo'
+      : isVocalNonverbal
+        ? 'vocal_nonverbal'
+        : isOffscreenOs
+          ? 'offscreen_os'
+          : isLipSync
+            ? 'onscreen'
+            : 'silent';
+
+    const preservedDialogueLines =
+      nextDeliveryType !== 'silent' && cut.dialogueLines && cut.dialogueLines.length > 0
+        ? cut.dialogueLines.map((line, lIdx) =>
+            lIdx === 0
+              ? {
+                  ...line,
+                  text: rawLine,
+                  deliveryType: nextDeliveryType,
+                }
+              : line,
+          )
+        : undefined;
 
     return {
       ...cut,
@@ -546,10 +635,8 @@ export function editDirectorShotActionAndAudio(
         patch.actionText !== undefined && patch.actionText.trim()
           ? patch.actionText.trim()
           : cut.coreActionBeat2to13s,
-      editorialDurationSec:
-        patch.editorialDurationSec !== undefined
-          ? clampEditorialDuration(patch.editorialDurationSec)
-          : cut.editorialDurationSec,
+      editorialDurationSec: resolvedCutSec,
+      totalDurationSec: resolvedTotalSec,
       includeCharacterInFrame: includeCharacter,
       primarySpeakerId: includeCharacter ? resolvedSpeaker : null,
       characterHandleOverride: includeCharacter ? updatedCharHandle : null,
@@ -558,9 +645,9 @@ export function editDirectorShotActionAndAudio(
       propRefHint: patch.propRefHint !== undefined ? patch.propRefHint : cut.propRefHint,
       trackRole: patch.trackRole ?? cut.trackRole,
       speechMode: finalSpeechMode,
-      deliveryType: isVo ? 'voiceover_vo' : isLipSync ? 'onscreen' : 'silent',
-      dialogueLines: undefined,
-      spokenLine: isLipSync ? rawLine : null,
+      deliveryType: nextDeliveryType,
+      dialogueLines: preservedDialogueLines,
+      spokenLine: isLipSync || isVocalNonverbal || isOffscreenOs ? rawLine : null,
       closedMouthOnVoiceover: isVo,
       voiceoverEditorialLine: isVo ? rawLine : null,
       voiceoverSpeakerId: isVo
@@ -668,8 +755,14 @@ function sanitizeStoredDirectorCut(
         ? raw.scenePacingMode
         : 'STANDARD_DIALOGUE',
     editorialDurationSec: clampEditorialDuration(
-      typeof raw.editorialDurationSec === 'number' ? raw.editorialDurationSec : 4.5,
+      typeof raw.editorialDurationSec === 'number' ? raw.editorialDurationSec : 5,
     ),
+    totalDurationSec:
+      typeof raw.totalDurationSec === 'number'
+        ? toWholeTotalSeconds(raw.totalDurationSec)
+        : clampEditorialDuration(
+            typeof raw.editorialDurationSec === 'number' ? raw.editorialDurationSec : 5,
+          ) + 2,
     primarySpeakerId: typeof raw.primarySpeakerId === 'string' ? raw.primarySpeakerId : null,
     includeCharacterInFrame: Boolean(raw.includeCharacterInFrame),
     isChairFreePov: Boolean(raw.isChairFreePov),
@@ -684,7 +777,7 @@ function sanitizeStoredDirectorCut(
     landingHold13to15s:
       typeof raw.landingHold13to15s === 'string' && raw.landingHold13to15s.trim()
         ? raw.landingHold13to15s.trim()
-        : 'Holds composed frame stillness through frame 360 for clean 24fps editorial trim handles.',
+        : 'Holds composed frame stillness through the 1s lead-out hold for clean 24fps editorial trim handles.',
     spokenLine: typeof raw.spokenLine === 'string' ? raw.spokenLine : null,
     speechMode,
     screenplayBeatRef:
@@ -726,6 +819,7 @@ function sanitizeStoredDirectorCut(
       raw.deliveryType === 'onscreen' ||
       raw.deliveryType === 'offscreen_os' ||
       raw.deliveryType === 'voiceover_vo' ||
+      raw.deliveryType === 'vocal_nonverbal' ||
       raw.deliveryType === 'silent'
         ? raw.deliveryType
         : undefined,

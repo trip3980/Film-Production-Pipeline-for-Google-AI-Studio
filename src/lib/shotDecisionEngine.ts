@@ -9,6 +9,7 @@ import {
   getScene01Cuts,
   snapToFrame24,
 } from './pipelineRules';
+import { toWholeCutSeconds } from '../utils/rationalTime';
 import {
   CHARACTER_REFERENCE_BIBLE,
   type CutawayTier,
@@ -612,10 +613,11 @@ function buildCutSpecFromSeed(
 
   let resolvedVector = seed.exitOrEntryVector ?? '';
   let resolvedPlateRule = `Generate clean single Frame-0 keyframe for ${cutId} (${lens}, ${COMPOSITION_LABELS[finalComposition]}) locking ${loc?.name ?? scene.slugline} architecture and character wardrobe.`;
+  const wholeDurSec = Math.max(2, Math.min(13, Math.ceil(rawDuration - 1e-9)));
   if (finalTrajectory === PropTrajectoryMode.EXIT_FRAME_CLEAN) {
     resolvedVector =
       resolvedVector ||
-      'Prop or actor crosses cleanly past the frame border and remains 100% off-screen through 15.0s.';
+      'Prop or actor crosses cleanly past the frame border and remains 100% off-screen through the closing frame.';
     resolvedPlateRule =
       'Frame 0 anchors subject cleanly before irreversible exit past the frame border.';
   } else if (finalTrajectory === PropTrajectoryMode.ENTER_FROM_OFFSCREEN) {
@@ -684,14 +686,14 @@ function buildCutSpecFromSeed(
     },
     timedBeats: [
       {
-        window: '0.0s-1.2s',
+        window: '0s-1s',
         phase: 'anticipation',
         instruction: cleanActionText(
           `Anchor ${COMPOSITION_LABELS[finalComposition]} on ${seed.subjectInFrame}; ${seed.screenplayCue.replace(/"/g, "'").slice(0, 90)}.`
         ),
       },
       {
-        window: `1.2s-${Math.max(2.4, Number((durationSec - 1.2).toFixed(1)))}s`,
+        window: `1s-${Math.max(2, wholeDurSec - 1)}s`,
         phase:
           finalTrajectory === PropTrajectoryMode.EXIT_FRAME_CLEAN
             ? 'frame_exit'
@@ -699,7 +701,7 @@ function buildCutSpecFromSeed(
         instruction: safeAction,
       },
       {
-        window: `${Math.max(2.4, Number((durationSec - 1.2).toFixed(1)))}s-${durationSec}s`,
+        window: `${Math.max(2, wholeDurSec - 1)}s-${wholeDurSec}s`,
         phase: 'ma_hold',
         instruction: cleanActionText(seed.reasonToCutOrHold),
       },
@@ -905,11 +907,11 @@ const SCENE_001_ANNOTATIONS: Record<string, Scene001Annotation> = {
     cutId: '10C',
     composition: CompositionType.EMPTY_THRESHOLD_PILLOW,
     setupKey: 'SETUP-S001-CAT-FLOOR-MCU',
-    subjectInFrame: 'Low floor-level orange-brown tabby cat padding left-to-right across sunlit hallway runner & exiting right (zero leaves)',
+    subjectInFrame: 'Low floor-level calico housecat padding left-to-right across sunlit hallway runner & exiting right (zero leaves)',
     screenplayCue: 'Domestic hallway threshold beat bridging Mama’s doorway to the sisters’ doorway down the hall (p. 2).',
     whatAudienceNeedsToSee: 'Lived-in Flores household warmth at floor level — framed tightly on paws and woven runner with zero human legs and zero indoor leaves.',
     whySizeAndComposition: '50mm low floor-level Medium Close-Up Pillow Frame guides the viewer’s eye left-to-right across the threshold without awkward wide human framing.',
-    reasonToCutOrHold: 'Cut on the tabby’s tail clearing the right border to a 28mm one-point hallway view as Lorene bursts out puppet-flying Aviator Snoopy.',
+    reasonToCutOrHold: 'Cut on the calico cat’s tail clearing the right border to a 28mm one-point hallway view as Lorene bursts out puppet-flying Aviator Snoopy.',
     editTrigger: EditTriggerType.PHYSICAL_EXIT_OR_ENTRY,
     voContinuityGroup: null,
     durationSec: 4.5,
@@ -933,7 +935,7 @@ const SCENE_001_ANNOTATIONS: Record<string, Scene001Annotation> = {
     setupKey: 'SETUP-S001-SISTERS-W',
     subjectInFrame: 'Esperanza (14) kneeling by suitcase left while Lorene (12) hugs single goggled Aviator Snoopy to her chest right',
     screenplayCue: 'LORENE: "Just the pilot one, Mama! He\'s got goggles, he likes airplanes!" (p. 2)',
-    whatAudienceNeedsToSee: 'Both sisters alive and bantering in their shared room while Lorene retains the single goggled Pilot Snoopy hugged against her chest through 15.0s (no snap-back).',
+    whatAudienceNeedsToSee: 'Both sisters alive and bantering in their shared room while Lorene retains the single goggled Pilot Snoopy hugged against her chest through the closing frame (no snap-back).',
     whySizeAndComposition: '28mm Wide Shared Two-Shot holds Esperanza’s packing posture and Lorene’s passionate defense of Aviator Snoopy in one balanced bedroom tableau.',
     reasonToCutOrHold: 'Cut to a 50mm suitcase insert of Lorene’s hands scooping the single goggled Snoopy cleanly out of the red suitcase.',
     editTrigger: EditTriggerType.SPEAKER_TURN,
@@ -1003,7 +1005,7 @@ function buildScene001Plan(
       if (finalTraj === PropTrajectoryMode.EXIT_FRAME_CLEAN) {
         nextVector =
           nextVector ||
-          'Prop or actor crosses cleanly past the frame border and remains 100% off-screen through 15.0s.';
+          'Prop or actor crosses cleanly past the frame border and remains 100% off-screen through the closing frame.';
       } else if (finalTraj === PropTrajectoryMode.ENTER_FROM_OFFSCREEN) {
         nextVector =
           nextVector ||
@@ -1117,7 +1119,7 @@ function buildScene001Plan(
     durationUncertain: false,
     uncertaintyNote: null,
     framingPatternSummary:
-      'Approved 17-cut opening (keyed 1:1 to SCENE_01_17_CUTS): 24mm bedroom master -> 85mm charcoal tip exit -> 50mm overhead forearm sheet -> 50mm reverse knuckle study -> 65mm kneaded eraser clean exit -> 35mm sneeze & downward toss -> 35mm floor-sack 9.8 m/s² drop -> continuous 3-cut sinus VO (window sill -> unplugged A/C -> nightstand meds) -> Mama packing & calling -> low floor tabby cat -> Lorene puppet-flying Pilot Snoopy -> sisters two-shot & suitcase scoop -> 50mm wry desk coda.',
+      'Approved 17-cut opening (keyed 1:1 to SCENE_01_17_CUTS): 24mm bedroom master -> 85mm charcoal tip exit -> 50mm overhead forearm sheet -> 50mm reverse knuckle study -> 65mm kneaded eraser clean exit -> 35mm sneeze & downward toss -> 35mm floor-sack 9.8 m/s² drop -> continuous 3-cut sinus VO (window sill -> unplugged A/C -> nightstand meds) -> Mama packing & calling -> low floor calico housecat -> Lorene puppet-flying Pilot Snoopy -> sisters two-shot & suitcase scoop -> 50mm wry desk coda.',
     scenePacingMode: resolveScenePacingMode(scene),
     editorialLens: resolveSceneEditorialLens(scene),
     planMode: effectivePlanMode,
@@ -2895,7 +2897,7 @@ export const GRAVE_OF_THE_FIREFLIES_EDITORIAL_REFERENCE: JunoEditorialReferenceR
       patternId: 'FIREFLIES-PAT-04',
       title: 'Empty Architectural Pillow Shots With Strict Seat-Continuity Discipline',
       whenUsed: 'Transitional thresholds, sunlit hallways, window sightlines, and memorial rooms.',
-      whatAudienceSees: 'A tabby cat padding cleanly out of frame across a sunlit oak threshold, shimmering Maple Street heat framed strictly past the occupied desk chair, or Jose’s empty Captain’s Chair.',
+      whatAudienceSees: 'A calico housecat padding cleanly out of frame across a sunlit oak threshold, shimmering Maple Street heat framed strictly past the occupied desk chair, or Jose’s empty Captain’s Chair.',
       editorialInterpretation:
         'Editorial Interpretation: Architectural pillow shots punctuate emotional transitions without dialogue, while strict POV seat discipline ensures an active speaker never appears to vanish from their chair.',
       appliedScenesInMovie: 'Scene 001 Cut 07 (window sightline past chair) & Cut 10C (hallway cat crossing); Scene 018 S018-B02 (empty kitchen hold after Freddie exits frame).',
@@ -3109,7 +3111,8 @@ export interface TheatricalCutDescriptor {
   composition: CompositionType;
   editorialLens: EditorialLens;
   scenePacingMode: ScenePacingMode;
-  editorialDurationSec: number; // target Premiere select duration (snapped to 1/24s)
+  editorialDurationSec: number; // whole-second ceiling Premiere select duration [2..13]
+  totalDurationSec?: number | null; // optional direct total prompt duration [4..15] (= cutSec + 2)
   primarySpeakerId: string | null; // character shown or speaking (max 1 on screen for Flow single-sheet purity)
   includeCharacterInFrame: boolean;
   isChairFreePov: boolean;
@@ -3156,7 +3159,10 @@ export function decomposeSceneToTheatricalCuts(
   if (!scene) {
     throw new Error(`Scene '${String(sceneInput)}' not found in movie_bible_135.json (1..135).`);
   }
-  return decomposeSceneWith12Triggers(scene, customFountainBeats, triggerOptions);
+  return decomposeSceneWith12Triggers(scene, customFountainBeats, triggerOptions).map((cut) => ({
+    ...cut,
+    editorialDurationSec: toWholeCutSeconds(cut.editorialDurationSec, 2, 13),
+  }));
 }
 
 export function decomposeAll135ScenesToTheatricalCuts(

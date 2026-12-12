@@ -1051,14 +1051,14 @@ export interface VoiceCarryoverResolution {
  * - On silent, `(V.O.)`, or `(O.S.)` cuts: attaches `0` character voice handles so silent mouths never hallucinate speech.
  */
 export function resolveSpeakingCharacterVoiceCarryover(params: {
-  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent';
+  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent' | 'vocal_nonverbal';
   speakerName?: string | null;
   spokenText?: string | null;
   candidateCharacterHandles?: ReadonlyArray<`@${string}`>;
   flowVoiceLocksByGroup?: Record<string, FlowAssignedVoiceLockRecord>;
 }): VoiceCarryoverResolution {
   if (
-    params.deliveryType !== 'onscreen' ||
+    (params.deliveryType !== 'onscreen' && params.deliveryType !== 'vocal_nonverbal') ||
     !params.spokenText ||
     params.spokenText.trim().length === 0
   ) {
@@ -1139,7 +1139,7 @@ export function resolveSpeakingCharacterVoiceCarryover(params: {
 
 // Strip explicitly negated audio discipline phrases BEFORE scanning for positive music/SFX/foley leaks
 const EXPLICITLY_NEGATED_AUDIO_CLAUSES_REGEX =
-  /\b(?:zero|no|without|free\s+of)\s+(?:background\s+|ambient\s+|diegetic\s+|instrumental\s+)?(?:musical\s+score|background\s+music|music\s+cues?|music|score|soundtrack|sound\s+effects?|sfx|ambient\s+foley|diegetic\s+foley|foley|room\s+tone|reverb)\b/gi;
+  /\b(?:zero|no|without|free\s+of)\s+(?:background\s+|ambient\s+|diegetic\s+|instrumental\s+|synthetic\s+|real\s+|mechanical\s+|engine\s+|external\s+)?(?:musical\s+score|background\s+music|music\s+cues?|music|score|soundtrack|sound\s+effects?|sfx|ambient\s+foley|diegetic\s+foley|foley|room\s+tone|reverb)\b/gi;
 
 const FORBIDDEN_POSITIVE_AUDIO_POLLUTION_REGEX =
   /\b(?:diegetic\s+room\s+tone|room\s+tone|diegetic\s+foley|ambient\s+foley|subtle\s+foley|quiet\s+foley|foley|sound\s+effects?|\bsfx\b|musical\s+score|background\s+music|instrumental\s+score|soundtrack\s+swell|orchestral\s+swell|ambient\s+hum)\b/i;
@@ -1155,7 +1155,7 @@ export interface PureVideoAndDryDialogueAuditResult {
 /**
  * Audits a compiled Google Flow prompt against Hard Program Rules 1 & 2 (`PURE_VIDEO_AND_DRY_DIALOGUE_ONLY`):
  * 1. Flags any non-negated music, score, sound effect (SFX), room-tone, or foley cue anywhere in the prompt.
- * 2. Verifies the `AUDIO:` line explicitly enforces pure silent video or dry isolated dialogue (`zero sound effects`, `zero ambient foley`, `no background music`).
+ * 2. Verifies the `AUDIO:` line explicitly enforces pure silent video, dry isolated dialogue, or clean dry solo human vocal sound.
  * 3. Flags any `Image 1` + `Image 2` multi-beat transition composition on a shot that does NOT carry a validated `TwoShotNaturalTransitionBridge`.
  */
 export function auditPureVideoAndDryDialogueDiscipline(params: {
@@ -1183,10 +1183,14 @@ export function auditPureVideoAndDryDialogueDiscipline(params: {
   if (!audioLine) {
     violations.push('Missing mandatory AUDIO: discipline line.');
   } else {
-    // Strip spoken clause after "says:" / "says steadily:" / "says in a ... voice:" up to ", no background music" or "NLE " so character dialogue words ("music", "sound") aren't false-positives
+    // Strip spoken clause after "says:" / "making ..." up to ", no background music" or "NLE " so character dialogue/onomatopoeia aren't false-positives
     const audioPrefixOnly = audioLine
       .replace(
-        /\b(?:says(?:\s+steadily|\s+in\s+an?\s+[^:]+?\s+voice)?|calls\s+out(?:\s+in\s+an?\s+[^:]+?\s+voice)?):\s*.*?(?=,\s*no\s+background\s+music|\s+Zero\s+sound\s+effects|\s+NLE\s+|$)/i,
+        /\b(?:says(?:\s+steadily|\s+in\s+an?\s+[^:]+?\s+voice)?|calls\s+out(?:\s+in\s+an?\s+[^:]+?\s+voice)?):\s*.*?(?=,\s*no\s+background\s+music|\s+Zero\s+(?:synthetic\s+)?sound\s+effects|\s+NLE\s+|$)/i,
+        ' ',
+      )
+      .replace(
+        /\bmaking\s+.*?(?=synced\s+naturally\s+to\s+their\s+mouth|\s+Zero\s+(?:synthetic\s+)?sound\s+effects|$)/i,
         ' ',
       )
       .replace(/\bNLE\s+(?:V\.O\.|O\.S\.)\s+(?:GUIDE|DIALOGUE)\s+TRACK\s*—.*$/i, ' ')
@@ -1200,12 +1204,12 @@ export function auditPureVideoAndDryDialogueDiscipline(params: {
     }
 
     if (
-      !/\b(?:Pure\s+silent\s+video\s+output\s+only|Dry\s+isolated\s+dialogue\s+voice\s+track\s+only)\b/i.test(
+      !/\b(?:Pure\s+silent\s+video\s+output\s+only|Dry\s+isolated\s+dialogue\s+voice\s+track\s+only|Clean\s+dry\s+solo\s+human\s+voice\s+of)\b/i.test(
         audioLine,
       )
     ) {
       violations.push(
-        'AUDIO: line must declare either "Pure silent video output only" or "Dry isolated dialogue voice track only".',
+        'AUDIO: line must declare "Pure silent video output only", "Dry isolated dialogue voice track only", or "Clean dry solo human voice of ...".',
       );
     }
   }
@@ -1241,6 +1245,15 @@ export function stripForbiddenAudioMusicAndSfxLexicon(rawPrompt: string): string
   const lines = rawPrompt.split('\n');
   const cleanedLines = lines.map((line) => {
     if (/^\s*AUDIO:\s*/i.test(line)) {
+      if (/\bClean\s+dry\s+solo\s+human\s+voice\s+of\b/i.test(line)) {
+        const cleanVocal = line
+          .replace(/["“”'‘’«»\u2026]/g, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        return /zero\s+(?:synthetic\s+)?sound\s+effects/i.test(cleanVocal)
+          ? cleanVocal
+          : `${cleanVocal.replace(/\.+$/, '')}. Zero synthetic sound effects, zero other voices, and no background music.`;
+      }
       const saysMatch =
         /\b([@A-Za-z0-9_' -]+?)\s+says(?:\s+steadily)?:\s*(.+?)(?:,\s*no\s+background\s+music\.?|\.\s*$|$)/i.exec(
           line,
@@ -1248,7 +1261,7 @@ export function stripForbiddenAudioMusicAndSfxLexicon(rawPrompt: string): string
       if (saysMatch && !/\bno\s+spoken\s+dialogue\b/i.test(line)) {
         const speaker = saysMatch[1]!.trim();
         const spoken = saysMatch[2]!
-          .replace(/["“”'‘’«»]/g, '')
+          .replace(/["“”'‘’«»\u2026]/g, '')
           .replace(/,\s*no\s+background\s+music.*$/i, '')
           .trim();
         return `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speaker} says: ${spoken}, no background music.`;
@@ -1256,7 +1269,7 @@ export function stripForbiddenAudioMusicAndSfxLexicon(rawPrompt: string): string
       const nleMatch = /(\s+NLE\s+(?:V\.O\.|O\.S\.)\s+(?:GUIDE|DIALOGUE)\s+TRACK\s*—.*)$/i.exec(
         line,
       );
-      const suffix = nleMatch ? nleMatch[1]!.replace(/["“”'‘’«»]/g, '') : '';
+      const suffix = nleMatch ? nleMatch[1]!.replace(/["“”'‘’«»\u2026]/g, '') : '';
       return `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.${suffix}`;
     }
     return line
@@ -1264,6 +1277,7 @@ export function stripForbiddenAudioMusicAndSfxLexicon(rawPrompt: string): string
         /\b(?:diegetic\s+room\s+tone|room\s+tone|diegetic\s+foley|ambient\s+foley|subtle\s+foley|quiet\s+foley|foley|sound\s+effects?|\bsfx\b|orchestral(?:\s+background)?(?:\s+music)?(?:\s+score|\s+swell)?|background\s+music(?:\s+score)?|background\s+score|musical\s+score|instrumental\s+score|soundtrack\s+swell|ambient\s+hum)\b/gi,
         'pure silent atmosphere',
       )
+      .replace(/\u2026/g, '')
       .replace(/\s{2,}/g, ' ')
       .trim();
   });
@@ -1271,18 +1285,34 @@ export function stripForbiddenAudioMusicAndSfxLexicon(rawPrompt: string): string
 }
 
 export function buildPureAudioLineForShot(params: {
-  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent';
+  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent' | 'vocal_nonverbal';
   speakerWithOptionalHandle?: string;
   quoteFreeSpokenWords?: string;
+  vocalDescriptor?: string | null;
   voFlowMode?: 'nle_track' | 'scratch_flow';
   hasVisibleHumans?: boolean;
 }): string {
   const words = (params.quoteFreeSpokenWords ?? '')
-    .replace(/["“”'‘’«»`]/g, '')
+    .replace(/["“”'‘’«»`\u2026]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   const speaker = (params.speakerWithOptionalHandle ?? 'CHARACTER').trim();
   const hasVisibleHumans = params.hasVisibleHumans !== false;
+
+  if (params.deliveryType === 'vocal_nonverbal') {
+    if (!hasVisibleHumans) {
+      return 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
+    }
+    const rawDesc = (params.vocalDescriptor ?? 'playful vocal sound')
+      .replace(/["“”'‘’«»`()\u2026]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const descPhrase = rawDesc
+      ? `${/^[aeiou]/i.test(rawDesc) ? 'an' : 'a'} ${rawDesc}`
+      : 'a vocal sound';
+    const vocalTail = words ? ` ${words}` : '';
+    return `AUDIO: Clean dry solo human voice of ${speaker} making ${descPhrase}${vocalTail} synced naturally to their mouth, settling into quiet silence when finished. Zero synthetic sound effects, zero other voices, and no background music.`;
+  }
 
   if (params.deliveryType === 'onscreen' && words.length > 0) {
     return `AUDIO: Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${speaker} says: ${words}, no background music.`;
@@ -1336,9 +1366,10 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
   populationLockClause?: string;
   turnaroundAntiCloningClause?: string;
   speakerGenderAgeTag?: string | null;
-  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent';
+  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent' | 'vocal_nonverbal';
   speakerName?: string | null;
   quoteFreeSpokenWords?: string | null;
+  vocalDescriptor?: string | null;
   voFlowMode?: 'nle_track' | 'scratch_flow';
   voiceLockedHandles?: ReadonlyArray<`@${string}`>;
   transitionBridge?: TwoShotNaturalTransitionBridge | null;
@@ -1366,16 +1397,20 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
   const speakerDisplay = (params.speakerName ?? 'CHARACTER').trim();
   const speakerPrefix = params.speakerGenderAgeTag ? `${params.speakerGenderAgeTag} ` : '';
   const speakerWithHandle =
-    params.deliveryType === 'onscreen' && primaryHandle
+    (params.deliveryType === 'onscreen' || params.deliveryType === 'vocal_nonverbal') && primaryHandle
       ? `${speakerPrefix}${speakerDisplay} (${primaryHandle})`
       : `${speakerPrefix}${speakerDisplay}`;
 
   const silentMouthClause =
-    params.deliveryType !== 'onscreen'
+    params.deliveryType === 'vocal_nonverbal'
       ? hasVisibleHumans
-        ? ' Onscreen characters maintain natural closed-lip repose with silent closed mouths.'
+        ? ` ${speakerPrefix}${speakerDisplay} animates mouth naturally while making the playful vocal sound, then settles into quiet composure when finished.`
         : ' Completely unpopulated frame with zero human presence onscreen.'
-      : '';
+      : params.deliveryType !== 'onscreen'
+        ? hasVisibleHumans
+          ? ' Onscreen characters maintain natural closed-lip repose with silent closed mouths.'
+          : ' Completely unpopulated frame with zero human presence onscreen.'
+        : '';
   const popLockSuffix = params.populationLockClause ? ` ${params.populationLockClause}` : '';
   const turnaroundSuffix = params.turnaroundAntiCloningClause
     ? ` ${params.turnaroundAntiCloningClause}`
@@ -1383,9 +1418,11 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
 
   const cleanCamera = params.cameraMoveClause
     .replace(/\b(?:keyframe|armature|gizmo|raycast|mesh|quaternion|bezier|f-curve|viewport|bounding\s+box|frustum|euler)\b/gi, 'frame')
+    .replace(/\u2026/g, '')
     .trim();
   const cleanAction = params.singleBeatActionClause
     .replace(/\b(?:keyframe|armature|gizmo|raycast|mesh|quaternion|bezier|f-curve|viewport|bounding\s+box|frustum|euler)\b/gi, 'motion')
+    .replace(/\u2026/g, '')
     .trim();
 
   const visualHeader =
@@ -1397,6 +1434,7 @@ export function compileLockedFrame0MotionOnlyFlowPrompt(params: {
     deliveryType: params.deliveryType,
     speakerWithOptionalHandle: speakerWithHandle,
     quoteFreeSpokenWords: params.quoteFreeSpokenWords ?? '',
+    vocalDescriptor: params.vocalDescriptor ?? null,
     voFlowMode: params.voFlowMode,
     hasVisibleHumans,
   });
@@ -1419,9 +1457,10 @@ export function compileArtCraftShotProductionSpec(params: {
   cameraMoveClause: string;
   singleBeatActionClause: string;
   involvesFreddie?: boolean;
-  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent';
+  deliveryType: 'onscreen' | 'voiceover_vo' | 'offscreen_os' | 'silent' | 'vocal_nonverbal';
   speakerName?: string | null;
   quoteFreeSpokenWords?: string | null;
+  vocalDescriptor?: string | null;
   voFlowMode?: 'nle_track' | 'scratch_flow';
   candidateCharacterHandles?: ReadonlyArray<`@${string}`>;
   flowVoiceLocksByGroup?: Record<string, FlowAssignedVoiceLockRecord>;
@@ -1454,6 +1493,7 @@ export function compileArtCraftShotProductionSpec(params: {
     deliveryType: params.deliveryType,
     speakerName: params.speakerName,
     quoteFreeSpokenWords: params.quoteFreeSpokenWords,
+    vocalDescriptor: params.vocalDescriptor ?? null,
     voFlowMode: params.voFlowMode,
     voiceLockedHandles: voice.voiceLockedHandles,
     transitionBridge: modeCheck.validatedBridge,

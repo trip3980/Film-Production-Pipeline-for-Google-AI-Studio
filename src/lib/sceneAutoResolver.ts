@@ -1525,7 +1525,7 @@ export function resolveFloresCatIngredient(isNocturnal: boolean): FlowIngredient
       pdfPage: 3,
       filePath: 'public/references/characters/look-flores-cat-01b.png',
       visualDescriptor:
-        'domestic short-haired calico-tabby housecat with ginger, charcoal, and cream markings in cool nocturnal hallway and television shadow light with quiet amber-green eyes',
+        'domestic short-haired calico housecat with ginger, charcoal, and cream markings in cool nocturnal hallway and television shadow light with quiet amber-green eyes',
       negativeSurfaceLock: 'single calico housecat in nocturnal shadow palette, natural quadruped gait',
       characterKey: 'flores_cat_night',
       speakerId: 'cat',
@@ -1540,7 +1540,7 @@ export function resolveFloresCatIngredient(isNocturnal: boolean): FlowIngredient
     pdfPage: 1,
     filePath: 'public/references/characters/look-flores-cat-01.png',
     visualDescriptor:
-      'domestic short-haired calico-tabby housecat with warm ginger, charcoal, and cream patches, amber-green eyes, and upright tail in warm daytime house light',
+      'domestic short-haired calico housecat with warm ginger, charcoal, and cream patches, amber-green eyes, and upright tail in warm daytime house light',
     negativeSurfaceLock: 'single calico housecat in warm 1981 Southern California daylight, natural quadruped gait',
     characterKey: 'flores_cat',
     speakerId: 'cat',
@@ -1557,7 +1557,7 @@ export function resolveFloresCatPoseSheetIngredient(): FlowIngredientSpec {
     pdfPage: 2,
     filePath: 'public/references/characters/look-flores-cat-01-poses.png',
     visualDescriptor:
-      'domestic short-haired calico-tabby housecat walking, stretching, and sitting attentively across warm polished oak floorboards in natural quadruped motion',
+      'domestic short-haired calico housecat walking, stretching, and sitting attentively across warm polished oak floorboards in natural quadruped motion',
     negativeSurfaceLock: 'single calico housecat quadruped behavior sheet, zero indoor leaves or anthropomorphic upright posture',
     characterKey: 'flores_cat_poses',
     speakerId: 'cat',

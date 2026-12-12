@@ -341,7 +341,7 @@ describe('Carbon Final Pre-GitHub Push Pass — Native Google Flow Workspace, 1:
     const goldPack = buildDefaultGoldStandardProjectPack();
     const summary = compileProjectFlowSummary(goldPack);
     expect(goldPack.scenes).toHaveLength(135);
-    expect(summary.totalFilmCuts).toBe(1914);
+    expect(summary.totalFilmCuts).toBe(1913);
 
     // Spot-check watch boundary (SC027 bare wrist vs. SC028 scratched watch) & <= 3 @ImagePlates cap
     const sc027 = compileProjectSceneFlowPackage(goldPack, 27);

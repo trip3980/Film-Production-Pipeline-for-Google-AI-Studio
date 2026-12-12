@@ -10,7 +10,8 @@ import {
   type ScreenplaySceneSpec,
   type ScriptBeatSpec,
 } from './movieBibleData';
-import { ShotScale, SpeechMode, getScene01Cuts, snapToFrame24 } from './pipelineRules';
+import { ShotScale, SpeechMode, getScene01Cuts } from './pipelineRules';
+import { toWholeCutSeconds } from '../utils/rationalTime';
 import {
   resolveChronologicalSceneRoadmap,
   resolveMidSceneTransformationIngredients,
@@ -297,12 +298,23 @@ function deriveOrderedCastSpeakerIds(
   return ids;
 }
 
+function protectDottedAbbreviations(raw: string): string {
+  return raw
+    .replace(/\b(?:[A-Za-z]\.){2,}/g, (m) => m.replace(/\./g, '__DOT__'))
+    .replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr)\.\s+/g, '$1__DOT__ ')
+    .replace(/\b([A-HJ-Z])\.\s+/g, '$1__DOT__ ')
+    .replace(/(\d)\.(\d)/g, '$1__DOT__$2');
+}
+
 function splitProseSentences(raw: string): string[] {
   const cleaned = sanitizeScreenplayTextForLocked2D(raw || '');
   if (!cleaned) return [];
-  const matches = cleaned.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g);
+  const protectedProse = protectDottedAbbreviations(cleaned);
+  const matches = protectedProse.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g);
   if (!matches) return [cleaned];
-  return matches.map((s) => s.trim()).filter((s) => s.length >= 5);
+  return matches
+    .map((s) => s.replace(/__DOT__/g, '.').trim())
+    .filter((s) => s.length >= 5);
 }
 
 /**
@@ -380,7 +392,7 @@ export function splitSpeechAtClauseBoundaries(
     return hardCapTokens(unit);
   };
 
-  const protectedTrimmed = trimmed.replace(/\b(Mr|Mrs|Ms|Dr|St)\.\s+/g, '$1__DOT__ ');
+  const protectedTrimmed = protectDottedAbbreviations(trimmed);
   const rawSentences =
     protectedTrimmed
       .match(/[^.!?;]+[.!?;]+(?:\s+|$)|[^.!?;]+$/g)
@@ -989,16 +1001,19 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
     const isVo = cut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER && Boolean(cut.spokenLine);
     const tb0 = cut.timedBeats[0]?.instruction ?? 'Room light and initial posture settle cleanly.';
     const tb1 = cut.timedBeats[1]?.instruction ?? cut.actionPrompt;
-    const tb2 = cut.timedBeats[2]?.instruction ?? 'Hold composed resting stillness through frame 360.';
-    const dur = snapToFrame24(DURATIONS_BY_CUT[cut.cutId] ?? 5.0);
+    const tb2 = cut.timedBeats[2]?.instruction ?? 'Hold composed resting stillness through the 1s lead-out hold.';
+    const dur = toWholeCutSeconds(DURATIONS_BY_CUT[cut.cutId] ?? 5, 2, 13);
 
     const cutId = `SC001_SH${String(shotNumber).padStart(2, '0')}`;
+    const isVocalNonverbal10D = cut.cutId === '10D';
     const isLip = cut.speechMode === SpeechMode.ONSCREEN_LIP_SYNC && Boolean(cut.spokenLine);
     const resolvedDeliveryType: DialogueDeliveryType = isVo
       ? 'voiceover_vo'
-      : isLip
-        ? 'onscreen'
-        : 'silent';
+      : isVocalNonverbal10D
+        ? 'vocal_nonverbal'
+        : isLip
+          ? 'onscreen'
+          : 'silent';
     const speakerKey = isVo
       ? cut.voiceProfileId || 'freddie'
       : primarySpeakerId || 'freddie';
@@ -1007,13 +1022,17 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
       irene: 'Irene Flores',
       lorene: 'Lorene Flores',
     };
+    const effectiveLineText = isVocalNonverbal10D
+      ? 'Vrrrrmmm... neeeooow!'
+      : cut.spokenLine?.trim() || '';
     const dialogueLines: ShotDialogueLine[] =
-      resolvedDeliveryType !== 'silent' && cut.spokenLine?.trim()
+      resolvedDeliveryType !== 'silent' && effectiveLineText
         ? [
             {
               id: `${cutId}_DLG01`,
               speaker: speakerNameMap[speakerKey] ?? 'Freddie Flores',
-              text: cut.spokenLine.trim(),
+              ...(isVocalNonverbal10D ? { parenthetical: 'playful airplane mouth sound' } : {}),
+              text: effectiveLineText,
               deliveryType: resolvedDeliveryType,
             },
           ]
@@ -1033,6 +1052,7 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
       editorialLens,
       scenePacingMode: pacingMode,
       editorialDurationSec: dur,
+      totalDurationSec: dur + 2,
       primarySpeakerId,
       includeCharacterInFrame,
       isChairFreePov,
@@ -1046,8 +1066,8 @@ function annotateScene001Pilot17Cuts(scene: ScreenplaySceneSpec): TheatricalCutD
           : `${sanitizeScreenplayTextForLocked2D(tb1)} Completely unpopulated frame with zero human presence onscreen.`
         : sanitizeScreenplayTextForLocked2D(tb1),
       landingHold13to15s: sanitizeScreenplayTextForLocked2D(tb2),
-      spokenLine: cut.spokenLine,
-      speechMode: cut.speechMode,
+      spokenLine: isVocalNonverbal10D ? effectiveLineText : cut.spokenLine,
+      speechMode: isVocalNonverbal10D ? SpeechMode.ONSCREEN_LIP_SYNC : cut.speechMode,
       deliveryType: resolvedDeliveryType,
       dialogueLines,
       screenplayBeatRef: cut.title,
@@ -1348,7 +1368,7 @@ export function decomposeSceneWith12Triggers(
       composition: openComp,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.75 : 4.25),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 5, 2, 13),
       primarySpeakerId: trInSpeaker,
       includeCharacterInFrame: hasHumanCast && openComp !== CompositionType.TACTILE_INSERT,
       isChairFreePov: false,
@@ -1394,7 +1414,7 @@ export function decomposeSceneWith12Triggers(
         : CompositionType.DISTANT_LANDSCAPE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 2.0 : isContemplative ? 7.25 : 4.5),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : isContemplative ? 8 : 5, 2, 13),
       primarySpeakerId: m01Speaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1450,7 +1470,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SHARED_DEPTH_FRAME,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.75 : 3.5),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 4, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1491,7 +1511,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.TACTILE_INSERT,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.625 : 3.0),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 3, 2, 13),
       primarySpeakerId: hasHumanCast ? counterSpeaker ?? leadSpeaker : null,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1530,7 +1550,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.75 : 3.75),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 4, 2, 13),
       primarySpeakerId: isFlightCabin ? 'lorene' : leadSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1581,7 +1601,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(defaultActionDur),
+      editorialDurationSec: toWholeCutSeconds(defaultActionDur, 2, 13),
       primarySpeakerId: thrSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1628,7 +1648,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.GROUP_TABLEAU,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.875 : 3.75),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 4, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -1751,7 +1771,7 @@ export function decomposeSceneWith12Triggers(
         composition: CompositionType.SINGLE,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(2.75),
+        editorialDurationSec: toWholeCutSeconds(3, 2, 13),
         primarySpeakerId: osReactor,
         includeCharacterInFrame: hasHumanCast,
         isChairFreePov: false,
@@ -1779,7 +1799,7 @@ export function decomposeSceneWith12Triggers(
 
     if (isVo) {
       // Standard Trigger 1: `(V.O.)` lines NEVER lip-sync onscreen — split into closed-mouth visual action shots per sentence
-      const protectedVo = cleanSpokenSource.replace(/\b(Mr|Mrs|Ms|Dr|St)\.\s+/g, '$1__DOT__ ');
+      const protectedVo = protectDottedAbbreviations(cleanSpokenSource);
       const rawVoSentences =
         protectedVo
           .match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g)
@@ -1791,7 +1811,7 @@ export function decomposeSceneWith12Triggers(
       for (let vIdx = 0; vIdx < voClauses.length; vIdx += 1) {
         const voClause = voClauses[vIdx];
         const wc = countSpokenWords(voClause);
-        const dur = snapToFrame24(Math.min(11.0, Math.max(3.25, wc * 0.38 + 1.0)));
+        const dur = toWholeCutSeconds(Math.min(11, Math.max(4, wc * 0.38 + 1)), 2, 13);
         const visualBeat =
           actionSlices[vIdx % Math.max(1, actionSlices.length)] ??
           sanitizeScreenplayTextForLocked2D(scene.stagingActionBeat);
@@ -1827,8 +1847,8 @@ export function decomposeSceneWith12Triggers(
             ? `${visualBeat} Visible character keeps mouth completely closed in non-speaking physical action while inner narration is reserved for Premiere A2.`
             : `${visualBeat} Completely unpopulated frame with zero human presence onscreen while inner narration is reserved for Premiere A2.`,
           landingHold13to15s: hasHumanCast
-            ? `Unbroken closed-mouth observational hold through frame 360.`
-            : `Unbroken unpopulated environmental hold through frame 360.`,
+            ? `Unbroken closed-mouth observational hold through the 1s lead-out hold.`
+            : `Unbroken unpopulated environmental hold through the 1s lead-out hold.`,
           spokenLine: voClause,
           speechMode: SpeechMode.OFFSCREEN_VOICEOVER,
           deliveryType: 'voiceover_vo',
@@ -1856,8 +1876,10 @@ export function decomposeSceneWith12Triggers(
     for (let pIdx = 0; pIdx < split.parts.length; pIdx += 1) {
       const partText = split.parts[pIdx];
       const wc = countSpokenWords(partText);
-      const dur = snapToFrame24(
-        Math.min(11.5, Math.max(isFastMontage ? 1.875 : 3.25, wc * 0.38 + 0.85)),
+      const dur = toWholeCutSeconds(
+        Math.min(12, Math.max(isFastMontage ? 2 : 4, wc * 0.38 + 0.85)),
+        2,
+        13,
       );
       const scale: ShotScale =
         pIdx === 0 ? ShotScale.MEDIUM : ShotScale.MEDIUM_CLOSE;
@@ -1942,7 +1964,7 @@ export function decomposeSceneWith12Triggers(
           composition: CompositionType.SINGLE,
           editorialLens,
           scenePacingMode: pacingMode,
-          editorialDurationSec: snapToFrame24(defaultReactionDur),
+          editorialDurationSec: toWholeCutSeconds(defaultReactionDur, 2, 13),
           primarySpeakerId: reactor,
           includeCharacterInFrame: true,
           isChairFreePov: false,
@@ -1984,7 +2006,7 @@ export function decomposeSceneWith12Triggers(
           composition: CompositionType.TACTILE_INSERT,
           editorialLens,
           scenePacingMode: pacingMode,
-          editorialDurationSec: snapToFrame24(2.75),
+          editorialDurationSec: toWholeCutSeconds(3, 2, 13),
           primarySpeakerId: null,
           includeCharacterInFrame: false,
           isChairFreePov: false,
@@ -2024,7 +2046,7 @@ export function decomposeSceneWith12Triggers(
           composition: CompositionType.TACTILE_INSERT,
           editorialLens,
           scenePacingMode: pacingMode,
-          editorialDurationSec: snapToFrame24(2.5),
+          editorialDurationSec: toWholeCutSeconds(3, 2, 13),
           primarySpeakerId: null,
           includeCharacterInFrame: false,
           isChairFreePov: false,
@@ -2138,8 +2160,10 @@ export function decomposeSceneWith12Triggers(
                     : CompositionType.DISTANT_LANDSCAPE,
             editorialLens,
             scenePacingMode: pacingMode,
-            editorialDurationSec: snapToFrame24(
-              isFastMontage ? 1.625 + (sIdx % 3) * 0.25 : defaultActionDur,
+            editorialDurationSec: toWholeCutSeconds(
+              isFastMontage ? 2 : defaultActionDur,
+              2,
+              13,
             ),
             primarySpeakerId: isPropTouch && !hasHumanCast ? null : spk,
             includeCharacterInFrame: Boolean(spk) && !(isMotif && !isFloresHouse),
@@ -2322,7 +2346,7 @@ export function decomposeSceneWith12Triggers(
         composition: hasHumanCast ? CompositionType.SINGLE : CompositionType.DISTANT_LANDSCAPE,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(defaultActionDur),
+        editorialDurationSec: toWholeCutSeconds(defaultActionDur, 2, 13),
         primarySpeakerId: spk,
         includeCharacterInFrame: Boolean(spk),
         isChairFreePov: false,
@@ -2407,7 +2431,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.25),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2446,7 +2470,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.TACTILE_INSERT,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.0),
+      editorialDurationSec: toWholeCutSeconds(3, 2, 13),
       primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2491,7 +2515,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.POV_EYELINE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.0),
+      editorialDurationSec: toWholeCutSeconds(3, 2, 13),
       primarySpeakerId: art03Speaker,
       includeCharacterInFrame: Boolean(art03Speaker),
       isChairFreePov: !art03Speaker,
@@ -2526,7 +2550,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.25),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: artistSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2567,7 +2591,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.OVER_THE_SHOULDER,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.5),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2602,7 +2626,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.75),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2611,7 +2635,7 @@ export function decomposeSceneWith12Triggers(
       propRefHint: null,
       settleBeat0to2s: `50mm reflection close-up frames face, hair silhouette, and collar inside the mirror border.`,
       coreActionBeat2to13s: `Quiet identity reckoning behind still eyes with closed mouth as the transformed reflection stares back.`,
-      landingHold13to15s: `Unblinking mirror hold through frame 360.`,
+      landingHold13to15s: `Unblinking mirror hold through the 1s lead-out hold.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
       screenplayBeatRef: scene.insertPropDetail,
@@ -2643,7 +2667,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.0),
+      editorialDurationSec: toWholeCutSeconds(3, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2678,7 +2702,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.TACTILE_INSERT,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.25),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: null,
       includeCharacterInFrame: false,
       isChairFreePov: false,
@@ -2713,7 +2737,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.SINGLE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(3.25),
+      editorialDurationSec: toWholeCutSeconds(4, 2, 13),
       primarySpeakerId: leadSpeaker,
       includeCharacterInFrame: true,
       isChairFreePov: false,
@@ -2768,7 +2792,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.TACTILE_INSERT,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.625 : 3.25),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 4, 2, 13),
       primarySpeakerId: handIdentitySpeaker,
       includeCharacterInFrame: Boolean(handIdentitySpeaker),
       isChairFreePov: false,
@@ -2820,8 +2844,10 @@ export function decomposeSceneWith12Triggers(
       : CompositionType.POV_EYELINE,
     editorialLens,
     scenePacingMode: pacingMode,
-    editorialDurationSec: snapToFrame24(
-      isFastMontage ? 1.75 : state.isLandscapeJourneyScene ? 6.0 : 3.5,
+    editorialDurationSec: toWholeCutSeconds(
+      isFastMontage ? 2 : state.isLandscapeJourneyScene ? 6 : 4,
+      2,
+      13,
     ),
     primarySpeakerId: null,
     includeCharacterInFrame: false,
@@ -2867,7 +2893,7 @@ export function decomposeSceneWith12Triggers(
       composition: CompositionType.EMPTY_THRESHOLD_PILLOW,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 1.625 : 3.5),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 4, 2, 13),
       primarySpeakerId: isFloresHouse ? 'cat' : null,
       includeCharacterInFrame: isFloresHouse,
       isChairFreePov: !isFloresHouse,
@@ -2880,7 +2906,7 @@ export function decomposeSceneWith12Triggers(
       coreActionBeat2to13s: isFloresHouse
         ? `The Flores family calico cat pads calmly across the floorboards in natural quadruped gait and sits attentively without indoor debris.`
         : `Quiet ${scene.era} living-world environmental detail (${sanitizeScreenplayTextForLocked2D(loc?.environmentalClock ?? 'dust motes and window light')}) breathes across the room.`,
-      landingHold13to15s: `Ozu and Miyazaki Ma pillow stillness through frame 360.`,
+      landingHold13to15s: `Ozu and Miyazaki Ma pillow stillness through the 1s lead-out hold.`,
       spokenLine: null,
       speechMode: SpeechMode.NONE,
       screenplayBeatRef: `Living-world motif in Scene ${pad3}`,
@@ -2949,7 +2975,7 @@ export function decomposeSceneWith12Triggers(
           : CompositionType.SINGLE,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(1.625 + (fillIdx % 4) * 0.25),
+        editorialDurationSec: toWholeCutSeconds(1.625 + (fillIdx % 4) * 0.25, 2, 13),
         primarySpeakerId: fragSpk,
         includeCharacterInFrame: useChar,
         isChairFreePov: !hasHumanCast,
@@ -2989,7 +3015,7 @@ export function decomposeSceneWith12Triggers(
         composition: hasHumanCast ? CompositionType.SINGLE : CompositionType.DISTANT_LANDSCAPE,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(defaultReactionDur),
+        editorialDurationSec: toWholeCutSeconds(defaultReactionDur, 2, 13),
         primarySpeakerId: rxSpk,
         includeCharacterInFrame: Boolean(rxSpk),
         isChairFreePov: !hasHumanCast,
@@ -3030,7 +3056,7 @@ export function decomposeSceneWith12Triggers(
           : CompositionType.SHARED_DEPTH_FRAME,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(defaultActionDur),
+        editorialDurationSec: toWholeCutSeconds(defaultActionDur, 2, 13),
         primarySpeakerId: axisSpk,
         includeCharacterInFrame: Boolean(axisSpk),
         isChairFreePov: !hasHumanCast,
@@ -3070,7 +3096,7 @@ export function decomposeSceneWith12Triggers(
         composition: CompositionType.TACTILE_INSERT,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(3.0),
+        editorialDurationSec: toWholeCutSeconds(3, 2, 13),
         primarySpeakerId: null,
         includeCharacterInFrame: false,
         isChairFreePov: false,
@@ -3079,7 +3105,7 @@ export function decomposeSceneWith12Triggers(
         propRefHint: propPick,
         settleBeat0to2s: `85mm tactile detail isolates period surface patina inside ${locName}.`,
         coreActionBeat2to13s: pSentence,
-        landingHold13to15s: `Motionless resting settle through frame 360.`,
+        landingHold13to15s: `Motionless resting settle through the 1s lead-out hold.`,
         spokenLine: null,
         speechMode: SpeechMode.NONE,
         screenplayBeatRef: pSentence,
@@ -3109,7 +3135,7 @@ export function decomposeSceneWith12Triggers(
         composition: hasHumanCast ? CompositionType.SINGLE : CompositionType.DISTANT_LANDSCAPE,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(defaultActionDur),
+        editorialDurationSec: toWholeCutSeconds(defaultActionDur, 2, 13),
         primarySpeakerId: actSpk,
         includeCharacterInFrame: Boolean(actSpk),
         isChairFreePov: !hasHumanCast,
@@ -3150,7 +3176,7 @@ export function decomposeSceneWith12Triggers(
         composition: hasHumanCast ? CompositionType.SINGLE : CompositionType.EMPTY_THRESHOLD_PILLOW,
         editorialLens,
         scenePacingMode: pacingMode,
-        editorialDurationSec: snapToFrame24(defaultReactionDur),
+        editorialDurationSec: toWholeCutSeconds(defaultReactionDur, 2, 13),
         primarySpeakerId: counterSpeaker ?? spk,
         includeCharacterInFrame: Boolean(counterSpeaker ?? spk),
         isChairFreePov: !hasHumanCast,
@@ -3242,7 +3268,7 @@ export function decomposeSceneWith12Triggers(
       composition: outComp,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 2.0 : 4.5),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 2 : 5, 2, 13),
       primarySpeakerId: outComp === CompositionType.TACTILE_INSERT ? null : codaSpeaker,
       includeCharacterInFrame: hasHumanCast && outComp !== CompositionType.TACTILE_INSERT,
       isChairFreePov: false,
@@ -3279,7 +3305,7 @@ export function decomposeSceneWith12Triggers(
         : CompositionType.DISTANT_LANDSCAPE,
       editorialLens,
       scenePacingMode: pacingMode,
-      editorialDurationSec: snapToFrame24(isFastMontage ? 2.25 : isContemplative ? 8.25 : 4.75),
+      editorialDurationSec: toWholeCutSeconds(isFastMontage ? 3 : isContemplative ? 9 : 5, 2, 13),
       primarySpeakerId: codaSpeaker,
       includeCharacterInFrame: hasHumanCast,
       isChairFreePov: false,
@@ -3366,6 +3392,7 @@ export function decomposeSceneWith12Triggers(
 
     return {
       ...draft,
+      editorialDurationSec: toWholeCutSeconds(draft.editorialDurationSec, 2, 13),
       shotNumber,
       cutId,
       deliveryType: resolvedDeliveryType,

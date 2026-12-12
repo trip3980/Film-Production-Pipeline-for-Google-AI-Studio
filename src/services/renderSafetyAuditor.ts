@@ -34,7 +34,11 @@ export type RenderSafetyRuleId =
   | 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY'
   | 'EXPLICIT_GENDER_AGE_IDENTITY'
   | 'ANTI_GHOST_ZERO_PERSON_HYGIENE'
-  | 'EXACT_POPULATION_LOCK';
+  | 'EXACT_POPULATION_LOCK'
+  | 'DYNAMIC_CUT_MATCHED_DURATION'
+  | 'TRUNCATED_UI_LABEL_LEAK'
+  | 'DANGLING_FRAGMENT_TRUNCATION'
+  | 'CONTINUITY_STATE_LOCK';
 
 export interface RenderSafetyRuleStatus {
   ruleId: RenderSafetyRuleId;
@@ -98,6 +102,14 @@ const RULE_LABELS: Record<RenderSafetyRuleId, string> = {
     'Zero-person lip/mouth hygiene & no off-screen (O.S.)/(V.O.) @Character plates',
   EXACT_POPULATION_LOCK:
     'Exact POPULATION LOCK headcount & turnaround anti-cloning guard',
+  DYNAMIC_CUT_MATCHED_DURATION:
+    'Dynamic whole-second duration (Cut + 1s lead-in + 1s lead-out, zero decimal seconds)',
+  TRUNCATED_UI_LABEL_LEAK:
+    'Zero UI-truncated ellipses (… / ...) leaked into plates, ingredients, or prompt prose',
+  DANGLING_FRAGMENT_TRUNCATION:
+    'Zero mid-sentence truncations or dangling quantifiers/prepositions',
+  CONTINUITY_STATE_LOCK:
+    'Scale-aware plate cues, canonical cat species, door/prop locks & vocal-SFX mouth state',
 };
 
 const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
@@ -112,6 +124,10 @@ const ALL_RULE_IDS: readonly RenderSafetyRuleId[] = [
   'EXPLICIT_GENDER_AGE_IDENTITY',
   'ANTI_GHOST_ZERO_PERSON_HYGIENE',
   'EXACT_POPULATION_LOCK',
+  'DYNAMIC_CUT_MATCHED_DURATION',
+  'TRUNCATED_UI_LABEL_LEAK',
+  'DANGLING_FRAGMENT_TRUNCATION',
+  'CONTINUITY_STATE_LOCK',
 ];
 
 const LIP_CONFLICT_IN_SILENT_REGEX =
@@ -157,6 +173,10 @@ export function auditCompiledSceneRenderSafety(
     EXPLICIT_GENDER_AGE_IDENTITY: 0,
     ANTI_GHOST_ZERO_PERSON_HYGIENE: 0,
     EXACT_POPULATION_LOCK: 0,
+    DYNAMIC_CUT_MATCHED_DURATION: 0,
+    TRUNCATED_UI_LABEL_LEAK: 0,
+    DANGLING_FRAGMENT_TRUNCATION: 0,
+    CONTINUITY_STATE_LOCK: 0,
   };
 
   const isGoldStandard = options?.isGoldStandard ?? true;
@@ -221,12 +241,13 @@ export function auditCompiledSceneRenderSafety(
 
     // 4. SILENT_VO_CLOSED_LIPS
     const isSilentOrVo =
-      shot.deliveryType === 'silent' ||
-      shot.deliveryType === 'voiceover_vo' ||
-      shot.deliveryType === 'offscreen_os' ||
-      shot.closedMouthOnVoiceover ||
-      shot.speechMode === SpeechMode.NONE ||
-      shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER;
+      shot.deliveryType !== 'vocal_nonverbal' &&
+      (shot.deliveryType === 'silent' ||
+        shot.deliveryType === 'voiceover_vo' ||
+        shot.deliveryType === 'offscreen_os' ||
+        shot.closedMouthOnVoiceover ||
+        shot.speechMode === SpeechMode.NONE ||
+        shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER);
     if (isSilentOrVo) {
       if (LIP_CONFLICT_IN_SILENT_REGEX.test(flowText)) {
         addViolation(
@@ -434,6 +455,177 @@ export function auditCompiledSceneRenderSafety(
       );
     }
 
+    // 12. DYNAMIC_CUT_MATCHED_DURATION (Whole-second cut [2..13] + 2s handles, zero decimal seconds)
+    const cutSec = shot.editorialDurationSec;
+    const isWholeCutSec = Number.isInteger(cutSec) && cutSec >= 2 && cutSec <= 13;
+    const expectedCutFrames = Math.round(cutSec * 24);
+    const expectedDailyFrames = expectedCutFrames + 48;
+    const expectedInFrame = 24;
+    const expectedOutFrame = 24 + expectedCutFrames;
+    const expectedGenSec = cutSec + 2;
+    const decimalSecMatch =
+      /\b\d+\.\d+s\b/.exec(flowWithoutNleGuide) ??
+      (shot.veoExtend7sPrompt ? /\b\d+\.\d+s\b/.exec(shot.veoExtend7sPrompt) : null);
+
+    if (!isWholeCutSec) {
+      addViolation(
+        'DYNAMIC_CUT_MATCHED_DURATION',
+        'blocker',
+        `${shot.shotId}: Cut duration ${cutSec}s must be a whole integer between 2s and 13s (use toWholeCutSeconds ceiling).`,
+      );
+    } else if (
+      shot.editorialFrames24 !== expectedCutFrames ||
+      shot.dailyTotalDurationSec !== expectedGenSec ||
+      shot.dailyTotalFrames24 !== expectedDailyFrames ||
+      shot.inFrame24 !== expectedInFrame ||
+      shot.outFrame24 !== expectedOutFrame
+    ) {
+      addViolation(
+        'DYNAMIC_CUT_MATCHED_DURATION',
+        'blocker',
+        `${shot.shotId}: Cut-matched handle frames mismatch (got cut=${shot.editorialFrames24}f, gen=${shot.dailyTotalDurationSec}s/${shot.dailyTotalFrames24}f, in=${shot.inFrame24}f, out=${shot.outFrame24}f; expected cut=${expectedCutFrames}f, gen=${expectedGenSec}s/${expectedDailyFrames}f, in=24f, out=${expectedOutFrame}f).`,
+      );
+    } else if (decimalSecMatch) {
+      addViolation(
+        'DYNAMIC_CUT_MATCHED_DURATION',
+        'blocker',
+        `${shot.shotId}: Decimal second duration token "${decimalSecMatch[0]}" detected in Google Flow prompt; whole integer seconds only (e.g. 0s to 1s, ${expectedGenSec}s).`,
+      );
+    } else if (
+      expectedGenSec !== 15 &&
+      /(?:ACTION\s*\(\s*15(?:\.0)?s\s+REAL-TIME|Continuous\s+15(?:\.0)?-?second|\b2(?:\.0)?s\s+to\s+13(?:\.0)?s|\b13(?:\.0)?s\s+to\s+15(?:\.0)?s)/i.test(
+        flowWithoutNleGuide,
+      )
+    ) {
+      addViolation(
+        'DYNAMIC_CUT_MATCHED_DURATION',
+        'blocker',
+        `${shot.shotId}: Hardcoded 15s / 2s-to-13s duration padding detected instead of cut-matched ${expectedGenSec}s (${cutSec}s cut + 1s lead-in + 1s lead-out).`,
+      );
+    } else if (
+      shot.flowMode === 'VEO_31_8S_EXTEND' &&
+      expectedGenSec <= 8 &&
+      shot.veoExtend7sPrompt !== null
+    ) {
+      addViolation(
+        'DYNAMIC_CUT_MATCHED_DURATION',
+        'blocker',
+        `${shot.shotId}: Gen Clip ${expectedGenSec}s <= 8s must emit a single base Veo prompt with veoExtend7sPrompt = null.`,
+      );
+    }
+
+    // 13. TRUNCATED_UI_LABEL_LEAK (Zero Unicode … or truncated UI plate/label ASCII ... in visual/plate slots)
+    const nonDialogueHeaderLines = flowWithoutNleGuide
+      .split('\n')
+      .filter((line) => !/^\s*AUDIO:/i.test(line))
+      .join('\n');
+    const slotTextToCheck = [
+      nonDialogueHeaderLines,
+      ...(shot.flowReferenceSlots ?? []).flatMap((sl) => [
+        sl.humanDisplayBadge ?? '',
+        sl.label ?? '',
+        sl.masterFilename ?? '',
+        sl.resolvedAngleCue ?? '',
+      ]),
+    ].join('\n');
+    const hasUnicodeEllipsis =
+      /\u2026/.test(flowText) ||
+      /\u2026/.test(slotTextToCheck) ||
+      (shot.veoExtend7sPrompt ? /\u2026/.test(shot.veoExtend7sPrompt) : false);
+    const asciiTruncMatch = /[A-Za-z]{2,}\.\.\.(?=\s*(?:[,)\];—\n]|$))/.exec(
+      nonDialogueHeaderLines,
+    );
+    if (hasUnicodeEllipsis || asciiTruncMatch) {
+      addViolation(
+        'TRUNCATED_UI_LABEL_LEAK',
+        'blocker',
+        `${shot.shotId}: UI-truncated ellipsis (${hasUnicodeEllipsis ? '…' : asciiTruncMatch?.[0]}) leaked into compiled Flow prompt or reference plate slot.`,
+      );
+    }
+
+    // 14. DANGLING_FRAGMENT_TRUNCATION (No mid-sentence truncation / severed quantifiers/prepositions)
+    const danglingMatch =
+      /(?:,\s*zero\.|\bin\s+a\s+sweeping\.|\bhold\s+in\s+clean\.|\b(?:with|into|onto|toward|between|beside|across|through)\s+(?:a|an|the)\s*(?:[a-z]+\s+)?(?:sweeping|clean|steady|gentle|quiet|locked)\.|(?:^|\s)(?:a|an|the|my|his|her|their|its)\s*\.(?=\s|$)|\bfrom\s+behind\.(?=\s*(?:Enforce|From\s+\d+s|\n|$)))/i.exec(
+        flowWithoutNleGuide,
+      );
+    if (danglingMatch) {
+      addViolation(
+        'DANGLING_FRAGMENT_TRUNCATION',
+        'blocker',
+        `${shot.shotId}: Detected mid-sentence truncated or dangling fragment "${danglingMatch[0].trim()}".`,
+      );
+    }
+
+    // 15. CONTINUITY_STATE_LOCK (Scale-aware plate cues, canonical cat species, door/prop locks & vocal_nonverbal state)
+    const isInsertOrMacro =
+      /TACTILE_INSERT|INSERT|MACRO|HAND_INSERT/i.test(shot.compositionLabel ?? '') ||
+      /Extreme\s+Close|ECU|Macro|Hand\s+Insert/i.test(shot.shotScaleLabel ?? '') ||
+      /Insert/i.test(shot.title ?? '') ||
+      Number.parseInt(String(shot.lensMm), 10) >= 85;
+    if (
+      !isInsertOrMacro &&
+      /\barchitectural\s+tabletop\s+and\s+surface\s+grain\s+detail\b/i.test(flowWithoutNleGuide)
+    ) {
+      addViolation(
+        'CONTINUITY_STATE_LOCK',
+        'blocker',
+        `${shot.shotId}: Wide/medium/MCU non-insert shot erroneously requests "architectural tabletop and surface grain detail" instead of room/doorway geography or background depth plane.`,
+      );
+    }
+
+    if (
+      /@Flores_Cat_/i.test(flowWithoutNleGuide) &&
+      /\btabby\b/i.test(flowWithoutNleGuide)
+    ) {
+      addViolation(
+        'CONTINUITY_STATE_LOCK',
+        'blocker',
+        `${shot.shotId}: @Flores_Cat_ attached with off-model "tabby" breed noun (must be calico housecat).`,
+      );
+    }
+
+    if (shot.deliveryType === 'vocal_nonverbal' && shotPopulation.visibleHumanCount > 0) {
+      if (
+        /\b(?:closed\s+silent\s+lips|silent\s+closed\s+lips|mouth\s+completely\s+closed|closed-lip\s+repose)\b/i.test(
+          flowWithoutNleGuide,
+        )
+      ) {
+        addViolation(
+          'CONTINUITY_STATE_LOCK',
+          'blocker',
+          `${shot.shotId}: vocal_nonverbal shot must allow natural mouth animation instead of silent closed lips.`,
+        );
+      }
+      if (!/\bClean\s+dry\s+solo\s+human\s+voice\s+of\b/i.test(audioLine)) {
+        addViolation(
+          'CONTINUITY_STATE_LOCK',
+          'blocker',
+          `${shot.shotId}: vocal_nonverbal shot AUDIO line must specify "Clean dry solo human voice of ...".`,
+        );
+      }
+    }
+
+    const mentionsStationaryPortal =
+      /\b(?:doorway|threshold|hall\s+door|bedroom\s+door|kitchen\s+door|front\s+door|cabinet\s+door|window)\b/i.test(
+        actionLine,
+      ) &&
+      !/\b(?:opens?\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:door|cabinet|window)|closes?\s+(?:the\s+)?(?:[a-z]+\s+){0,2}(?:door|cabinet|window)|pulling\s+(?:the\s+)?door\s+open|pushing\s+(?:the\s+)?door|eases?\s+(?:the\s+|a\s+)?(?:[a-z]+\s+){0,2}(?:door|cabinet|window)\s+open|pulls?\s+open\s+(?:the\s+)?door|pushes?\s+open\s+(?:the\s+)?door|latching|unlatching)\b/i.test(
+        actionLine,
+      );
+    if (
+      mentionsStationaryPortal &&
+      /^STYLE\s*&\s*CONTINUITY\s+LOCK:/im.test(flowWithoutNleGuide) &&
+      !/(?:\bDOOR\s*&\s*PROP\s+LOCK:|\bdoor(?:s)?\s+and\s+windows?\s+(?:remain|stay)\s+fixed\s+in\s+their\s+opening\s+state\b)/i.test(
+        flowWithoutNleGuide,
+      )
+    ) {
+      addViolation(
+        'CONTINUITY_STATE_LOCK',
+        'warning',
+        `${shot.shotId}: Stationary doorway/threshold/window shot should include explicit DOOR & PROP LOCK continuity.`,
+      );
+    }
+
     if (!shotHasViolation) {
       safeShots += 1;
     }
@@ -502,6 +694,10 @@ export async function runProjectStressTestAuditAsync(
     EXPLICIT_GENDER_AGE_IDENTITY: 0,
     ANTI_GHOST_ZERO_PERSON_HYGIENE: 0,
     EXACT_POPULATION_LOCK: 0,
+    DYNAMIC_CUT_MATCHED_DURATION: 0,
+    TRUNCATED_UI_LABEL_LEAK: 0,
+    DANGLING_FRAGMENT_TRUNCATION: 0,
+    CONTINUITY_STATE_LOCK: 0,
   };
 
   for (let i = 0; i < totalScenesCount; i += chunkSize) {

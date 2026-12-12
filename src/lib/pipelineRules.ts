@@ -230,7 +230,7 @@ export const TRAJECTORY_GUIDANCE_TEXT: Record<PropTrajectoryMode, string> = {
   [PropTrajectoryMode.RETAINED_IN_HAND]:
     "Prop continuity lock: keep held tool/plush continuously gripped in the character's hand through the final frame (never set down and abandon mid-shot, preventing Frame-0 snap-back).",
   [PropTrajectoryMode.EXIT_FRAME_CLEAN]:
-    'Frame-exit lock: continuous irreversible linear trajectory past the frame border; once the prop or actor crosses out of frame, it stays 100% off-screen through 15.0s with no reversal or re-entry.',
+    'Frame-exit lock: continuous irreversible linear trajectory past the frame border; once the prop or actor crosses out of frame, it stays 100% off-screen through the closing frame with no reversal or re-entry.',
   [PropTrajectoryMode.ENTER_FROM_OFFSCREEN]:
     'Ballistic entry lock: Frame 0 starts clear with zero mid-air hovering object; object enters briskly from off-screen on a weighted downward 9.8 m/s2 trajectory and stays settled with no bounce-back.',
   [PropTrajectoryMode.HAND_PUPPETED_ARC]:
@@ -1085,7 +1085,7 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     title: "Threshold cat walk (low floor close-up out of Mama's doorway)",
     singleKeyframeRef: 'fh-cut10c-doorway-hall',
     actionPrompt:
-      'Locked low floor-level medium-close shot of oak doorway threshold and sunlit woven hallway runner—no people in frame—as a sleek tabby housecat pads at a natural feline gait across the sunlit floor strip from left to right and exits cleanly off-frame right; zero indoor leaves.',
+      'Locked low floor-level medium-close shot of oak doorway threshold and sunlit woven hallway runner—no people in frame—as a sleek calico housecat pads at a natural feline gait across the sunlit floor strip from left to right and exits cleanly off-frame right; zero indoor leaves.',
     spokenLine: null,
     speechMode: SpeechMode.NONE,
     voiceProfileId: '',
@@ -1097,12 +1097,12 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     characterLookRefs: [],
     propTrajectory: PropTrajectoryMode.EXIT_FRAME_CLEAN,
     frame0PlateRule:
-      'CLOSER FLOOR ACCENTUATION: Tight low-angle 50mm framing on oak door molding, baseboard, and woven hallway runner sun-patch (no awkward wide empty ceiling). Tabby cat starts at left threshold edge and walks completely off-frame right.',
+      'CLOSER FLOOR ACCENTUATION: Tight low-angle 50mm framing on oak door molding, baseboard, and woven hallway runner sun-patch (no awkward wide empty ceiling). Calico cat starts at left threshold edge and walks completely off-frame right.',
     exitOrEntryVector: 'cat_exits_frame_right_clean',
     depthStaging: {
       foreground: 'Shadowed oak doorstop and lower doorframe molding in close left foreground',
       midground:
-        "Sharp 50mm low-angle focus on warm sunlit hardwood threshold and woven hallway runner where the tabby cat's paws step",
+        "Sharp 50mm low-angle focus on warm sunlit hardwood threshold and woven hallway runner where the calico cat's paws step",
       background:
         'Softly receding hallway baseboard in clean indoor afternoon light; zero leaves or outdoor debris',
       lightingAndDof:
@@ -1115,7 +1115,7 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
         window: '00:00-00:02',
         phase: 'anticipation',
         instruction:
-          "Low sunlit doorway threshold; tabby housecat steps into frame from behind the left oak jamb, ears flicking once at Irene's voice.",
+          "Low sunlit doorway threshold; calico housecat steps into frame from behind the left oak jamb, ears flicking once at Irene's voice.",
       },
       {
         window: '00:02-00:09',
@@ -1136,7 +1136,7 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     cutawayTier: 'OPTIONAL_MOTIF',
     saySeeTrigger: "Irene's hallway call carrying toward the sisters' bedroom",
     bridgePurpose:
-      'Spatial hallway bridge following the tabby cat cleanly across the sunlit doorway threshold from left to off-frame right.',
+      'Spatial hallway bridge following the calico cat cleanly across the sunlit doorway threshold from left to off-frame right.',
     referenceHighlightRef: 'fh-hallway-4walls-01',
   },
   {
@@ -1215,7 +1215,7 @@ export const LEGACY_SCENE_01_17_CUTS: CutAnimationSpec[] = [
     characterLookRefs: ['look-esperanza-flores-01', 'look-lorene-flores-01'],
     propTrajectory: PropTrajectoryMode.RETAINED_IN_HAND,
     frame0PlateRule:
-      'Lorene stands inside sunlit bedroom holding the single goggled Aviator Snoopy plush at chest height; Snoopy stays cradled in her arms through Frame 15.',
+      'Lorene stands inside sunlit bedroom holding the single goggled Aviator Snoopy plush at chest height; Snoopy stays cradled in her arms through the closing frame.',
     exitOrEntryVector: '',
     depthStaging: {
       foreground:
@@ -1507,7 +1507,7 @@ prop_trajectory=PropTrajectoryMode.HAND_PUPPETED_ARC, # Cut 10D: Lorene puppet-f
   "Locked POV wide over sunlit desk out open casement window...") # Shows empty chair!
 CutAnimationSpec("10D", "Down the hall", "fh-cut10d-hallway-boombox", ...) # Empty + blowing leaves`,
     afterCode: `# Cut 07: 50mm medium_close from front sill forward (chair excluded, sketch weighted flat)
-# Cut 10C: 50mm low floor medium_close threshold tabby cat walk -> clean exit right
+# Cut 10C: 50mm low floor medium_close threshold calico cat walk -> clean exit right
 # Cut 10D: INDOOR_DEBRIS_PATTERN blocks indoor leaves + Lorene swoops Pilot Snoopy out doorway`,
   },
   {

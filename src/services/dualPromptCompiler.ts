@@ -36,6 +36,7 @@ import {
   stripHardcodedFrameBoilerplate,
 } from './blenderPrevizCompiler';
 import { buildMasterSheetViewSelectionClause } from './flowMasterSheetEngine';
+import { prettifySlugLabelIfNeeded } from './plateAutoMatcher';
 import { craftAiCore, Type } from '../craft/craftAiCore';
 import {
   buildPopulationLockClause,
@@ -52,7 +53,13 @@ import {
   sanitizeBlenderIdent,
   sanitizePyDocComment,
 } from '../utils/exportSafe';
-import { secondsToFrames24 } from '../utils/rationalTime';
+import {
+  secondsToFrames24,
+  toWholeCutSeconds,
+  toWholeTotalSeconds,
+} from '../utils/rationalTime';
+
+export { toWholeCutSeconds, toWholeTotalSeconds } from '../utils/rationalTime';
 
 export type DualFlowGenerationMode = 'OMNI_FLASH_15S_720P' | 'VEO_31_8S_EXTEND';
 
@@ -71,6 +78,7 @@ export interface DualCompileShotInput {
   customStyleNotes?: string;
   flowMode?: DualFlowGenerationMode;
   durationSec?: number;
+  totalDurationSec?: number | null;
   lensMm: string;
   shotScaleLabel: string;
   compositionLabel: string;
@@ -151,6 +159,88 @@ export function computeSixShotBatchRanges(totalShots: number): SixShotBatchRange
     batchIndex += 1;
   }
   return batches;
+}
+
+export interface CutMatchedShotTiming {
+  editorialDurationSec: number;
+  editorialFrames24: number;
+  leadInSec: 1;
+  leadOutSec: 1;
+  leadInFrames24: 24;
+  leadOutFrames24: 24;
+  coreStartSec: 1;
+  coreEndSec: number;
+  dailyTotalDurationSec: number;
+  dailyTotalFrames24: number;
+  inFrame24: 24;
+  outFrame24: number;
+  needsVeoExtend: boolean;
+  veoBaseDurationSec: number;
+  veoExtendDurationSec: number;
+}
+
+/**
+ * Formats seconds cleanly as whole integers for Flow prompts and headers (e.g. `1`, `5`, `7`, `8`).
+ */
+export function formatDurationSecCompact(sec: number): string {
+  if (!Number.isFinite(sec)) return '5';
+  if (Math.abs(sec - Math.round(sec)) < 1e-6) {
+    return String(Math.round(sec));
+  }
+  return String(Number(sec.toFixed(2)));
+}
+
+/**
+ * Computes whole-second cut-matched clip duration + 1s lead-in / 1s lead-out handles at 24.000 fps:
+ * - `editorialDurationSec = toWholeCutSeconds(rawEditorialDurationSec, 2, 13)`
+ * - `editorialFrames24 = editorialDurationSec * 24`
+ * - `dailyTotalDurationSec = editorialDurationSec + 2`
+ * - `dailyTotalFrames24 = (editorialDurationSec + 2) * 24`
+ * - `inFrame24 = 24` (`1s`), `outFrame24 = 24 + editorialFrames24` (`1s + cutSec`)
+ * - Credit-saving Veo Extend rule: `needsVeoExtend = dailyTotalDurationSec > 8`
+ */
+export function computeCutMatchedDurationTiming(
+  rawEditorialDurationSec: number,
+  rawTotalDurationSec?: number | null,
+): CutMatchedShotTiming {
+  const resolvedCutSec =
+    typeof rawTotalDurationSec === 'number' &&
+    Number.isFinite(rawTotalDurationSec) &&
+    rawTotalDurationSec > 0
+      ? toWholeTotalSeconds(rawTotalDurationSec, 4, 15) - 2
+      : rawEditorialDurationSec;
+  const editorialDurationSec = toWholeCutSeconds(resolvedCutSec, 2, 13);
+  const editorialFrames24 = editorialDurationSec * 24;
+  const leadInSec = 1 as const;
+  const leadOutSec = 1 as const;
+  const leadInFrames24 = 24 as const;
+  const leadOutFrames24 = 24 as const;
+  const coreEndSec = leadInSec + editorialDurationSec;
+  const dailyTotalDurationSec = editorialDurationSec + leadInSec + leadOutSec;
+  const dailyTotalFrames24 = editorialFrames24 + leadInFrames24 + leadOutFrames24;
+  const inFrame24 = leadInFrames24;
+  const outFrame24 = inFrame24 + editorialFrames24;
+  const needsVeoExtend = dailyTotalDurationSec > 8;
+  const veoBaseDurationSec = needsVeoExtend ? 8 : dailyTotalDurationSec;
+  const veoExtendDurationSec = needsVeoExtend ? dailyTotalDurationSec - 8 : 0;
+
+  return {
+    editorialDurationSec,
+    editorialFrames24,
+    leadInSec,
+    leadOutSec,
+    leadInFrames24,
+    leadOutFrames24,
+    coreStartSec: 1,
+    coreEndSec,
+    dailyTotalDurationSec,
+    dailyTotalFrames24,
+    inFrame24,
+    outFrame24,
+    needsVeoExtend,
+    veoBaseDurationSec,
+    veoExtendDurationSec,
+  };
 }
 
 /**
@@ -411,7 +501,7 @@ export function stripFlowForbiddenTokens(raw: string): {
   removedTitle: boolean;
   removed3d: boolean;
 } {
-  let out = raw.replace(/[{}\[\]`]/g, '');
+  let out = (raw ?? '').replace(/[{}\[\]`]/g, '');
   let removedTitle = false;
   let removed3d = false;
 
@@ -523,19 +613,209 @@ function resolveBubbleContributionForBlender(
 }
 
 const DANGLING_TRAILING_WORD_RE =
-  /^(?:with|in|on|at|to|for|of|by|from|into|onto|toward|towards|under|over|across|through|between|against|without|within|and|or|but|as|while|when|a|an|the|his|her|their|its|my|your|our)$/i;
+  /^(?:with|in|on|at|to|for|of|by|from|into|onto|toward|towards|under|over|across|through|between|against|without|within|beneath|beside|around|beyond|near|along|past|among|and|or|but|nor|as|while|when|where|that|which|who|whom|whose|a|an|the|his|her|their|its|my|your|our|this|these|those|zero|one|two|three|four|five|both|all|every|each|single|some|any|none|neither|either|several|sweeping|clean|pure|dry|gentle|subtle|faint|sharp|crisp|brief|warm|soft|tight|smooth)$/i;
+
+export function stripUiEllipses(text: string): string {
+  return text
+    .replace(/\u2026/g, '')
+    .replace(/(?<=[A-Za-z0-9])\.\.\.(?=\s*(?:[,)\];—]|$))/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function cleanCompleteSentenceClause(text: string, ensurePeriod = true): string {
+  let cleaned = stripUiEllipses(text)
+    .replace(/\s+([,.;!?])/g, '$1')
+    .replace(/\s*,\s*(?:zero|one|two|both|each|every|all|single)\s*\.?$/i, '')
+    .replace(/\s+\b(?:in|on|at|to|for|from|into|with)\s+(?:a|an|the)?\s*(?:sweeping|clean|pure|dry|warm|soft|quiet|steady)\s*\.?$/i, '')
+    .trim();
+  const hasBangOrQ = /[!?]$/.test(cleaned);
+  const words = cleaned.replace(/[.!?]+$/, '').trim().split(/\s+/).filter(Boolean);
+  while (
+    words.length > 3 &&
+    DANGLING_TRAILING_WORD_RE.test(words[words.length - 1]!.replace(/[^A-Za-z]/g, ''))
+  ) {
+    words.pop();
+  }
+  if (words.length === 0) return '';
+  cleaned = words.join(' ').replace(/[,;:\-]+$/, '').trim();
+  if (!ensurePeriod) return cleaned;
+  return hasBangOrQ ? `${cleaned}${/[!?]$/.test(text.trim()) ? text.trim().slice(-1) : '.'}` : `${cleaned}.`;
+}
 
 function trimSentenceToWords(text: string, maxWords: number): string {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length <= maxWords) return text.trim();
-  const sliced = words.slice(0, maxWords);
-  while (
-    sliced.length > 4 &&
-    DANGLING_TRAILING_WORD_RE.test(sliced[sliced.length - 1].replace(/[^A-Za-z]/g, ''))
-  ) {
-    sliced.pop();
+  const cleaned = cleanCompleteSentenceClause(text, false);
+  if (!cleaned) return '';
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) {
+    return /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
   }
-  return `${sliced.join(' ').replace(/[,;:\-]+$/, '')}.`;
+  const protectedCleaned = cleaned
+    .replace(/\b(?:[A-Za-z]\.){2,}/g, (m) => m.replace(/\./g, '__DOT__'))
+    .replace(/\b(Mr|Mrs|Ms|Dr|St|Jr|Sr)\.\s+/g, '$1__DOT__ ')
+    .replace(/\b([A-HJ-Z])\.\s+/g, '$1__DOT__ ')
+    .replace(/(\d)\.(\d)/g, '$1__DOT__$2');
+  const sentences =
+    protectedCleaned
+      .match(/[^.!?;]+[.!?;]?/g)
+      ?.map((s) => s.replace(/__DOT__/g, '.').trim())
+      .filter(Boolean) ?? [];
+  if (sentences.length > 1) {
+    const picked: string[] = [];
+    let running = 0;
+    for (const s of sentences) {
+      const wc = countWords(s);
+      if (picked.length > 0 && running + wc > maxWords) break;
+      picked.push(s);
+      running += wc;
+    }
+    if (picked.length > 0) {
+      return cleanCompleteSentenceClause(picked.join(' '), true);
+    }
+  }
+  return cleanCompleteSentenceClause(cleaned, true);
+}
+
+export interface TrajectoryContinuityResult {
+  settle: string;
+  core: string;
+  hold: string;
+  doorLockClause: string;
+  propLockClause: string;
+}
+
+const HELD_PROP_NOUN_REGEX =
+  /\b((?:goggled\s+)?aviator\s+[Ss]noopy(?:\s+plush)?|plush\s+(?:aviator\s+)?[Ss]noopy(?:\s+doll|\s+plush)?|aviator\s+goggles|vine\s+charcoal(?:\s+stick)?|charcoal\s+stick|charcoal\s+pencil|pencil|sketchpad|newsprint\s+pad|notepad|pharmacy\s+bag|rosary\s+purse|leather\s+suitcase|suitcase|wrench|dipstick|ceramic\s+mug|coffee\s+cup|folder|envelope|letter|ledger|clipboard|flashlight|camera|paintbrush|book)\b/i;
+
+export function applyTrajectoryDoorAndPropContinuity(params: {
+  settle: string;
+  core: string;
+  hold: string;
+  slugline: string;
+  title: string;
+  locationLabel?: string | null;
+  activePropLabel?: string | null;
+  eyelineLock?: string | null;
+  visibleHumanCount: number;
+  isHandOnlyInsert: boolean;
+  subjectTag?: string | null;
+}): TrajectoryContinuityResult {
+  let settle = cleanCompleteSentenceClause(params.settle, true);
+  let core = cleanCompleteSentenceClause(params.core, true);
+  let hold = cleanCompleteSentenceClause(params.hold, true);
+
+  const combined = `${settle} ${core} ${hold}`;
+  const exitEdge = /screen-left|left\s+frame\s+(?:edge|border)|exits?\s+(?:to\s+the\s+)?left/i.test(
+    `${combined} ${params.eyelineLock ?? ''}`,
+  )
+    ? 'left'
+    : 'right';
+  const enterEdge = /screen-right|right\s+frame\s+(?:edge|border)|from\s+(?:the\s+)?right/i.test(
+    `${combined} ${params.eyelineLock ?? ''}`,
+  )
+    ? 'right'
+    : 'left';
+
+  if (
+    /\b(?:enters?\s+(?:the\s+)?frame|steps?\s+into\s+frame|walks?\s+into\s+frame)\b/i.test(
+      settle,
+    ) &&
+    !/\b(?:frame\s+edge|frame\s+border|screen-left|screen-right|doorway|threshold|hallway)\b/i.test(
+      settle,
+    )
+  ) {
+    settle = `${settle.replace(/[.!?]+$/, '')} from the ${enterEdge} frame edge.`;
+  }
+
+  const holdEndsEmptyAfterExit =
+    /\b(?:empty|vacated|uninhabited|off-?screen|frame\s+holds?\s+still|hallway\s+holds?\s+still|room\s+holds?\s+still)\b/i.test(
+      hold,
+    ) &&
+    /\b(?:exits?|leaves?|steps?\s+out|walks?\s+out|trots?\s+(?:briskly\s+)?(?:down|out|away)|disappears?)\b/i.test(
+      `${core} ${hold}`,
+    );
+
+  if (holdEndsEmptyAfterExit) {
+    if (
+      !/\b(?:frame\s+edge|frame\s+border|past\s+the\s+(?:left|right)|without\s+pausing)\b/i.test(
+        core,
+      )
+    ) {
+      core = `${core.replace(/[.!?]+$/, '')}, walking completely out of frame past the ${exitEdge} frame edge without pausing, reversing, or re-entering.`;
+    }
+    if (
+      !/\b(?:100%\s+off-?screen|past\s+the\s+(?:left|right)\s+frame\s+border)\b/i.test(hold)
+    ) {
+      const locShort =
+        stripUiEllipses(params.locationLabel || 'space')
+          .replace(/\([^)]*\)/g, '')
+          .trim() || 'space';
+      hold = `${hold.replace(/[.!?]+$/, '')}; subject stays 100% off-screen past the ${exitEdge} frame border while the empty ${locShort} holds still.`;
+    }
+  }
+
+  const portalContext = `${combined} ${params.slugline} ${params.title}`;
+  const hasPortalMention = /\b(?:doorway|door|threshold|window|cabinet)\b/i.test(portalContext);
+  const hasExplicitPortalMotion =
+    /\b(?:opens|opening|opened|pushes?\s+open|pulls?\s+open|closes|closing|shuts?|shutting|slams?|slammed|unlatches?|unlatched|latches?|latched)\s+(?:the\s+|a\s+|its\s+|his\s+|her\s+|their\s+)?(?:[a-z]+\s+){0,2}(?:door|doorway|window|cabinet|hatch)\b|\b(?:to|will|slowly|gently|quietly|carefully)\s+(?:open|close)\s+(?:the|a|its|his|her|their)\s+(?:[a-z]+\s+){0,2}(?:door|doorway|window|cabinet|hatch)\b|\b(?:eases?|pushes?|pulls?)\s+(?:the\s+|a\s+)?(?:[a-z]+\s+){0,2}(?:door|window|cabinet)\s+open\b|\b(?:door|window|cabinet)\s+(?:swings?|opens?|closes?|shuts?)\b/i.test(
+      combined,
+    );
+  const doorLockClause =
+    hasPortalMention && !hasExplicitPortalMotion
+      ? 'DOOR & PROP LOCK: Every doorway, threshold, window, and cabinet in frame remains completely stationary at its initial angle across all frames with zero spontaneous swinging or drifting.'
+      : '';
+
+  let propLockClause = '';
+  const hasExplicitTransitivePropVerb =
+    /\b(?:holds?\s+(?:a|an|the|his|her|their|one|strictly|onto|out|up)\b|holding\s+(?:a|an|the|his|her|their|one|onto|out|up)\b|clutches?|clutching|banks?|banking|flies|flying|carries|carrying|sets?\s+down|places?\s+(?:a|an|the|his|her|their)\b|lifts?|reaches?\s+for|draws?\s+with|writes?\s+with|grips?|gripping|tucks?|hugs?|hugging)/i.test(
+      combined,
+    );
+  const directNamedProp = HELD_PROP_NOUN_REGEX.exec(combined)?.[1] ?? null;
+  if (params.visibleHumanCount >= 1 && (hasExplicitTransitivePropVerb || directNamedProp !== null)) {
+    const allowFallbackWatch =
+      /\bfreddie\b/i.test(params.subjectTag ?? '') || /\b(?:watch|wristwatch)\b/i.test(combined);
+    const safeFallbackProp =
+      hasExplicitTransitivePropVerb &&
+      params.activePropLabel &&
+      !/\bStudy\s+Sheet\b|Working-Forearm/i.test(params.activePropLabel) &&
+      (!/\bwristwatch\b/i.test(params.activePropLabel) || allowFallbackWatch)
+        ? params.activePropLabel
+        : null;
+    const matchedProp = directNamedProp ?? safeFallbackProp;
+    if (matchedProp) {
+      const rawMatchedProp = stripUiEllipses(matchedProp);
+      const prettyProp = /^Canonical\s+Prop\s+Sheet/i.test(rawMatchedProp)
+        ? prettifySlugLabelIfNeeded(rawMatchedProp).replace(/^[^—]+—\s*/, '').trim() ||
+          prettifySlugLabelIfNeeded(rawMatchedProp)
+        : rawMatchedProp;
+      const cleanProp = prettyProp.replace(/\([^)]*\)/g, '').trim();
+      if (cleanProp) {
+        const exitsToEmptyHold =
+          /\b(?:clearing\s+the\s+(?:corridor|room|frame)|empty|vacated|uninhabited|off-?screen|static\s+(?:hallway|room)\s+hold)\b/i.test(
+            hold,
+          );
+        if (
+          !exitsToEmptyHold &&
+          !/\b(?:resting|rests|lowered|against|table|desk|pad|lap|chest|side|poised|held|still|shoulder|waist)\b/i.test(
+            hold,
+          )
+        ) {
+          hold = `${hold.replace(/[.!?]+$/, '')}; the ${cleanProp} settles cleanly at its final resting position in frame.`;
+        }
+        propLockClause = params.isHandOnlyInsert
+          ? `PROP CONTINUITY LOCK: Onscreen hands handle strictly ONE ${cleanProp} continuously from Lead-In through Lead-Out with zero duplicate props or snap-back.`
+          : `PROP CONTINUITY LOCK: ${params.subjectTag || 'Subject'} holds strictly ONE ${cleanProp} continuously from Lead-In through Lead-Out with zero duplicate props or snap-back.`;
+      }
+    }
+  }
+
+  return {
+    settle,
+    core,
+    hold,
+    doorLockClause,
+    propLockClause,
+  };
 }
 
 /**
@@ -584,6 +864,7 @@ export function buildBaselineBubblesForShot(input: {
   pacingMode?: string;
   lensMm: string;
   speechMode: DualSpeechMode | string;
+  deliveryType?: DialogueDeliveryType;
   closedMouthOnVoiceover: boolean;
   isChairFreePov?: boolean;
   painterlyNonGibberishPrintLock?: boolean;
@@ -638,7 +919,13 @@ export function buildBaselineBubblesForShot(input: {
     pushBubble(findCatalogBubble('beat_establishing_geography'));
   } else if (input.lensMm === '85mm') {
     pushBubble(findCatalogBubble('beat_tactile_say_dog_see_dog'));
-  } else if (input.closedMouthOnVoiceover || input.speechMode === 'none') {
+  } else if (
+    !input.isChairFreePov &&
+    Boolean(input.characterHandle) &&
+    !/^@Flores_Cat/i.test(input.characterHandle ?? '') &&
+    (input.closedMouthOnVoiceover || input.speechMode === 'none') &&
+    input.deliveryType !== 'vocal_nonverbal'
+  ) {
     pushBubble(findCatalogBubble('beat_listener_reaction_ma'));
   }
 
@@ -698,9 +985,16 @@ export function buildBaselineBubblesForShot(input: {
   }
 
   // 8. Audio / Lip State
-  if (input.closedMouthOnVoiceover || input.speechMode === 'offscreen_voiceover') {
+  if (input.deliveryType === 'vocal_nonverbal') {
+    pushBubble(findCatalogBubble('audio_vocal_nonverbal'));
+  } else if (
+    input.closedMouthOnVoiceover ||
+    input.speechMode === 'offscreen_voiceover' ||
+    input.deliveryType === 'voiceover_vo' ||
+    input.deliveryType === 'offscreen_os'
+  ) {
     pushBubble(findCatalogBubble('audio_vo_closed_lip_repose'));
-  } else if (input.speechMode === 'onscreen_lip_sync') {
+  } else if (input.speechMode === 'onscreen_lip_sync' || input.deliveryType === 'onscreen') {
     pushBubble(findCatalogBubble('audio_onscreen_quote_free'));
   } else {
     pushBubble(findCatalogBubble('audio_silent_foley_only'));
@@ -764,10 +1058,27 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   resolvedBubbles: PromptBubble[];
 } {
   const flowMode: DualFlowGenerationMode = rawInput.flowMode ?? 'OMNI_FLASH_15S_720P';
-  const durationLabel = flowMode === 'VEO_31_8S_EXTEND' ? '8.0s' : '15.0s';
+  const timing = computeCutMatchedDurationTiming(
+    rawInput.durationSec ?? 5,
+    rawInput.totalDurationSec,
+  );
+  const tEditStr = formatDurationSecCompact(timing.editorialDurationSec);
+  const tGenStr = formatDurationSecCompact(timing.dailyTotalDurationSec);
+  const coreEndStr = formatDurationSecCompact(timing.coreEndSec);
+  const isVeoSplitBase = flowMode === 'VEO_31_8S_EXTEND' && timing.needsVeoExtend;
+  const durationLabel = isVeoSplitBase ? '8s' : `${tGenStr}s`;
   const spokenWordCap = flowMode === 'VEO_31_8S_EXTEND' ? 14 : 30;
   const eraYear = extractEraYear(rawInput.era);
   const voFlowMode: VoiceoverFlowMode = rawInput.voFlowMode ?? 'nle_track';
+  const prePrimaryLine = rawInput.dialogueLines?.[0];
+  const preDeliveryType: DialogueDeliveryType =
+    rawInput.deliveryType ??
+    prePrimaryLine?.deliveryType ??
+    (rawInput.closedMouthOnVoiceover || rawInput.speechMode === 'offscreen_voiceover'
+      ? 'voiceover_vo'
+      : rawInput.speechMode === 'onscreen_lip_sync' && rawInput.spokenDialogue?.trim()
+        ? 'onscreen'
+        : 'silent');
 
   const resolvedBubbles = buildBaselineBubblesForShot({
     sceneNumber: rawInput.sceneNumber,
@@ -778,6 +1089,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     pacingMode: rawInput.pacingMode,
     lensMm: rawInput.lensMm,
     speechMode: rawInput.speechMode,
+    deliveryType: preDeliveryType,
     closedMouthOnVoiceover: rawInput.closedMouthOnVoiceover,
     isChairFreePov: rawInput.isChairFreePov,
     painterlyNonGibberishPrintLock: rawInput.painterlyNonGibberishPrintLock,
@@ -1085,15 +1397,15 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       (b.isCustomOther && !primaryTakenIds.has(b.id)),
   );
 
-  // 1. CAMERA slot
-  const scaleShort = rawInput.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+  // 1. CAMERA slot (exempt from negative-token rewriting & blind slicing so zero-drift locks output verbatim)
+  const scaleShort = stripUiEllipses(rawInput.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim());
   const eyelineText = rawInput.eyelineLock ? ` ${rawInput.eyelineLock}` : '';
   const camBase = camBubble
-    ? cleanFlexibleText(camBubble.promptClause)
-    : 'on a locked 2D multiplane animation stand with level horizon and fixed focal length';
-  const cameraLine = `CAMERA: Locked ${rawInput.lensMm} ${scaleShort} (${rawInput.compositionLabel}${eyelineText}) ${camBase}.`;
+    ? cleanCompleteSentenceClause(cleanFlexibleText(camBubble.promptClause, false), false)
+    : 'on a locked 2D multiplane animation stand with level horizon and fixed prime focal length, zero 3D parallax, zero zoom, zero pan, zero tilt, zero rack focus, and zero pixel drift';
+  const cameraLine = `CAMERA: Locked ${rawInput.lensMm} ${scaleShort} (${stripUiEllipses(rawInput.compositionLabel)}${eyelineText}) ${camBase}.`;
 
-  // 2. INGREDIENTS slot (with explicit gender/age prefix on every human @Handle)
+  // 2. INGREDIENTS slot (with explicit gender/age prefix on every human @Handle and zero ellipsis leaks)
   const charHandle = effectiveCharacterHandle;
   const charProfile = charHandle
     ? resolveCharacterGenderAgeProfile({
@@ -1105,7 +1417,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
   const charGenderPrefix =
     charProfile && !charProfile.isPet ? `${charProfile.genderAgeTag} ` : '';
   const charBrief = rawInput.characterVisualDescriptor
-    ? trimSentenceToWords(cleanFlexibleText(rawInput.characterVisualDescriptor), 9)
+    ? trimSentenceToWords(cleanFlexibleText(rawInput.characterVisualDescriptor), 18)
     : '';
   const roomHandle =
     activeHandles.find((h) => h !== charHandle) ?? activeHandles[0] ?? '@Scene_Plate_01';
@@ -1127,8 +1439,10 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
             ? ` Stage${ensembleSuffix}.`
             : '';
       const masterFiles = keptMasterSlots.map((s) => s.masterFilename).join(', ');
-      const bodyOnly = masterClause.replace(/^Attach Image Plates \([^)]*\):\s*/i, '');
-      return `INGREDIENTS: Attach Image Plates (${masterFiles}): ${cleanFlexibleText(`${bodyOnly}${briefTail}`)}`;
+      const bodyOnly = stripUiEllipses(masterClause.replace(/^Attach Image Plates \([^)]*\):\s*/i, ''));
+      return stripUiEllipses(
+        `INGREDIENTS: Attach Image Plates (${masterFiles}): ${cleanFlexibleText(`${bodyOnly}${briefTail}`, false)}`,
+      );
     }
     const plateList = (activeHandles.length > 0 ? activeHandles : [roomHandle])
       .map((h) => handleToImagePlateFilename(h, 'png'))
@@ -1147,22 +1461,25 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     } else {
       ingBody = `Architectural environment plate ${roomHandle} in clear natural light${ensembleSuffix}.`;
     }
-    return `INGREDIENTS: Attach Image Plates (${plateList}): ${cleanFlexibleText(ingBody)}`;
+    return stripUiEllipses(
+      `INGREDIENTS: Attach Image Plates (${plateList}): ${cleanFlexibleText(ingBody, false)}`,
+    );
   };
   const ingredientsLine = buildIngLine(true);
 
-  // 3. ACTION slot (single continuous 1.0x real-time arc + Explicit Gender/Age & Hand Tags + Rule A)
+  // 3. ACTION slot (single continuous 1.0x real-time arc + Explicit Gender/Age & Hand Tags + Rule A + vocal_nonverbal)
   const isSilentOrVo =
-    effectiveDelivery === 'silent' ||
-    effectiveDelivery === 'voiceover_vo' ||
-    effectiveDelivery === 'offscreen_os' ||
-    rawInput.closedMouthOnVoiceover ||
-    rawInput.speechMode === 'offscreen_voiceover' ||
-    rawInput.speechMode === 'none';
+    effectiveDelivery !== 'vocal_nonverbal' &&
+    (effectiveDelivery === 'silent' ||
+      effectiveDelivery === 'voiceover_vo' ||
+      effectiveDelivery === 'offscreen_os' ||
+      rawInput.closedMouthOnVoiceover ||
+      rawInput.speechMode === 'offscreen_voiceover' ||
+      rawInput.speechMode === 'none');
 
-  let rawSettle = rawInput.settleBeat0to2s;
-  let rawCore = rawInput.coreActionBeat2to13s;
-  let rawHold = rawInput.landingHold13to15s;
+  let rawSettle = rawInput.settleBeat0to2s ?? 'Quiet pre-action settle holding the Frame 0 pose.';
+  let rawCore = rawInput.coreActionBeat2to13s ?? 'Natural 1.0x real-time beat inside the locked frame.';
+  let rawHold = rawInput.landingHold13to15s ?? 'Clean resting hold at the final frame.';
 
   if (population.visibleHumanCount === 0) {
     // Rule A: Strip any accidental "visible character", "lips", or "mouths" wording from 0-person action beats
@@ -1183,9 +1500,35 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     );
   }
 
-  let settleCleaned = trimSentenceToWords(cleanFlexibleText(rawSettle), 18);
-  let coreCleaned = trimSentenceToWords(cleanFlexibleText(rawCore), 28);
-  let holdCleaned = trimSentenceToWords(cleanFlexibleText(rawHold), 14);
+  let settleCleaned = cleanCompleteSentenceClause(cleanFlexibleText(rawSettle), true);
+  let coreCleaned = cleanCompleteSentenceClause(cleanFlexibleText(rawCore), true);
+  let holdCleaned = cleanCompleteSentenceClause(cleanFlexibleText(rawHold), true);
+
+  const primaryPropLabel =
+    rawInput.sceneLabels?.[1] ?? (propHandle ? handleTokenToPlainDescription(propHandle) : null);
+  const primarySubjectTag =
+    population.visibleHumans[0] && !population.visibleHumans[0].profile.isPet
+      ? `${population.visibleHumans[0].profile.genderAgeTag} ${population.visibleHumans[0].displayName}`
+      : charProfile && !charProfile.isPet
+        ? `${charProfile.genderAgeTag} ${(rawInput.characterLabel ?? 'character').split('—')[0].trim()}`
+        : null;
+
+  const trajectoryContinuity = applyTrajectoryDoorAndPropContinuity({
+    settle: settleCleaned,
+    core: coreCleaned,
+    hold: holdCleaned,
+    slugline: rawInput.slugline,
+    title: rawInput.title,
+    locationLabel: rawInput.locationName ?? rawInput.sceneLabels?.[0] ?? null,
+    activePropLabel: primaryPropLabel,
+    eyelineLock: rawInput.eyelineLock,
+    visibleHumanCount: population.visibleHumanCount,
+    isHandOnlyInsert: population.isHandOnlyInsert,
+    subjectTag: primarySubjectTag,
+  });
+  settleCleaned = trajectoryContinuity.settle;
+  coreCleaned = trajectoryContinuity.core;
+  holdCleaned = trajectoryContinuity.hold;
 
   // Prefix character names & disembodied hand inserts with explicit gender/age/hand anatomy tags
   if (population.isHandOnlyInsert && population.handOwner) {
@@ -1224,10 +1567,15 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     }
   }
 
-  // Rule A: Closed-lips repose ONLY on populated face/body shots (NEVER on 0-person or hand-only inserts)
+  // Rule A: Closed-lips repose ONLY on populated face/body silent/VO shots (NEVER on 0-person, hand-only inserts, or vocal_nonverbal!)
   const coreAlreadyUnpopulated = /\bcompletely\s+(?:unpopulated|free\s+of\s+human)/i.test(
     coreCleaned,
   );
+  const vocalSpeakerLabel =
+    primarySubjectTag ??
+    sanitizeQuoteFreeDialogue(
+      primaryLine?.speaker || rawInput.speakerDisplayName || 'character',
+    ).cleaned;
   const closedMouthActionNote =
     population.visibleHumanCount === 0
       ? coreAlreadyUnpopulated
@@ -1237,31 +1585,33 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
           : ' Completely unpopulated frame with zero human presence onscreen.'
       : population.isHandOnlyInsert
         ? ''
-        : isSilentOrVo
-          ? ' Visible character keeps lips comfortably closed in silent repose.'
-          : '';
+        : effectiveDelivery === 'vocal_nonverbal'
+          ? ` ${vocalSpeakerLabel} animates mouth naturally while making the playful vocal sound, then settles into quiet composure when finished.`
+          : isSilentOrVo
+            ? ' Visible character keeps lips comfortably closed in silent repose.'
+            : '';
 
   const rhythmClause = rhythmBubble
-    ? ` ${trimSentenceToWords(cleanFlexibleText(rhythmBubble.promptClause), 10)}`
+    ? ` ${cleanCompleteSentenceClause(cleanFlexibleText(rhythmBubble.promptClause), true)}`
     : '';
-  const actionHeader =
-    flowMode === 'VEO_31_8S_EXTEND' ? 'ACTION (8s REAL-TIME 1.0x):' : 'ACTION (15s REAL-TIME 1.0x):';
-  const midWindow = flowMode === 'VEO_31_8S_EXTEND' ? '2.0s to 8.0s' : '2.0s to 13.0s';
-  const endClause =
-    flowMode === 'VEO_31_8S_EXTEND' ? '' : ` From 13.0s to 15.0s: ${holdCleaned}`;
-  const actionLine = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${settleCleaned} From ${midWindow}: ${coreCleaned}${closedMouthActionNote}${endClause}${rhythmClause}`;
+  const actionHeader = isVeoSplitBase
+    ? `ACTION (8s BASE OF ${tGenStr}s REAL-TIME 1.0x):`
+    : `ACTION (${tGenStr}s REAL-TIME 1.0x):`;
+  const actionLine = isVeoSplitBase
+    ? `${actionHeader} Continuous 8-second base take of ${tGenStr}-second cut-matched clip at natural 1.0x real-time motion speed (${tEditStr}s cut + 2s handles) and steady unbroken cadence. From 0s to 1s (Lead-In Handle): Quiet 1s pre-action settle holding the starting pose from Frame 0 — ${settleCleaned} From 1s to 8s (Core Cut Action Part 1): ${coreCleaned}${closedMouthActionNote}${rhythmClause}`
+    : `${actionHeader} Continuous ${tGenStr}-second take at natural 1.0x real-time motion speed (${tEditStr}s cut + 2s handles) and steady unbroken cadence. From 0s to 1s (Lead-In Handle): Quiet 1s pre-action settle holding the starting pose from Frame 0 — ${settleCleaned} From 1s to ${coreEndStr}s (Core Cut Action — ${tEditStr}s): ${coreCleaned}${closedMouthActionNote} From ${coreEndStr}s to ${tGenStr}s (Lead-Out Handle): Clean 1s resting hold at the end pose — ${holdCleaned}${rhythmClause}`;
 
-  // 4. STYLE & CONTINUITY LOCK slot (includes Rule C POPULATION LOCK + Rule D Turnaround Anti-Cloning Guard)
+  // 4. STYLE & CONTINUITY LOCK slot (complete untruncated clauses + Rule C POPULATION LOCK + Rule D Turnaround Guard + Door/Prop Locks)
   const styleCore = styleBubble
-    ? trimSentenceToWords(cleanFlexibleText(resolveBubbleContributionForFlow(styleBubble)), 16)
-    : '1980s hand-drawn 2D cel animation over poster-color gouache backgrounds';
+    ? cleanCompleteSentenceClause(cleanFlexibleText(resolveBubbleContributionForFlow(styleBubble)), true)
+    : '1980s hand-drawn 2D cel animation over poster-color gouache backgrounds.';
   const filmClause =
     filmBubbles.length > 0
-      ? trimSentenceToWords(cleanFlexibleText(filmBubbles[0].promptClause), 14)
+      ? cleanCompleteSentenceClause(cleanFlexibleText(filmBubbles[0].promptClause), true)
       : '';
   const locClause = locLightBubble
-    ? trimSentenceToWords(cleanFlexibleText(locLightBubble.promptClause), 12)
-    : `${eraYear} period practical daylight`;
+    ? cleanCompleteSentenceClause(cleanFlexibleText(locLightBubble.promptClause), true)
+    : `${eraYear} period practical daylight.`;
   const hasFreddieVisiblyInShot =
     Boolean(rawInput.hasFreddieInShot) &&
     population.visibleHumans.some((h) =>
@@ -1282,7 +1632,7 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     population.visibleHumanCount === 0
       ? ''
       : activeCharLookBubble
-        ? trimSentenceToWords(cleanFlexibleText(activeCharLookBubble.promptClause), 12)
+        ? cleanCompleteSentenceClause(cleanFlexibleText(activeCharLookBubble.promptClause), true)
         : hasFreddieVisiblyInShot
           ? rawInput.freddieWatchAllowed
             ? '17-year-old teenage male boy Freddie wears his scratched 10th-birthday stainless wristwatch on his left wrist.'
@@ -1293,60 +1643,116 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
       ? 'Paper, folders, and signs stay painterly and blank.'
       : '';
   const customNotesClause = rawInput.customStyleNotes?.trim()
-    ? trimSentenceToWords(cleanFlexibleText(rawInput.customStyleNotes), 10)
+    ? cleanCompleteSentenceClause(cleanFlexibleText(rawInput.customStyleNotes), true)
     : '';
+  const activeStoryBeatBubbles =
+    population.visibleHumanCount === 0
+      ? storyBeatBubbles.filter((b) => b.id !== 'beat_listener_reaction_ma')
+      : storyBeatBubbles;
   const storyBeatClause =
-    storyBeatBubbles.length > 0
-      ? trimSentenceToWords(
-          cleanFlexibleText(resolveBubbleContributionForFlow(storyBeatBubbles[0])),
-          12,
+    activeStoryBeatBubbles.length > 0
+      ? cleanCompleteSentenceClause(
+          cleanFlexibleText(resolveBubbleContributionForFlow(activeStoryBeatBubbles[0])),
+          true,
         )
       : '';
   const wildcardClause =
     wildcardFlexible.length > 0
-      ? trimSentenceToWords(
+      ? cleanCompleteSentenceClause(
           cleanFlexibleText(
             wildcardFlexible.map((w) => resolveBubbleContributionForFlow(w)).join(' '),
           ),
-          12,
+          true,
         )
       : '';
-  // Honor lock_exact_prompt verbatim (with code-bracket safety only)
+  // Honor lock_exact_prompt verbatim (with code-bracket & ellipsis safety only)
   const lockedExactParts = lockedBubbles.map((lb) =>
-    lb.promptClause.replace(/[{}\[\]`]/g, '').trim(),
+    stripUiEllipses(lb.promptClause.replace(/[{}\[\]`]/g, '').trim()),
   );
 
-  // Rule C & Rule D clauses are ALWAYS preserved verbatim (never passed through negative rewriter or compaction!)
+  // Rule C, Rule D, and Door/Prop Continuity clauses are ALWAYS preserved verbatim (never passed through negative rewriter or compaction!)
   const populationLockClause = buildPopulationLockClause(population);
   const turnaroundGuardClause = buildTurnaroundAntiCloningClause(
     population.attachedHumanTurnaroundHandles,
   );
 
+  const zeroPersonSafeClause = (clause: string): string =>
+    population.visibleHumanCount === 0
+      ? stripZeroPersonLipAndVisibleCharPhrases(clause)
+      : clause;
+
   const styleParts = [
-    styleCore,
-    filmClause,
-    storyBeatClause,
-    locClause,
-    charStateClause,
-    printStateClause,
-    customNotesClause,
-    wildcardClause,
-    ...lockedExactParts,
+    zeroPersonSafeClause(styleCore),
+    zeroPersonSafeClause(filmClause),
+    zeroPersonSafeClause(storyBeatClause),
+    zeroPersonSafeClause(locClause),
+    zeroPersonSafeClause(charStateClause),
+    zeroPersonSafeClause(printStateClause),
+    zeroPersonSafeClause(customNotesClause),
+    zeroPersonSafeClause(wildcardClause),
+    ...lockedExactParts.map((lp) => zeroPersonSafeClause(lp)),
+    trajectoryContinuity.doorLockClause,
+    trajectoryContinuity.propLockClause,
     populationLockClause,
     turnaroundGuardClause,
   ]
-    .map((p) => p.trim())
+    .map((p) => stripUiEllipses(p.trim()))
     .filter(Boolean);
 
   const styleLine = `STYLE & CONTINUITY LOCK: ${styleParts.join(' ')}`;
 
-  // 5. AUDIO slot (4 distinct delivery states + Rule A zero-person hygiene + explicit gender/age onscreen speaker tag)
+  // 5. AUDIO slot (5 distinct delivery states + Rule A zero-person hygiene + explicit gender/age onscreen speaker tag)
   let audioLine: string;
   let spokenWordCount = 0;
   let needsMultiClipSplit = false;
   let splitSegments: string[] = [];
 
-  if (
+  if (effectiveDelivery === 'vocal_nonverbal') {
+    const { cleaned: rawVocalCleaned, hadQuotes: vocalHadQuotes } =
+      sanitizeQuoteFreeDialogue(rawSpokenCandidate);
+    if (vocalHadQuotes) {
+      registerFix(
+        'QUOTES_IN_DIALOGUE',
+        'Removed quotation marks and contractions from vocal sound description to prevent burned-in Flow subtitles.',
+      );
+    }
+    const cleanVocalSound = cleanFlexibleText(rawVocalCleaned, false);
+    const speaker = sanitizeQuoteFreeDialogue(
+      primaryLine?.speaker || rawInput.speakerDisplayName || 'Character',
+    ).cleaned;
+    const candidateHandle =
+      primaryLine?.speakerHandle ??
+      rawInput.speakerHandle ??
+      effectiveCharacterHandle;
+    const speakerProfile = resolveCharacterGenderAgeProfile({
+      handle: candidateHandle,
+      name: speaker,
+      characterKey:
+        candidateHandle === effectiveCharacterHandle ? rawInput.characterKey : undefined,
+    });
+    const speakerGenderPrefix = !speakerProfile.isPet
+      ? `${speakerProfile.audioSafeGenderAgeTag} `
+      : '';
+    const speakerWithHandle =
+      candidateHandle && activeHandles.includes(candidateHandle)
+        ? `${speakerGenderPrefix}${candidateHandle} ${speaker}`
+        : `${speakerGenderPrefix}${speaker}`;
+    const rawVocalDesc = sanitizeQuoteFreeDialogue(
+      primaryLine?.parenthetical || rawInput.dialogueTone || 'playful vocal sound',
+    )
+      .cleaned.replace(/^[(\s]+|[)\s]+$/g, '')
+      .trim();
+    const descPhrase = rawVocalDesc
+      ? `${/^[aeiou]/i.test(rawVocalDesc) ? 'an' : 'a'} ${rawVocalDesc}`
+      : 'a vocal sound';
+    const soundTail = cleanVocalSound ? ` ${cleanVocalSound}` : '';
+    if (population.visibleHumanCount === 0) {
+      audioLine =
+        'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
+    } else {
+      audioLine = `AUDIO: Clean dry solo human voice of ${speakerWithHandle} making ${descPhrase}${soundTail} synced naturally to their mouth, settling into quiet silence when finished. Zero synthetic sound effects, zero other voices, and no background music.`;
+    }
+  } else if (
     (effectiveDelivery === 'onscreen' || effectiveDelivery === 'offscreen_os') &&
     rawSpokenCandidate.trim()
   ) {
@@ -1479,41 +1885,12 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
           ? 'AUDIO: Pure silent video output only on a hand-insert close-up with zero faces onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
           : 'AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
   }
-  audioLine = audioLine.replace(/["'“”‘’{}\[\]`]/g, '');
+  audioLine = audioLine.replace(/["'“”‘’{}\[\]`\u2026]/g, '');
 
-  // Assemble and verify concise word-count budget (NEVER dropping POPULATION LOCK or Rule D turnaround guard!)
-  let lines = [cameraLine, ingredientsLine, actionLine, styleLine, audioLine];
+  // Assemble full untruncated 5-slot prompt (never mid-sentence slice CAMERA, ACTION, STAGING, POPULATION LOCK, DOOR & PROP LOCK, or AUDIO)
+  const lines = [cameraLine, ingredientsLine, actionLine, styleLine, audioLine];
   let compiledFlowPrompt = lines.join('\n');
   let flowWordCount = countWords(compiledFlowPrompt);
-
-  if (flowWordCount > 210 && lockedExactParts.length === 0) {
-    const ensurePeriod = (s: string) =>
-      s.trim() ? (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`) : '';
-    const compactStyleParts = [
-      ensurePeriod(trimSentenceToWords(styleCore, 12)),
-      filmClause ? ensurePeriod(trimSentenceToWords(filmClause, 10)) : '',
-      charStateClause ? ensurePeriod(trimSentenceToWords(charStateClause, 12)) : '',
-      ensurePeriod(printStateClause),
-      ensurePeriod(customNotesClause),
-      ensurePeriod(wildcardClause),
-      populationLockClause,
-      turnaroundGuardClause,
-    ].filter(Boolean);
-    const compactAction = `${actionHeader} Continuous ${durationLabel} take at 1.0x real-time speed. From 0.0s to 2.0s: ${trimSentenceToWords(settleCleaned, 14)} From ${midWindow}: ${trimSentenceToWords(coreCleaned, 22)}${closedMouthActionNote}`;
-    lines = [
-      trimSentenceToWords(cameraLine, 22),
-      countWords(ingredientsLine) > 26 ? buildIngLine(false) : ingredientsLine,
-      compactAction,
-      `STYLE & CONTINUITY LOCK: ${compactStyleParts.join(' ')}`,
-      audioLine,
-    ];
-    compiledFlowPrompt = lines.join('\n');
-    flowWordCount = countWords(compiledFlowPrompt);
-  } else if (flowWordCount > 225 && countWords(ingredientsLine) > 30) {
-    lines[1] = buildIngLine(false);
-    compiledFlowPrompt = lines.join('\n');
-    flowWordCount = countWords(compiledFlowPrompt);
-  }
 
   if (flowWordCount < 75) {
     const padAnchor = `Architectural walls, natural ${eraYear} lighting temperature, grounded gravity physics, and steady single-frame eyeline remain locked cleanly across every frame of this take.`;
@@ -1522,12 +1899,12 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     flowWordCount = countWords(compiledFlowPrompt);
   }
 
-  if (flowWordCount < 70 || flowWordCount > 245) {
+  if (flowWordCount < 70 || flowWordCount > 360) {
     issues.push({
       code: 'WORD_COUNT_OUT_OF_BAND',
       severity: 'warning',
       target: 'flow',
-      message: `Flow prompt is ${flowWordCount} words (recommended sweet spot: 75-225 words including Population Lock).`,
+      message: `Flow prompt is ${flowWordCount} words (recommended range: 75-340 words including Cut-Matched Handles & Continuity Locks).`,
     });
   }
 
@@ -1544,20 +1921,24 @@ export function compileFlowShotPrompt(rawInput: DualCompileShotInput): {
     issues,
   };
 
-  // Pure plain-English direction & dialogue for the Inspector editable prompt box (zero filenames, zero @Handles)
-  const plainStagingBody = rawInput.stagingGuide
-    ? `${rawInput.stagingGuide.locationOrCabinLine}. ${rawInput.stagingGuide.charactersAndPropsLine}${ensembleSuffix}.`
-    : stripPlateFilenamesAndHandlesFromProse(
-        ingredientsLine.replace(/^INGREDIENTS:\s*/i, ''),
-      );
-  const plainDirectionPrompt = stripPlateFilenamesAndHandlesFromProse(
-    [
-      lines[0],
-      `STAGING: ${plainStagingBody}`,
-      lines[2],
-      lines[3],
-      lines[4],
-    ].join('\n'),
+  // Pure plain-English direction & dialogue for the Inspector editable prompt box (zero filenames, zero @Handles, zero UI ellipses)
+  const plainStagingBody = stripUiEllipses(
+    rawInput.stagingGuide
+      ? `${rawInput.stagingGuide.locationOrCabinLine}. ${rawInput.stagingGuide.charactersAndPropsLine}${ensembleSuffix}.`
+      : stripPlateFilenamesAndHandlesFromProse(
+          ingredientsLine.replace(/^INGREDIENTS:\s*/i, ''),
+        ),
+  );
+  const plainDirectionPrompt = stripUiEllipses(
+    stripPlateFilenamesAndHandlesFromProse(
+      [
+        lines[0],
+        `STAGING: ${plainStagingBody}`,
+        lines[2],
+        lines[3],
+        lines[4],
+      ].join('\n'),
+    ),
   );
 
   return {
@@ -1875,7 +2256,7 @@ export function compileBlenderHiggsfieldScenePrompts(
       rigMode:
         s.bubbles?.find((b) => b.blenderCameraRig)?.blenderCameraRig ?? 'tripod_locked',
       eyelineLock: s.eyelineLock,
-      editorialDurationSec: s.durationSec ?? 4.5,
+      editorialDurationSec: toWholeCutSeconds(s.durationSec ?? 5, 2, 13),
       isChairFreePov: s.isChairFreePov,
       characterHandle: s.characterHandle,
       trackRole: s.trackRole,
@@ -2158,7 +2539,7 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
       rigMode: s.bubbles?.some((b) => b.blenderCameraRig === 'handheld_phone_track')
         ? 'handheld_phone_track'
         : 'tripod_locked',
-      editorialDurationSec: s.editorialDurationSec || 4.5,
+      editorialDurationSec: toWholeCutSeconds(s.editorialDurationSec || 5, 2, 13),
       characterHandle: (s.characterIngredient?.handle as `@${string}` | undefined) ?? null,
     })),
   );
@@ -2199,7 +2580,7 @@ export function buildSceneBlenderBlockoutPyScript(pkg: {
     const endF =
       s.sceneTimelineEndFrame24 ??
       fallbackA?.sceneTimelineEndFrame24 ??
-      startF + secondsToFrames24(s.editorialDurationSec || 4.5, 24) - 1;
+      startF + secondsToFrames24(toWholeCutSeconds(s.editorialDurationSec || 5, 2, 13), 24) - 1;
     const camId = s.blenderCamId ?? fallbackA?.camId ?? 'CAM_A';
     const isHandheld = s.bubbles?.some((b) => b.blenderCameraRig === 'handheld_phone_track');
     const rigKind = isHandheld ? 'HANDHELD_PHONE' : 'TRIPOD_LOCKED';

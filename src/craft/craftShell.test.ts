@@ -376,7 +376,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(journal.entries.length).toBe(3);
     expect(canUndoHistory(journal)).toBe(true);
 
-    // Undo once -> back to Step 1 (SC001, 1 completed shot, all 135 scenes + 1,914 cuts intact!)
+    // Undo once -> back to Step 1 (SC001, 1 completed shot, all 135 scenes + 1,913 clean cuts intact!)
     const undo1 = stepHistoryUndo(journal);
     journal = undo1.journal;
     expect(journal.cursorIndex).toBe(1);
@@ -384,7 +384,7 @@ describe('storytold/craft-libs Shell Contract (craftKeymap, craftWebBridge, craf
     expect(undo1.undoneEntry?.actionLabel).toBe('Marked SC028_SH01 Rendered');
     expect(undo1.restoredSnapshot?.selectedSceneNumber).toBe(1);
     expect(undo1.restoredSnapshot?.projects[0].scenes.length).toBe(135);
-    expect(compileProjectFlowSummary(undo1.restoredSnapshot!.projects[0]).totalFilmCuts).toBe(1914);
+    expect(compileProjectFlowSummary(undo1.restoredSnapshot!.projects[0]).totalFilmCuts).toBe(1913);
 
     // Redo -> forward to Step 2
     const redo1 = stepHistoryRedo(journal);

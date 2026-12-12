@@ -46,6 +46,13 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(hasV2).toBe(true);
     expect(hasVo).toBe(true);
 
+    // Confirm dynamic cut-matched +1.0s lead-in / +1.0s lead-out (24f head / 24f tail) handles on every event
+    for (const ev of model.events) {
+      expect(ev.inFrame).toBe(24);
+      expect(ev.outFrame).toBe(24 + ev.durationFrames);
+      expect(ev.dailyTotalFrames).toBe(ev.durationFrames + 48);
+    }
+
     // 1. Adobe Premiere Pro XMEML v4 + premiereDailiesXml parity (SC001 & SC014)
     const adobeXml = exportCompositionToAdobePremiereXml(model);
     const legacyXml = buildScenePremiereDailiesXml(pkg1);
@@ -54,6 +61,9 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     expect(adobeXml).toContain('<timebase>24</timebase>');
     expect(adobeXml).toContain('<width>3840</width>');
     expect(adobeXml).toContain('<pathurl>./SC001_SH01.mp4</pathurl>');
+    expect(adobeXml).toContain('<in>24</in>');
+    expect(adobeXml).toContain(`<out>${24 + model.events[0].durationFrames}</out>`);
+    expect(adobeXml).toContain(`<duration>${model.events[0].dailyTotalFrames}</duration>`);
 
     const pkg14 = compileSceneFlowPackage(14);
     expect(exportCompositionToAdobePremiereXml(buildSceneCompositionModel(pkg14, 'The Me Inside of Me'))).toBe(
@@ -151,7 +161,13 @@ describe('Cross-Suite Editorial Interchange (Adobe + Apple FCPXML + ArtCraft/OTI
     const masterModel = buildMasterCompositionModel([pkg1, pkg2], updatedPack.projectTitle);
 
     const lastShotId = pkg1.shots[pkg1.shots.length - 1].shotId;
-    expect(masterModel.events.some((e) => e.shot.shotId === lastShotId)).toBe(true);
+    const appendedEvent = masterModel.events.find((e) => e.shot.shotId === lastShotId);
+    expect(appendedEvent).toBeDefined();
+    expect(appendedEvent!.shot.editorialDurationSec).toBe(6);
+    expect(appendedEvent!.durationFrames).toBe(144);
+    expect(appendedEvent!.inFrame).toBe(24);
+    expect(appendedEvent!.outFrame).toBe(168);
+    expect(appendedEvent!.dailyTotalFrames).toBe(192);
     expect(masterModel.events.some((e) => e.shot.shotId === 'SC002_SH01')).toBe(true);
 
     const entries = buildAllEditorialFormatsFileEntries(masterModel, 'TEST_MASTER');

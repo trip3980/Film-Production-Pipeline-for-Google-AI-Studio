@@ -37,6 +37,7 @@ import {
   countWords,
   sanitizeQuoteFreeDialogue,
 } from '../services/dualPromptCompiler';
+import { toWholeCutSeconds, toWholeTotalSeconds } from '../utils/rationalTime';
 import {
   FLOW_SLOT_TARGET_ANGLE_OPTIONS,
   buildFlowMasterId,
@@ -211,6 +212,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
 
   const [actionDraft, setActionDraft] = useState<string>('');
   const [durationDraft, setDurationDraft] = useState<string>('5');
+  const [totalDurationDraft, setTotalDurationDraft] = useState<string>('7');
   const [deliveryDraft, setDeliveryDraft] = useState<DialogueDeliveryType>('silent');
   const [speakerDraft, setSpeakerDraft] = useState<string>('');
   const [parentheticalDraft, setParentheticalDraft] = useState<string>('');
@@ -244,7 +246,13 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
   useEffect(() => {
     if (!shot || !rawCut) return;
     setActionDraft(rawCut.coreActionBeat2to13s);
-    setDurationDraft(String(rawCut.editorialDurationSec));
+    const wholeCut = toWholeCutSeconds(rawCut.editorialDurationSec, 2, 13);
+    const wholeTotal =
+      rawCut.totalDurationSec !== undefined && rawCut.totalDurationSec !== null
+        ? toWholeTotalSeconds(rawCut.totalDurationSec, 4, 15)
+        : wholeCut + 2;
+    setDurationDraft(String(wholeCut));
+    setTotalDurationDraft(String(wholeTotal));
     const firstLine = shot.dialogueLines[0];
     setDeliveryDraft(firstLine ? firstLine.deliveryType : shot.deliveryType);
     setSpeakerDraft(
@@ -385,15 +393,49 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
     },
   );
 
-  const commitActionAndDuration = () => {
+  const commitActionAndDuration = (overrideCutSec?: number, overrideTotalSec?: number) => {
     const trimmedAction = actionDraft.trim();
-    const parsedDur = Math.max(1.5, Math.min(13.5, Number(durationDraft) || rawCut.editorialDurationSec));
+    const currentWholeSec = toWholeCutSeconds(rawCut.editorialDurationSec, 2, 13);
+    const currentWholeTotal =
+      rawCut.totalDurationSec !== undefined && rawCut.totalDurationSec !== null
+        ? toWholeTotalSeconds(rawCut.totalDurationSec, 4, 15)
+        : currentWholeSec + 2;
+    const rawTypedCut = overrideCutSec ?? Number(durationDraft);
+    const parsedDur = toWholeCutSeconds(
+      overrideTotalSec !== undefined
+        ? overrideTotalSec - 2
+        : Number.isFinite(rawTypedCut) && rawTypedCut > 0
+          ? rawTypedCut
+          : currentWholeSec,
+      2,
+      13,
+    );
+    const parsedTotal = toWholeTotalSeconds(
+      overrideTotalSec ?? parsedDur + 2,
+      4,
+      15,
+    );
+    const syncedCut = toWholeCutSeconds(parsedTotal - 2, 2, 13);
+    setDurationDraft(String(syncedCut));
+    setTotalDurationDraft(String(parsedTotal));
     if (
       trimmedAction === rawCut.coreActionBeat2to13s &&
-      Math.abs(parsedDur - rawCut.editorialDurationSec) < 0.05
+      syncedCut === currentWholeSec &&
+      parsedTotal === currentWholeTotal
     ) {
       return;
     }
+    const resolvedLineText =
+      rawCut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER ||
+      rawCut.deliveryType === 'voiceover_vo'
+        ? (rawCut.voiceoverEditorialLine ??
+            rawCut.dialogueLines?.[0]?.text ??
+            shot.dialogueLines[0]?.text ??
+            '')
+        : (rawCut.spokenLine ??
+            rawCut.dialogueLines?.[0]?.text ??
+            shot.dialogueLines[0]?.text ??
+            '');
     onEditShot(shotIndex, {
       title: rawCut.title,
       shotPurpose: rawCut.shotPurpose ?? '',
@@ -403,11 +445,10 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
       propRefHint: rawCut.propRefHint ?? null,
       actionText: trimmedAction || rawCut.coreActionBeat2to13s,
       speechMode: rawCut.speechMode,
-      dialogueOrVoLine:
-        rawCut.speechMode === SpeechMode.OFFSCREEN_VOICEOVER
-          ? (rawCut.voiceoverEditorialLine ?? '')
-          : (rawCut.spokenLine ?? ''),
-      editorialDurationSec: parsedDur,
+      deliveryType: rawCut.deliveryType ?? shot.deliveryType,
+      dialogueOrVoLine: resolvedLineText,
+      editorialDurationSec: syncedCut,
+      totalDurationSec: parsedTotal,
       trackRole: rawCut.trackRole,
       roadmap,
     });
@@ -449,7 +490,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
         'Settles smoothly in real-time 1.0x motion under consistent room lighting, holding a grounded eyeline.',
       speechMode: SpeechMode.NONE,
       dialogueOrVoLine: '',
-      editorialDurationSec: 4.5,
+      editorialDurationSec: 5,
       roadmap,
     });
   };
@@ -777,7 +818,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    Omni Flash 1.2 · 15s
+                    Omni Flash · Cut+2s
                   </button>
                   <button
                     type="button"
@@ -788,13 +829,23 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    Veo 3.1 Lite · 8s
+                    Veo 3.1 · ≤8s / Ext
                   </button>
                 </div>
+                <p
+                  data-testid="inspector-cut-matched-timing-readout"
+                  className="text-[11px] text-slate-400 tabular-nums"
+                >
+                  {(() => {
+                    const cutSec = toWholeCutSeconds(shot.editorialDurationSec, 2, 13);
+                    const flowPromptSec = cutSec + 2;
+                    return `${cutSec}s Cut (${flowPromptSec}s Prompt · +1s lead-in / +1s lead-out)`;
+                  })()}
+                </p>
               </div>
 
-              {/* Framing & Editorial Cut Duration */}
-              <div className="grid grid-cols-3 gap-2">
+              {/* Framing & Synced Cut / Prompt Durations */}
+              <div className="grid grid-cols-4 gap-2">
                 <label className="col-span-2 block space-y-1">
                   <span className="text-xs font-medium text-slate-300">Framing</span>
                   <select
@@ -817,12 +868,58 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   <span className="text-xs font-medium text-slate-300">Cut (sec)</span>
                   <input
                     type="number"
-                    min={1.5}
-                    max={13.5}
-                    step={0.5}
+                    aria-label="Editorial cut duration seconds"
+                    min={2}
+                    max={13}
+                    step={1}
                     value={durationDraft}
-                    onChange={(e) => setDurationDraft(e.target.value)}
-                    onBlur={commitActionAndDuration}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDurationDraft(val);
+                      const num = Number(val);
+                      if (Number.isInteger(num) && num >= 2 && num <= 13) {
+                        setTotalDurationDraft(String(num + 2));
+                      }
+                    }}
+                    onBlur={() => commitActionAndDuration()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitActionAndDuration();
+                      }
+                    }}
+                    className="h-7 w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 text-xs font-mono text-slate-100 tabular-nums focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-slate-300">Prompt (sec)</span>
+                  <input
+                    type="number"
+                    aria-label="Google Flow total prompt duration seconds"
+                    min={4}
+                    max={15}
+                    step={1}
+                    value={totalDurationDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTotalDurationDraft(val);
+                      const num = Number(val);
+                      if (Number.isInteger(num) && num >= 4 && num <= 15) {
+                        setDurationDraft(String(toWholeCutSeconds(num - 2, 2, 13)));
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsedTotal = toWholeTotalSeconds(Number(totalDurationDraft), 4, 15);
+                      commitActionAndDuration(toWholeCutSeconds(parsedTotal - 2, 2, 13), parsedTotal);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const parsedTotal = toWholeTotalSeconds(Number(totalDurationDraft), 4, 15);
+                        commitActionAndDuration(toWholeCutSeconds(parsedTotal - 2, 2, 13), parsedTotal);
+                      }
+                    }}
                     className="h-7 w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 text-xs font-mono text-slate-100 tabular-nums focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
                   />
                 </label>
@@ -835,7 +932,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                   rows={2}
                   value={actionDraft}
                   onChange={(e) => setActionDraft(e.target.value)}
-                  onBlur={commitActionAndDuration}
+                  onBlur={() => commitActionAndDuration()}
                   className="w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2.5 py-1.5 text-xs leading-relaxed text-slate-100 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
                 />
               </label>
@@ -866,6 +963,7 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                     className="h-7 rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 text-xs text-slate-100"
                   >
                     <option value="onscreen">Spoken Dialogue</option>
+                    <option value="vocal_nonverbal">Vocal Sound (Mouth SFX)</option>
                     <option value="offscreen_os">Off-Screen (O.S.)</option>
                     <option value="voiceover_vo">Voiceover Only</option>
                     <option value="silent">Silent Action</option>
@@ -916,7 +1014,11 @@ export const SelectedShotInspector: React.FC<SelectedShotInspectorProps> = ({
                       aria-label="Spoken dialogue or voiceover words"
                       value={dialogueTextDraft}
                       onChange={(e) => setDialogueTextDraft(e.target.value)}
-                      placeholder="Spoken or voiceover words…"
+                      placeholder={
+                        deliveryDraft === 'vocal_nonverbal'
+                          ? 'Vocal mouth sound (e.g. Vrrrrmmm... neeeooow!)'
+                          : 'Spoken or voiceover words…'
+                      }
                       className="w-full rounded-[3px] border border-[var(--st-border)] bg-[#0d0e11] px-2 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-1 focus:ring-[#2d81ff]"
                     />
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">

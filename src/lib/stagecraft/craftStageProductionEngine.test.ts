@@ -111,13 +111,28 @@ describe('Carbon v2.3.0 Stage-to-4K Production Engine & Two Ironclad Filmmaker P
     );
     expect(scrubbed).not.toMatch(/room tone|diegetic foley|orchestral|background score/i);
 
-    // Full SC001 compiled package passes all 11 renderSafetyAuditor rules with 0 blockers
+    const vocalAudio = buildPureAudioLineForShot({
+      deliveryType: 'vocal_nonverbal',
+      speakerWithOptionalHandle: '12-year-old young female girl Lorene (@Lorene_01)',
+      quoteFreeSpokenWords: 'Vrrrrmmm... neeeooow!',
+      vocalDescriptor: 'playful airplane mouth sound',
+      hasVisibleHumans: true,
+    });
+    expect(vocalAudio).toContain('Clean dry solo human voice of 12-year-old young female girl Lorene');
+    expect(vocalAudio).toContain('Zero synthetic sound effects, zero other voices, and no background music');
+    expect(
+      auditPureVideoAndDryDialogueDiscipline({
+        promptText: `Medium close-up.\n${vocalAudio}`,
+      }).passed,
+    ).toBe(true);
+
+    // Full SC001 compiled package passes all 15 renderSafetyAuditor rules with 0 blockers
     const pack = buildDefaultGoldStandardProjectPack();
     const sc001 = compileProjectSceneFlowPackage(pack, 1, {
       flowMode: 'OMNI_FLASH_15S_720P',
     });
     const safety = auditCompiledSceneRenderSafety(sc001, { isGoldStandard: true });
-    expect(safety.ruleBreakdown).toHaveLength(11);
+    expect(safety.ruleBreakdown).toHaveLength(15);
     expect(
       safety.ruleBreakdown.find((r) => r.ruleId === 'PURE_VIDEO_AND_DRY_DIALOGUE_ONLY')?.passed,
     ).toBe(true);
@@ -129,6 +144,18 @@ describe('Carbon v2.3.0 Stage-to-4K Production Engine & Two Ironclad Filmmaker P
     ).toBe(true);
     expect(
       safety.ruleBreakdown.find((r) => r.ruleId === 'EXACT_POPULATION_LOCK')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'DYNAMIC_CUT_MATCHED_DURATION')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'TRUNCATED_UI_LABEL_LEAK')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'DANGLING_FRAGMENT_TRUNCATION')?.passed,
+    ).toBe(true);
+    expect(
+      safety.ruleBreakdown.find((r) => r.ruleId === 'CONTINUITY_STATE_LOCK')?.passed,
     ).toBe(true);
     expect(safety.violations.filter((v) => v.severity === 'blocker')).toHaveLength(0);
   });

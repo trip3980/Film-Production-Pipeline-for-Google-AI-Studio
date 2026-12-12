@@ -18,6 +18,7 @@ import {
   frames24ToSmpteTimecode,
   makeOtioRationalTime,
   makeOtioTimeRange,
+  toWholeCutSeconds,
   type RationalTime24,
 } from '../utils/rationalTime';
 
@@ -116,13 +117,14 @@ export function buildEditorialCompositionModel(params: {
   let cursorFrame = 0;
 
   const events: EditorialCompositionEvent[] = params.shots.map((shot, idx) => {
-    const durationFrames = Math.max(1, Math.round(shot.editorialFrames24));
+    const cutSec = toWholeCutSeconds(shot.editorialDurationSec, 2, 13);
+    const durationFrames = cutSec * 24;
     const startFrame = cursorFrame;
     const endFrame = startFrame + durationFrames;
     cursorFrame = endFrame;
 
     const audioTrackIndex: EditorialAudioLane =
-      shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC
+      shot.speechMode === SpeechMode.ONSCREEN_LIP_SYNC || shot.deliveryType === 'vocal_nonverbal'
         ? 1
         : shot.speechMode === SpeechMode.OFFSCREEN_VOICEOVER
           ? 2
@@ -152,15 +154,19 @@ export function buildEditorialCompositionModel(params: {
       ? `[NLE V.O. GUIDE TRACK — ${voSpeakerRaw} (V.O.)]: ${voLineText}`
       : null;
 
+    const inFrame = 24;
+    const outFrame = inFrame + durationFrames;
+    const dailyTotalFrames = (cutSec + 2) * 24;
+
     return {
       index: idx,
       shot,
       startFrame,
       endFrame,
       durationFrames,
-      inFrame: shot.inFrame24,
-      outFrame: shot.outFrame24,
-      dailyTotalFrames: shot.dailyTotalFrames24,
+      inFrame,
+      outFrame,
+      dailyTotalFrames,
       relativeMediaUrl: normalizePosixMediaUri(shot.dailyFilename),
       fileId: `file-${shot.shotId.toLowerCase()}-${idx + 1}`,
       videoClipItemId: `vclip-${shot.shotId.toLowerCase()}-${idx + 1}`,
@@ -705,6 +711,10 @@ function buildOtioTrackChildren(
         googleFlow: {
           shotId: ev.shot.shotId,
           dailyFilename: ev.shot.dailyFilename,
+          editorialDurationSec: ev.shot.editorialDurationSec,
+          dailyTotalDurationSec: ev.shot.dailyTotalDurationSec,
+          leadInSec: ev.shot.leadInSec,
+          leadOutSec: ev.shot.leadOutSec,
           characterHandle: ev.shot.characterIngredient?.handle ?? null,
           sceneHandles: ev.shot.sceneIngredients.map((s) => s.handle),
           ingredients: ev.shot.allHandles,

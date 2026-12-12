@@ -78,8 +78,68 @@ describe('135-Scene Render-Safety Linter & Async Stress-Test Auditor', () => {
     expect(ruleIds.has('EXPLICIT_GENDER_AGE_IDENTITY')).toBe(true);
     expect(ruleIds.has('ANTI_GHOST_ZERO_PERSON_HYGIENE')).toBe(true);
     expect(ruleIds.has('EXACT_POPULATION_LOCK')).toBe(true);
-    expect(audit.ruleBreakdown).toHaveLength(11);
+    expect(ruleIds.has('DYNAMIC_CUT_MATCHED_DURATION')).toBe(true);
+    expect(audit.ruleBreakdown).toHaveLength(15);
     expect(audit.hasBlockers).toBe(true);
+
+    // Synthetic checks for rules 13-15: TRUNCATED_UI_LABEL_LEAK, DANGLING_FRAGMENT_TRUNCATION, CONTINUITY_STATE_LOCK
+    const continuityMutatedPkg = {
+      ...pkg,
+      shots: pkg.shots.map((shot, idx) =>
+        idx === 0
+          ? {
+              ...shot,
+              shotScaleLabel: 'Medium Close-Up (50mm)',
+              compositionLabel: 'Single',
+              lensMm: '50mm',
+              compiledFlowPrompt: [
+                'CAMERA: Locked 50mm lens at level horizon, zero.',
+                'INGREDIENTS: @Flores_Cat_01 (tabby cat) in Flores Kitchen (sample architectural tabletop and surface grain detail day view) Polished Oak Bedro…',
+                'ACTION (7s REAL-TIME 1.0x): From 0s to 1s (Lead-In Handle): Settle in a sweeping. From 1s to 6s (Core Cut Action — 5s): Cat walks beside the closed kitchen doorway. From 6s to 7s (Lead-Out Handle): Clean stillness.',
+                'STYLE & CONTINUITY LOCK: 1980s hand-drawn cel. POPULATION LOCK: Strictly ZERO humans and ONE cat.',
+                'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.',
+              ].join('\n'),
+            }
+          : shot,
+      ),
+    };
+    const newRulesAudit = auditCompiledSceneRenderSafety(continuityMutatedPkg, {
+      isGoldStandard: true,
+    });
+    const newRuleIds = new Set(newRulesAudit.violations.map((v) => v.ruleId));
+    expect(newRuleIds.has('TRUNCATED_UI_LABEL_LEAK')).toBe(true);
+    expect(newRuleIds.has('DANGLING_FRAGMENT_TRUNCATION')).toBe(true);
+    expect(newRuleIds.has('CONTINUITY_STATE_LOCK')).toBe(true);
+
+    // Decimal second rejection check on an otherwise valid shot
+    const decimalPkg = {
+      ...pkg,
+      shots: pkg.shots.map((shot, idx) =>
+        idx === 0
+          ? {
+              ...shot,
+              editorialDurationSec: 5,
+              dailyTotalDurationSec: 7,
+              editorialFrames24: 120,
+              dailyTotalFrames24: 168,
+              inFrame24: 24,
+              outFrame24: 144,
+              compiledFlowPrompt: shot.compiledFlowPrompt.replace(
+                'From 0s to 1s',
+                'From 0.0s to 1.0s',
+              ),
+            }
+          : shot,
+      ),
+    };
+    const decimalAudit = auditCompiledSceneRenderSafety(decimalPkg, { isGoldStandard: true });
+    expect(
+      decimalAudit.violations.some(
+        (v) =>
+          v.ruleId === 'DYNAMIC_CUT_MATCHED_DURATION' &&
+          v.message.includes('Decimal second duration token'),
+      ),
+    ).toBe(true);
   });
 
   it('2. executes async 15-scene slice Stress-Test Audit across all 135 Gold-Standard scenes with 0 render-safety violations', async () => {
@@ -112,9 +172,17 @@ describe('135-Scene Render-Safety Linter & Async Stress-Test Auditor', () => {
     expect(progressMarks).toEqual([15, 30, 45, 60, 75, 90, 105, 120, 135]);
     expect(report.sceneViolationDetails).toEqual([]);
     expect(report.totalViolations).toBe(0);
-    expect(report.ruleBreakdown).toHaveLength(11);
+    expect(report.ruleBreakdown).toHaveLength(15);
     expect(report.ruleBreakdown.every((r) => r.passed)).toBe(true);
-  });
+
+    const veoReport = await runProjectStressTestAuditAsync(gold, 'VEO_31_8S_EXTEND', {
+      chunkSize: 45,
+    });
+    expect(veoReport.syncedScenesCount).toBe(135);
+    expect(veoReport.sceneViolationDetails).toEqual([]);
+    expect(veoReport.totalViolations).toBe(0);
+    expect(veoReport.ruleBreakdown).toHaveLength(15);
+  }, 30_000);
 
   it('3. autoHealProjectContinuityAndStage heals injected ghost-lip, missing-gender, missing-population-lock, and offscreen-plate overrides', () => {
     const gold = buildDefaultGoldStandardProjectPack();
@@ -169,6 +237,7 @@ describe('135-Scene Render-Safety Linter & Async Stress-Test Auditor', () => {
     expect(healedPopulated).toContain(
       'strictly for single-character identity and outfit reference',
     );
+    expect(healedPopulated).not.toContain('ACTION (15s REAL-TIME');
 
     const healedEmpty = report.project.customFlowPromptByShotId?.[emptyShot.shotId] ?? '';
     expect(healedEmpty).toContain('POPULATION LOCK:');
@@ -178,5 +247,6 @@ describe('135-Scene Render-Safety Linter & Async Stress-Test Auditor', () => {
     expect(/\b(?:visible\s+character|lips|mouths?|SILENT\s+LIPS\s+IN\s+FLOW)\b/i.test(healedEmpty)).toBe(
       false,
     );
+    expect(healedEmpty).not.toContain('ACTION (15s REAL-TIME');
   });
 });

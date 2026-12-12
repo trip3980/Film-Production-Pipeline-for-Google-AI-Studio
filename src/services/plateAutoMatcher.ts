@@ -761,10 +761,6 @@ export function formatPlainHumanPlateBadge(params: {
           .trim()
       : dashParts.slice(1).join(' ').replace(/\bLook\s*\d+[a-z]?\b/i, '').trim();
 
-    if (shortLook.length > 28) {
-      shortLook = `${shortLook.slice(0, 27).trimEnd()}…`;
-    }
-
     const prefix = plateNumber ? `Plate ${plateNumber}` : 'Character Plate';
     const humanDisplayBadge = shortLook
       ? `${prefix} · ${subjectRaw} (${shortLook})`
@@ -789,10 +785,10 @@ export function formatPlainHumanPlateBadge(params: {
     rawLabel
       .replace(/\s*\((?:Primary\s+Cutaway|Lighting\s+Variant|Chair-Free\s+POV|Character-Free)[^)]*\)/gi, '')
       .replace(/\s+—\s+(?:North|East|South|West|360|Cutaway|Plate).*$/i, '')
+      .replace(/\s*(?:…|\.\.\.)+$/g, '')
       .trim(),
   );
-  const compactSubject =
-    cleanSubject.length > 34 ? `${cleanSubject.slice(0, 33).trimEnd()}…` : cleanSubject;
+  const compactSubject = cleanSubject;
 
   if (params.isPropsGroup) {
     return {

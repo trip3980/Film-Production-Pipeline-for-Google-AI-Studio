@@ -7,6 +7,8 @@ import {
 } from '../lib/directorOverrides';
 import type { CompiledSceneFlowPackage } from '../lib/googleFlowCompiler';
 import { SpeechMode } from '../lib/pipelineRules';
+import type { DialogueDeliveryType } from '../types/promptBubbles';
+import { toWholeCutSeconds, toWholeTotalSeconds } from '../utils/rationalTime';
 
 interface AddShotPromptModalProps {
   isOpen: boolean;
@@ -29,9 +31,10 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
   const [roomRefOverride, setRoomRefOverride] = useState<string>('');
   const [propRefHint, setPropRefHint] = useState<string>('');
   const [actionText, setActionText] = useState('');
-  const [speechMode, setSpeechMode] = useState<SpeechMode>(SpeechMode.NONE);
+  const [deliveryType, setDeliveryType] = useState<DialogueDeliveryType>('silent');
   const [dialogueOrVoLine, setDialogueOrVoLine] = useState('');
-  const [editorialDurationSec, setEditorialDurationSec] = useState<number>(4.5);
+  const [editorialDurationSec, setEditorialDurationSec] = useState<number>(5);
+  const [totalDurationSec, setTotalDurationSec] = useState<number>(7);
   const [trackRole, setTrackRole] = useState<'V1_PRIMARY' | 'V2_CUTAWAY'>('V1_PRIMARY');
   const [customFlowPromptText, setCustomFlowPromptText] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -48,9 +51,10 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
     setRoomRefOverride(roadmap.primarySceneIngredient.refId);
     setPropRefHint('');
     setActionText('');
-    setSpeechMode(SpeechMode.NONE);
+    setDeliveryType('silent');
     setDialogueOrVoLine('');
-    setEditorialDurationSec(4.5);
+    setEditorialDurationSec(5);
+    setTotalDurationSec(7);
     setTrackRole('V1_PRIMARY');
     setCustomFlowPromptText('');
   }, [isOpen, roadmap]);
@@ -75,6 +79,15 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
         ? actionText.trim() || customFlowPromptText.trim().split('\n')[0].slice(0, 180)
         : actionText.trim();
 
+    const resolvedSpeechMode =
+      deliveryType === 'voiceover_vo'
+        ? SpeechMode.OFFSCREEN_VOICEOVER
+        : deliveryType === 'silent'
+          ? SpeechMode.NONE
+          : SpeechMode.ONSCREEN_LIP_SYNC;
+    const clampedCut = toWholeCutSeconds(editorialDurationSec, 2, 13);
+    const clampedTotal = toWholeTotalSeconds(totalDurationSec, 4, 15);
+
     onAppendShot({
       title:
         title.trim() ||
@@ -85,9 +98,11 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
       roomRefOverride: roomRefOverride || null,
       propRefHint: propRefHint || null,
       actionText: effectiveAction,
-      speechMode,
+      speechMode: resolvedSpeechMode,
+      deliveryType,
       dialogueOrVoLine: dialogueOrVoLine.trim(),
-      editorialDurationSec,
+      editorialDurationSec: clampedCut,
+      totalDurationSec: clampedTotal,
       trackRole,
       roadmap,
       editorialLens: scenePackage.editorialLens,
@@ -302,13 +317,15 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
                   </label>
                   <select
                     id="add-shot-speech"
-                    value={speechMode}
-                    onChange={(e) => setSpeechMode(e.target.value as SpeechMode)}
+                    value={deliveryType}
+                    onChange={(e) => setDeliveryType(e.target.value as DialogueDeliveryType)}
                     className="w-full rounded-lg border border-[#24324c] bg-[#090d16] px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                   >
-                    <option value={SpeechMode.NONE}>Silent / Ambient Room Tone Only</option>
-                    <option value={SpeechMode.ONSCREEN_LIP_SYNC}>Onscreen Lip-Sync Dialogue</option>
-                    <option value={SpeechMode.OFFSCREEN_VOICEOVER}>
+                    <option value="silent">Silent / Ambient Room Tone Only</option>
+                    <option value="onscreen">Onscreen Lip-Sync Dialogue</option>
+                    <option value="vocal_nonverbal">Vocal Sound (Mouth SFX)</option>
+                    <option value="offscreen_os">Off-Screen Dialogue (O.S.)</option>
+                    <option value="voiceover_vo">
                       Offscreen Voiceover (Mouth Closed in Flow)
                     </option>
                   </select>
@@ -319,18 +336,20 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
                     htmlFor="add-shot-line"
                     className="mb-1 block text-xs font-semibold text-slate-300"
                   >
-                    Dialogue or Editorial VO Line (Quote-Sanitized)
+                    Dialogue, Vocal SFX, or VO Line (Quote-Sanitized)
                   </label>
                   <input
                     id="add-shot-line"
                     type="text"
-                    disabled={speechMode === SpeechMode.NONE}
+                    disabled={deliveryType === 'silent'}
                     value={dialogueOrVoLine}
                     onChange={(e) => setDialogueOrVoLine(e.target.value)}
                     placeholder={
-                      speechMode === SpeechMode.NONE
-                        ? 'Select Onscreen or VO mode to enter line'
-                        : 'Spoken or voiceover line...'
+                      deliveryType === 'silent'
+                        ? 'Select Onscreen, Vocal SFX, O.S., or VO mode to enter line'
+                        : deliveryType === 'vocal_nonverbal'
+                          ? 'Vocal mouth sound (e.g. Vrrrrmmm... neeeooow!)'
+                          : 'Spoken or voiceover line...'
                     }
                     className="w-full rounded-lg border border-[#24324c] bg-[#090d16] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 disabled:opacity-45 focus:border-indigo-500 focus:outline-none"
                   />
@@ -357,22 +376,77 @@ export const AddShotPromptModal: React.FC<AddShotPromptModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div>
               <label
                 htmlFor="add-shot-duration"
                 className="mb-1 block text-xs font-semibold text-slate-300"
               >
-                Premiere Select Duration (s)
+                Premiere Cut (2–13s)
               </label>
               <input
                 id="add-shot-duration"
                 type="number"
-                min={1.5}
-                max={13.5}
-                step={0.5}
+                min={2}
+                max={13}
+                step={1}
                 value={editorialDurationSec}
-                onChange={(e) => setEditorialDurationSec(Number(e.target.value) || 4.5)}
+                onChange={(e) => {
+                  const parsed = Number(e.target.value);
+                  if (Number.isFinite(parsed)) {
+                    setEditorialDurationSec(parsed);
+                    if (Number.isInteger(parsed) && parsed >= 2 && parsed <= 13) {
+                      setTotalDurationSec(parsed + 2);
+                    }
+                  } else {
+                    setEditorialDurationSec(5);
+                    setTotalDurationSec(7);
+                  }
+                }}
+                onBlur={() =>
+                  setEditorialDurationSec((cur) => {
+                    const next = toWholeCutSeconds(cur, 2, 13);
+                    setTotalDurationSec(next + 2);
+                    return next;
+                  })
+                }
+                className="w-full rounded-lg border border-[#24324c] bg-[#090d16] px-3 py-2 font-mono text-xs text-slate-100 tabular-nums focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="add-shot-total-duration"
+                className="mb-1 block text-xs font-semibold text-slate-300"
+              >
+                Flow Prompt (4–15s)
+              </label>
+              <input
+                id="add-shot-total-duration"
+                type="number"
+                min={4}
+                max={15}
+                step={1}
+                value={totalDurationSec}
+                onChange={(e) => {
+                  const parsed = Number(e.target.value);
+                  if (Number.isFinite(parsed)) {
+                    setTotalDurationSec(parsed);
+                    if (Number.isInteger(parsed) && parsed >= 4 && parsed <= 15) {
+                      setEditorialDurationSec(toWholeCutSeconds(parsed - 2, 2, 13));
+                    }
+                  } else {
+                    setTotalDurationSec(7);
+                    setEditorialDurationSec(5);
+                  }
+                }}
+                onBlur={() =>
+                  setTotalDurationSec((cur) => {
+                    const nextTotal = toWholeTotalSeconds(cur, 4, 15);
+                    setEditorialDurationSec(toWholeCutSeconds(nextTotal - 2, 2, 13));
+                    return nextTotal;
+                  })
+                }
                 className="w-full rounded-lg border border-[#24324c] bg-[#090d16] px-3 py-2 font-mono text-xs text-slate-100 tabular-nums focus:border-indigo-500 focus:outline-none"
               />
             </div>

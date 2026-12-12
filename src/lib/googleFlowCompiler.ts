@@ -52,17 +52,24 @@ import {
   resolveProjectSceneRoadmap,
 } from './projectOnboarder';
 import {
+  type CutMatchedShotTiming,
   type SixShotBatchRange,
+  applyTrajectoryDoorAndPropContinuity,
   buildBaselineBubblesForScene,
   buildBaselineBubblesForShot,
   buildCopyTimePlateHeaderLine,
+  cleanCompleteSentenceClause,
   compileDualShotPrompts,
+  computeCutMatchedDurationTiming,
   computeSixShotBatchRanges,
   countWords,
+  formatDurationSecCompact,
   handleToImagePlateFilename,
   sanitizeQuoteFreeDialogue,
   splitSpokenDialogueForWordCap,
   stripPlateFilenamesAndHandlesFromProse,
+  stripUiEllipses,
+  toWholeCutSeconds,
 } from '../services/dualPromptCompiler';
 import {
   parseSceneLightingClock,
@@ -164,8 +171,11 @@ export interface CompiledFlowShot {
   flowPrompt: string;
   veoBase8sPrompt: string | null;
   veoExtend7sPrompt: string | null;
-  // Premiere Pro 24fps Dailies timing inside 15.0s (360-frame) MP4 daily
-  dailyTotalFrames24: 360;
+  // Premiere Pro / OTIO 24fps Dailies timing: Cut Duration + 2.0s handles (1.0s lead-in + 1.0s lead-out)
+  leadInSec: number;
+  leadOutSec: number;
+  dailyTotalDurationSec: number;
+  dailyTotalFrames24: number;
   inFrame24: number;
   outFrame24: number;
   editorialFrames24: number;
@@ -476,7 +486,9 @@ function extractEraYearLabel(era: string): string {
 function applyCustomFlowPromptToFiveSlots(
   customRaw: string,
   fallbackSlots: FlowFiveSlotBreakdown,
+  timing?: CutMatchedShotTiming,
 ): FlowFiveSlotBreakdown {
+  const tGenLabel = timing ? `${formatDurationSecCompact(timing.dailyTotalDurationSec)}s` : 'cut-matched';
   const lines = customRaw
     .replace(/\r\n/g, '\n')
     .split('\n')
@@ -497,7 +509,7 @@ function applyCustomFlowPromptToFiveSlots(
       ing = sanitizeFlowNaturalProse(`INGREDIENTS: ${line.replace(/^INGREDIENTS\s*:\s*/i, '')}`);
     } else if (/^ACTION\b[^:]*:/i.test(line)) {
       act = sanitizeFlowNaturalProse(
-        `ACTION (15s REAL-TIME 1.0x): ${line.replace(/^ACTION\b[^:]*:\s*/i, '')}`,
+        `ACTION (${tGenLabel} REAL-TIME 1.0x): ${line.replace(/^ACTION\b[^:]*:\s*/i, '')}`,
       );
     } else if (/^STYLE\b[^:]*:/i.test(line)) {
       sty = sanitizeFlowNaturalProse(
@@ -516,7 +528,7 @@ function applyCustomFlowPromptToFiveSlots(
   if (!cam && !ing && !act && !sty && !aud && freeLines.length > 0) {
     const joined = sanitizeFlowNaturalProse(freeLines.join(' '));
     act = sanitizeFlowNaturalProse(
-      `ACTION (15s REAL-TIME 1.0x): Continuous 15.0-second take at natural 1.0x real-time motion speed. ${joined}`,
+      `ACTION (${tGenLabel} REAL-TIME 1.0x): Continuous ${tGenLabel} take at natural 1.0x real-time motion speed. ${joined}`,
     );
   }
 
@@ -628,8 +640,10 @@ function hydrateAndSplitDialogueCutsForMode(params: {
       segments.forEach((segText, segIdx) => {
         const partSuffix = segments.length > 1 ? ` (Part ${segIdx + 1}/${segments.length})` : '';
         const segWords = countWords(segText);
-        const estDur = Number(
-          Math.max(3.5, Math.min(flowMode === 'VEO_31_8S_EXTEND' ? 8.0 : 12.0, segWords / 2.4 + 1.5)).toFixed(1),
+        const estDur = toWholeCutSeconds(
+          Math.max(4, Math.min(flowMode === 'VEO_31_8S_EXTEND' ? 8 : 12, segWords / 2.4 + 1.5)),
+          2,
+          13,
         );
         const lineObj: ShotDialogueLine = {
           id: `${canonicalShotId}-edit-${segIdx + 1}`,
@@ -899,9 +913,11 @@ export function compileSceneFlowPackage(
     const padShot = String(cut.shotNumber).padStart(2, '0');
     const shotId = `${sceneCode}_SH${padShot}`;
     const legacyShotId = `${sceneCode}_SHOT${padShot}`;
-    const desiredFrames = Math.max(36, Math.min(324, Math.round(cut.editorialDurationSec * 24)));
-    const outFrame24 = Math.min(348, 12 + desiredFrames);
-    const editorialDurationSec = Number(((outFrame24 - 12) / 24).toFixed(4));
+    const shotTimingPre = computeCutMatchedDurationTiming(
+      cut.editorialDurationSec,
+      cut.totalDurationSec,
+    );
+    const editorialDurationSec = shotTimingPre.editorialDurationSec;
     const shotCharIng = resolveCharacterIngredientForCut(cut, roadmap);
     const shotBubblesList =
       cut.bubbles && cut.bubbles.length > 0
@@ -966,9 +982,9 @@ export function compileSceneFlowPackage(
       ...sceneIngredients.map((s) => s.handle),
     ];
 
-    const scaleLabel = sanitizeFlowNaturalProse(SHOT_SCALE_LABELS[cut.shotSize]);
+    const scaleLabel = stripUiEllipses(sanitizeFlowNaturalProse(SHOT_SCALE_LABELS[cut.shotSize]));
     const scaleLabelWithoutMm = scaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
-    const compLabel = sanitizeFlowNaturalProse(COMPOSITION_LABELS[cut.composition]);
+    const compLabel = stripUiEllipses(sanitizeFlowNaturalProse(COMPOSITION_LABELS[cut.composition]));
 
     // 1. CAMERA slot (includes chair-free POV lock & screen-direction eyeline lock)
     const chairFreeClause = cut.isChairFreePov
@@ -981,8 +997,10 @@ export function compileSceneFlowPackage(
     const transitionClause = cut.transitionLockNote
       ? ` Editorial transition alignment: ${sanitizeFlowNaturalProse(cut.transitionLockNote)}.`
       : '';
-    const cameraLine = sanitizeFlowNaturalProse(
-      `CAMERA: Locked ${cut.lensMm} ${scaleLabelWithoutMm} (${compLabel}) ${cameraLockSpec.cameraStandClause}${chairFreeClause}${eyelineClause}${transitionClause}`,
+    const cameraLine = stripUiEllipses(
+      sanitizeFlowNaturalProse(
+        `CAMERA: Locked ${cut.lensMm} ${scaleLabelWithoutMm} (${compLabel}) ${cameraLockSpec.cameraStandClause}${chairFreeClause}${eyelineClause}${transitionClause}`,
+      ),
     );
 
     // Pre-compute visible population for the 5-slot direct Flow prompt (Rules A, C, D + Gender/Age lock)
@@ -998,9 +1016,9 @@ export function compileSceneFlowPackage(
     const shotDialogueLines: ShotDialogueLine[] = cut.dialogueLines ?? [];
     const firstDialogueLine = shotDialogueLines[0];
 
-    let settleClean = sanitizeFlowNaturalProse(cut.settleBeat0to2s);
-    let coreClean = sanitizeFlowNaturalProse(cut.coreActionBeat2to13s);
-    let holdClean = sanitizeFlowNaturalProse(cut.landingHold13to15s);
+    let settleClean = cleanCompleteSentenceClause(sanitizeFlowNaturalProse(cut.settleBeat0to2s), true);
+    let coreClean = cleanCompleteSentenceClause(sanitizeFlowNaturalProse(cut.coreActionBeat2to13s), true);
+    let holdClean = cleanCompleteSentenceClause(sanitizeFlowNaturalProse(cut.landingHold13to15s), true);
 
     const primaryRoadmapHuman =
       roadmap.characterIngredients.find(
@@ -1054,7 +1072,9 @@ export function compileSceneFlowPackage(
     } else {
       ingredientsDesc = `Pure architectural environment plate ${primaryRoom.handle} (${primaryRoom.label}) with completely unpopulated frame and zero human characters.`;
     }
-    const ingredientsLine = sanitizeFlowNaturalProse(`INGREDIENTS: ${ingredientsDesc}`);
+    const ingredientsLine = stripUiEllipses(
+      sanitizeFlowNaturalProse(`INGREDIENTS: ${ingredientsDesc}`),
+    );
 
     // 3. ACTION (15s REAL-TIME 1.0x) slot (Rule A + explicit gender/age & hand anatomy tags)
     if (rawSlotPopulation.visibleHumanCount === 0) {
@@ -1097,26 +1117,67 @@ export function compileSceneFlowPackage(
       }
     }
 
+    const slotSubjectTag =
+      rawSlotPopulation.visibleHumans[0] && !rawSlotPopulation.visibleHumans[0].profile.isPet
+        ? `${rawSlotPopulation.visibleHumans[0].profile.genderAgeTag} ${rawSlotPopulation.visibleHumans[0].displayName}`
+        : charProfileForIng && !charProfileForIng.isPet && characterIngredient
+          ? `${charProfileForIng.genderAgeTag} ${characterIngredient.label.split('—')[0].trim()}`
+          : null;
+    const slotContinuity = applyTrajectoryDoorAndPropContinuity({
+      settle: settleClean,
+      core: coreClean,
+      hold: holdClean,
+      slugline: scene.slugline,
+      title: cut.title,
+      locationLabel: primaryRoom?.label ?? null,
+      activePropLabel: secondaryProp?.label ?? null,
+      eyelineLock: cut.eyelineLock ?? null,
+      visibleHumanCount: rawSlotPopulation.visibleHumanCount,
+      isHandOnlyInsert: rawSlotPopulation.isHandOnlyInsert,
+      subjectTag: slotSubjectTag,
+    });
+    settleClean = slotContinuity.settle;
+    coreClean = slotContinuity.core;
+    holdClean = slotContinuity.hold;
+
     const microStrokeClause =
       cut.isDrawingOrHandInsert && rawSlotPopulation.visibleHumanCount > 0
         ? ' Enforce single micro-stroke choreography: one deliberate real-time hand contact and clean resting follow-through with zero frantic scribbling and zero prop snap-back.'
         : rawSlotPopulation.visibleHumanCount === 0
           ? ' Enforce crisp resting architectural and prop register with grounded gravity physics and zero floating drift.'
           : ' Enforce completed-movement physics: natural acceleration, real weight transfer, and clean resting settle.';
+    const vocalSpeakerForAction =
+      slotSubjectTag ??
+      sanitizeFlowNaturalProse(
+        firstDialogueLine?.speaker ??
+          resolveSpeakerDisplayName(cut.primarySpeakerId, characterIngredient, roadmap),
+      );
     const closedMouthActionClause =
       rawSlotPopulation.visibleHumanCount === 0
         ? ' Completely unpopulated frame with zero human presence onscreen.'
         : rawSlotPopulation.isHandOnlyInsert
           ? ''
-          : isVoClosedMouth
-            ? ' Visible character keeps mouth completely closed in silent non-speaking physical action throughout the take.'
-            : '';
+          : deliveryType === 'vocal_nonverbal'
+            ? ` ${vocalSpeakerForAction} animates mouth naturally while making the playful vocal sound, then settles into quiet composure when finished.`
+            : isVoClosedMouth
+              ? ' Visible character keeps mouth completely closed in silent non-speaking physical action throughout the take.'
+              : '';
 
-    const actionLine = sanitizeFlowNaturalProse(
-      `ACTION (15s REAL-TIME 1.0x): Continuous 15.0-second take at natural 1.0x real-time motion speed with zero slow-motion stretching. From 0.0s to 2.0s: ${settleClean} From 2.0s to 13.0s: ${coreClean}${closedMouthActionClause}${microStrokeClause} From 13.0s to 15.0s: ${holdClean}`,
+    const shotTiming = computeCutMatchedDurationTiming(
+      cut.editorialDurationSec,
+      cut.totalDurationSec,
+    );
+    const tEditStr = formatDurationSecCompact(shotTiming.editorialDurationSec);
+    const tGenStr = formatDurationSecCompact(shotTiming.dailyTotalDurationSec);
+    const coreEndStr = formatDurationSecCompact(shotTiming.coreEndSec);
+
+    const actionLine = stripUiEllipses(
+      sanitizeFlowNaturalProse(
+        `ACTION (${tGenStr}s REAL-TIME 1.0x): Continuous ${tGenStr}-second take at natural 1.0x real-time motion speed (${tEditStr}s cut + 2s handles) and steady unbroken cadence. From 0s to 1s (Lead-In Handle): Quiet 1s pre-action settle holding the starting pose from Frame 0 — ${settleClean} From 1s to ${coreEndStr}s (Core Cut Action — ${tEditStr}s): ${coreClean}${closedMouthActionClause}${microStrokeClause} From ${coreEndStr}s to ${tGenStr}s (Lead-Out Handle): Clean 1s resting hold at the end pose — ${holdClean}`,
+      ),
     );
 
-    // 4. STYLE & CONTINUITY LOCK slot (Rule C POPULATION LOCK + Rule D Turnaround Anti-Cloning Guard)
+    // 4. STYLE & CONTINUITY LOCK slot (Rule C POPULATION LOCK + Rule D Turnaround Anti-Cloning Guard + Door/Prop Locks)
     const hasFreddieInThisShot = rawSlotPopulation.visibleHumans.some((h) =>
       Boolean(
         h.characterKey?.startsWith('freddie_') ||
@@ -1147,8 +1208,10 @@ export function compileSceneFlowPackage(
       rawSlotPopulation.attachedHumanTurnaroundHandles,
     );
 
-    const styleContinuityLine = sanitizeFlowNaturalProse(
-      `STYLE & CONTINUITY LOCK: ${stylePresetSpec.stylePromptClause}, authentic ${eraYear} period color palette.${customNotesClause} ${watchContinuityLock} ${charNegative} ${roomNegatives}; ${printContinuityClause} ${rawPopLock} ${rawTurnaroundGuard}`,
+    const styleContinuityLine = stripUiEllipses(
+      sanitizeFlowNaturalProse(
+        `STYLE & CONTINUITY LOCK: ${stylePresetSpec.stylePromptClause}, authentic ${eraYear} period color palette.${customNotesClause} ${watchContinuityLock} ${charNegative} ${roomNegatives}; ${printContinuityClause} ${slotContinuity.doorLockClause} ${slotContinuity.propLockClause} ${rawPopLock} ${rawTurnaroundGuard}`,
+      ),
     );
 
     // 5. AUDIO slot (strictly ZERO " and ZERO ' quotation marks + Rule A zero-person lip hygiene)
@@ -1172,7 +1235,9 @@ export function compileSceneFlowPackage(
       : null;
 
     const hasSpokenOnOrOffscreen =
-      (deliveryType === 'onscreen' || deliveryType === 'offscreen_os') &&
+      (deliveryType === 'onscreen' ||
+        deliveryType === 'offscreen_os' ||
+        deliveryType === 'vocal_nonverbal') &&
       Boolean((firstDialogueLine?.text ?? cut.spokenLine ?? '').trim());
     const fullSpokenClean = hasSpokenOnOrOffscreen
       ? sanitizeSpokenDialogueForFlowAudio(firstDialogueLine?.text ?? cut.spokenLine ?? '')
@@ -1201,7 +1266,21 @@ export function compileSceneFlowPackage(
       rawSlotPopulation.visibleHumanCount > 0 && !rawSlotPopulation.isHandOnlyInsert;
 
     let audioLine: string;
-    if (deliveryType === 'offscreen_os' && sanitizedSpoken && speakerName) {
+    if (deliveryType === 'vocal_nonverbal') {
+      const vocalDescRaw = sanitizeSpokenDialogueForFlowAudio(
+        firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? 'playful vocal sound',
+      )
+        .replace(/^[(\s]+|[)\s]+$/g, '')
+        .trim();
+      const descPhrase = vocalDescRaw
+        ? `${/^[aeiou]/i.test(vocalDescRaw) ? 'an' : 'a'} ${vocalDescRaw}`
+        : 'a vocal sound';
+      const vocalTail = sanitizedSpoken ? ` ${sanitizedSpoken}` : '';
+      audioLine =
+        rawSlotPopulation.visibleHumanCount === 0
+          ? 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
+          : `AUDIO: Clean dry solo human voice of ${onscreenSpeakerWithGender ?? 'Character'} making ${descPhrase}${vocalTail} synced naturally to their mouth, settling into quiet silence when finished. Zero synthetic sound effects, zero other voices, and no background music.`;
+    } else if (deliveryType === 'offscreen_os' && sanitizedSpoken && speakerName) {
       audioLine = hasVisibleHumanFace
         ? `AUDIO: Pure silent video output only, silent closed lips (natural closed silent lips). No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`
         : `AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music. NLE O.S. DIALOGUE TRACK — ${speakerName.toUpperCase()} (O.S.): ${sanitizedSpoken}`;
@@ -1232,7 +1311,7 @@ export function compileSceneFlowPackage(
           ? 'AUDIO: Pure silent video output only on a hand-insert close-up with zero faces onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.'
           : 'AUDIO: Pure silent video output only on a completely unpopulated frame with zero human presence onscreen. No spoken dialogue, zero sound effects, zero ambient foley, no background music.';
     }
-    audioLine = audioLine.replace(/["'“”‘’]/g, '');
+    audioLine = audioLine.replace(/["'“”‘’\u2026]/g, '');
 
     const defaultSlots: FlowFiveSlotBreakdown = {
       cameraLine,
@@ -1244,7 +1323,7 @@ export function compileSceneFlowPackage(
 
     const slots: FlowFiveSlotBreakdown =
       cut.customFlowPromptText && cut.customFlowPromptText.trim().length > 0
-        ? applyCustomFlowPromptToFiveSlots(cut.customFlowPromptText, defaultSlots)
+        ? applyCustomFlowPromptToFiveSlots(cut.customFlowPromptText, defaultSlots, shotTiming)
         : defaultSlots;
 
     const flowPrompt = [
@@ -1258,41 +1337,60 @@ export function compileSceneFlowPackage(
     let veoBase8sPrompt: string | null = null;
     let veoExtend7sPrompt: string | null = null;
     if (flowMode === 'VEO_31_8S_EXTEND') {
-      veoBase8sPrompt = [
-        cameraLine,
-        ingredientsLine,
-        sanitizeFlowNaturalProse(
-          `ACTION (8s VEO 3.1 BASE AT 1.0x REAL-TIME): First 8.0 seconds at natural 1.0x speed. From 0.0s to 2.0s: ${settleClean} From 2.0s to 8.0s: ${coreClean}${closedMouthActionClause}`,
-        ),
-        styleContinuityLine,
-        audioLine,
-      ].join('\n');
+      if (!shotTiming.needsVeoExtend) {
+        // Credit-saving Veo rule: T_gen <= 8s fits in a SINGLE base clip (veoExtend7sPrompt = null)
+        veoBase8sPrompt = [
+          cameraLine,
+          ingredientsLine,
+          sanitizeFlowNaturalProse(
+            `ACTION (${tGenStr}s VEO 3.1 SINGLE-CLIP BASE AT 1.0x REAL-TIME): Continuous ${tGenStr}-second take at natural 1.0x real-time motion speed (${tEditStr}s cut + 2s handles). From 0s to 1s (Lead-In Handle): Quiet 1s pre-action settle holding the starting pose from Frame 0 — ${settleClean} From 1s to ${coreEndStr}s (Core Cut Action — ${tEditStr}s): ${coreClean}${closedMouthActionClause} From ${coreEndStr}s to ${tGenStr}s (Lead-Out Handle): Clean 1s resting hold at the end pose — ${holdClean}`,
+          ),
+          styleContinuityLine,
+          audioLine,
+        ].join('\n');
+        veoExtend7sPrompt = null;
+      } else {
+        // T_gen > 8s: 8s base + exact remaining (T_gen - 8s) extend continuation
+        const extSecStr = formatDurationSecCompact(shotTiming.veoExtendDurationSec);
+        veoBase8sPrompt = [
+          cameraLine,
+          ingredientsLine,
+          sanitizeFlowNaturalProse(
+            `ACTION (8s VEO 3.1 BASE OF ${tGenStr}s AT 1.0x REAL-TIME): First 8s of ${tGenStr}-second take at natural 1.0x real-time motion speed (${tEditStr}s cut + 2s handles). From 0s to 1s (Lead-In Handle): Quiet 1s pre-action settle holding the starting pose from Frame 0 — ${settleClean} From 1s to 8s (Core Cut Action Part 1): ${coreClean}${closedMouthActionClause}`,
+          ),
+          styleContinuityLine,
+          audioLine,
+        ].join('\n');
 
-      const extendSilentPrefix = hasVisibleHumanFace
-        ? 'Pure silent video output only with closed silent lips'
-        : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen';
-      const extendAudioTail = veoExtendContinuationText
-        ? deliveryType === 'offscreen_os'
-          ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE O.S. CONTINUATION: ${veoExtendContinuationText}`
-          : deliveryType === 'voiceover_vo' && voFlowMode === 'scratch_flow'
-            ? `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}${hasVisibleHumanFace ? ', while onscreen lips stay closed and silent' : ' over a completely unpopulated frame'}, no background music.`
-            : deliveryType === 'voiceover_vo'
-              ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
-              : `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${onscreenSpeakerWithGender ?? speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, no background music.`
-        : hasVisibleHumanFace
-          ? 'Pure silent video output only with closed silent lips after final spoken syllable, zero sound effects, zero ambient foley, no background music.'
-          : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen, zero sound effects, zero ambient foley, no background music.';
+        const extendSilentPrefix = hasVisibleHumanFace
+          ? 'Pure silent video output only with closed silent lips'
+          : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen';
+        const extendAudioTail = veoExtendContinuationText
+          ? deliveryType === 'offscreen_os'
+            ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE O.S. CONTINUATION: ${veoExtendContinuationText}`
+            : deliveryType === 'voiceover_vo' && voFlowMode === 'scratch_flow'
+              ? `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; unseen narrator ${voiceoverSpeakerName ?? 'Narrator'} finishes steadily: ${veoExtendContinuationText}${hasVisibleHumanFace ? ', while onscreen lips stay closed and silent' : ' over a completely unpopulated frame'}, no background music.`
+              : deliveryType === 'voiceover_vo'
+                ? `${extendSilentPrefix}, zero sound effects, zero ambient foley, no background music. NLE V.O. GUIDE CONTINUATION: ${veoExtendContinuationText}`
+                : `Dry isolated dialogue voice track only with zero sound effects and zero ambient foley; ${onscreenSpeakerWithGender ?? speakerName ?? 'Speaker'} finishes speaking naturally at 1.0x pace: ${veoExtendContinuationText}, no background music.`
+          : hasVisibleHumanFace
+            ? 'Pure silent video output only with closed silent lips after final spoken syllable, zero sound effects, zero ambient foley, no background music.'
+            : 'Pure silent video output only on a completely unpopulated frame with zero human presence onscreen, zero sound effects, zero ambient foley, no background music.';
 
-      veoExtend7sPrompt = sanitizeFlowNaturalProse(
-        `VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8.0s to 15.0s with zero camera drift or background shift. Complete follow-through (${microStrokeClause.trim()}) and settle into ${holdClean} ${rawPopLock} ${extendAudioTail}`,
-      ).replace(/["'“”‘’]/g, '');
+        const remainingActionNote =
+          shotTiming.coreEndSec > 8
+            ? `From 8s to ${coreEndStr}s (Core Cut Action Finish): Complete follow-through (${microStrokeClause.trim()}) `
+            : '';
+        veoExtend7sPrompt = sanitizeFlowNaturalProse(
+          `VEO 3.1 EXTEND (+${extSecStr}s TO ${tGenStr}s AT 1.0x REAL-TIME): Continue locked ${cut.lensMm} 2D multiplane cel frame seamlessly from 8s to ${tGenStr}s with zero camera drift or background shift. ${remainingActionNote}From ${coreEndStr}s to ${tGenStr}s (Lead-Out Handle): Clean 1s resting hold at the end pose — ${holdClean} ${rawPopLock} ${extendAudioTail}`,
+        ).replace(/["'“”‘’]/g, '');
+      }
     }
 
-    const inFrame24 = 12;
-    const desiredFrames = Math.max(36, Math.min(324, Math.round(cut.editorialDurationSec * 24)));
-    const outFrame24 = Math.min(348, inFrame24 + desiredFrames);
-    const editorialFrames24 = outFrame24 - inFrame24;
-    const editorialDurationSec = Number((editorialFrames24 / 24).toFixed(4));
+    const inFrame24 = shotTiming.inFrame24;
+    const outFrame24 = shotTiming.outFrame24;
+    const editorialFrames24 = shotTiming.editorialFrames24;
+    const editorialDurationSec = shotTiming.editorialDurationSec;
     totalEditorialSec += editorialDurationSec;
 
     const triggerId: FilmLanguageTriggerId =
@@ -1332,6 +1430,7 @@ export function compileSceneFlowPackage(
         pacingMode: cut.scenePacingMode,
         lensMm: cut.lensMm,
         speechMode: cut.speechMode,
+        deliveryType,
         closedMouthOnVoiceover: isVoClosedMouth,
         isChairFreePov: cut.isChairFreePov,
         painterlyNonGibberishPrintLock: Boolean(cut.painterlyNonGibberishPrintLock),
@@ -1453,6 +1552,12 @@ export function compileSceneFlowPackage(
       era: scene.era,
       isNocturnalHint: roadmap.isNocturnalFloresHouse,
       shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
+      compositionLabel: COMPOSITION_LABELS[cut.composition],
+      isTactileInsert: Boolean(
+        cut.composition === CompositionType.TACTILE_INSERT ||
+          /Extreme\s+Close|Insert|Macro/i.test(SHOT_SCALE_LABELS[cut.shotSize]) ||
+          Number.parseInt(String(cut.lensMm), 10) >= 85,
+      ),
       actionText: `${settleClean} ${coreClean}`,
       primaryCharacter: characterIngredient,
       secondaryCharacter: secondaryCharacterCandidate,
@@ -1576,6 +1681,7 @@ export function compileSceneFlowPackage(
       customStyleNotes: options.customStyleNotes,
       flowMode,
       durationSec: editorialDurationSec,
+      totalDurationSec: cut.totalDurationSec ?? null,
       lensMm: cut.lensMm,
       shotScaleLabel: SHOT_SCALE_LABELS[cut.shotSize],
       compositionLabel: effectiveCompositionLabel,
@@ -1593,7 +1699,16 @@ export function compileSceneFlowPackage(
           }
         : null,
       sceneHandles: routedNonPrimaryHandles,
-      sceneLabels: sceneIngredients.map((s) => s.label),
+      sceneLabels:
+        flowReferenceSlots.length > 0
+          ? flowReferenceSlots
+              .filter(
+                (s) =>
+                  s.handle !== effectivePrimaryHandle &&
+                  s.slotRole !== 'character_secondary_master',
+              )
+              .map((s) => s.label)
+          : sceneIngredients.map((s) => s.label),
       ensembleCastLabels: ensembleCastLabels.length > 0 ? ensembleCastLabels : undefined,
       settleBeat0to2s: settleClean,
       coreActionBeat2to13s: coreClean,
@@ -1719,7 +1834,8 @@ export function compileSceneFlowPackage(
         : null,
     });
     const frame0SpeakerProfile =
-      deliveryType === 'onscreen' && (speakerName ?? voiceoverSpeakerName)
+      (deliveryType === 'onscreen' || deliveryType === 'vocal_nonverbal') &&
+      (speakerName ?? voiceoverSpeakerName)
         ? resolveCharacterGenderAgeProfile({
             name: speakerName ?? voiceoverSpeakerName,
             handle: effectiveSpeakerHandle,
@@ -1734,7 +1850,7 @@ export function compileSceneFlowPackage(
         ? compileLockedFrame0MotionOnlyFlowPrompt({
             shotId,
             sceneNumber,
-            durationSeconds: editorialDurationSec,
+            durationSeconds: shotTiming.dailyTotalDurationSec,
             focalMm: camAssignment?.canonicalFocalMm ?? 35,
             cameraMoveClause: `${SHOT_SCALE_LABELS[cut.shotSize]} ${effectiveCompositionLabel}`,
             singleBeatActionClause:
@@ -1757,6 +1873,7 @@ export function compileSceneFlowPackage(
               deliveryType === 'voiceover_vo'
                 ? (veoBaseOverrideText ?? voiceoverEditorialLine)
                 : (sanitizedSpoken ?? cut.spokenLine ?? null),
+            vocalDescriptor: firstDialogueLine?.parenthetical ?? cut.dialogueTone ?? null,
             voFlowMode,
             voiceLockedHandles: voiceCarryover.voiceLockedHandles,
             transitionBridge: modeCheck.validatedBridge,
@@ -1838,13 +1955,16 @@ export function compileSceneFlowPackage(
       flowPrompt,
       veoBase8sPrompt,
       veoExtend7sPrompt,
-      dailyTotalFrames24: 360,
+      leadInSec: shotTiming.leadInSec,
+      leadOutSec: shotTiming.leadOutSec,
+      dailyTotalDurationSec: shotTiming.dailyTotalDurationSec,
+      dailyTotalFrames24: shotTiming.dailyTotalFrames24,
       inFrame24,
       outFrame24,
       editorialFrames24,
       editorialDurationSec,
-      handleHeadFrames24: inFrame24,
-      handleTailFrames24: 360 - outFrame24,
+      handleHeadFrames24: shotTiming.leadInFrames24,
+      handleTailFrames24: shotTiming.leadOutFrames24,
       speechMode: cut.speechMode,
       speakerDisplayName: speakerName ?? voiceoverSpeakerName,
       sanitizedSpokenDialogue: fullSpokenClean ?? sanitizedSpoken,
@@ -2058,7 +2178,7 @@ export function exportSceneFlowMarkdown(pkg: CompiledSceneFlowPackage): string {
     `# ${pkg.sceneCode} — ${pkg.slugline}`,
     `**Title:** ${pkg.title} · **Era:** ${pkg.era} · **Act:** ${pkg.act} · **Pages:** ${pkg.pages}`,
     `**Total Theatrical Cuts:** ${pkg.totalCuts} · **Editorial Lens:** ${pkg.editorialLens} · **Pacing:** ${pkg.scenePacingMode}`,
-    `**Google Flow Mode:** ${pkg.flowMode === 'OMNI_FLASH_15S_720P' ? 'Omni Flash 1.2 · Video -> Ingredients · 16:9 · 15s (1.0x) · 720p Dailies' : 'Veo 3.1 · 8s Base + 7s Extend'}`,
+    `**Google Flow Mode:** ${pkg.flowMode === 'OMNI_FLASH_15S_720P' ? 'Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out) · Omni Flash 1.2 · 16:9 · 1.0x Real-Time' : 'Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out) · Veo 3.1 Single-Clip <=8s / Exact Extend >8s'}`,
     `**V.O. Mode:** ${pkg.voFlowMode === 'scratch_flow' ? 'Speak Scratch V.O. in Flow (Closed Onscreen Lips)' : 'NLE V.O. Track (Silent Closed Lips in Flow)'}`,
     '',
     `## Active Scene @Ingredients — Reference Image Plates (.png / .jpg / .webp for ${pkg.sceneCode})`,
@@ -2072,12 +2192,16 @@ export function exportSceneFlowMarkdown(pkg: CompiledSceneFlowPackage): string {
   ];
 
   for (const shot of pkg.shots) {
-    lines.push(`### Shot ${String(shot.shotNumber).padStart(2, '0')} — ${shot.title}`);
+    const cutStr = formatDurationSecCompact(shot.editorialDurationSec);
+    const genStr = formatDurationSecCompact(shot.dailyTotalDurationSec);
+    lines.push(
+      `### Shot ${String(shot.shotNumber).padStart(2, '0')} — ${shot.title} (${genStr}s Prompt [${cutStr}s Cut + 2s Handles])`,
+    );
     lines.push(
       `- **Trigger Purpose:** \`${shot.shotPurpose}\` (${shot.triggerLabel})`,
     );
     lines.push(
-      `- **Daily Filename:** \`${shot.dailyFilename}\` · **Track:** ${shot.trackRole} · **Premiere Select:** Frame ${shot.inFrame24} -> ${shot.outFrame24} (${shot.editorialDurationSec.toFixed(2)}s)`,
+      `- **Daily Filename:** \`${shot.dailyFilename}\` · **Track:** ${shot.trackRole} · **Flow Prompt:** ${genStr}s (${cutStr}s Cut + 2s Handles, ${shot.dailyTotalFrames24}f) · **Premiere Select:** Frame ${shot.inFrame24} -> ${shot.outFrame24}`,
     );
     if (shot.deliveryType === 'voiceover_vo' && shot.voiceoverEditorialLine) {
       lines.push(
@@ -2095,7 +2219,8 @@ export function exportSceneFlowMarkdown(pkg: CompiledSceneFlowPackage): string {
     lines.push(shot.veoBase8sPrompt ?? shot.compiledFlowPrompt);
     lines.push('```');
     if (shot.veoExtend7sPrompt) {
-      lines.push('- **Veo 3.1 (+7s Extend Prompt):**');
+      const extStr = formatDurationSecCompact(Math.max(1, shot.dailyTotalDurationSec - 8));
+      lines.push(`- **Veo 3.1 (+${extStr}s Extend Prompt):**`);
       lines.push('```text');
       lines.push(shot.veoExtend7sPrompt);
       lines.push('```');
@@ -2366,8 +2491,8 @@ export function compileCombinedSceneFlowPrompt(
 
   const flowModeBanner =
     pkg.flowMode === 'OMNI_FLASH_15S_720P'
-      ? 'Google Flow · Omni Flash 1.2 · Video -> Ingredients · 16:9 · 15.0s (1.0x Real-Time) · 720p Dailies'
-      : 'Google Flow · Veo 3.1 · 8.0s Base + 7.0s Seamless Extend · 16:9 · 720p Dailies';
+      ? 'Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out) · Omni Flash 1.2 · Video -> Ingredients · 16:9 · 1.0x Real-Time · 720p Dailies'
+      : 'Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out) · Veo 3.1 Single-Clip <=8s / Exact Extend >8s · 16:9 · 720p Dailies';
 
   const lines: string[] = [
     `WHOLE-SCENE GOOGLE FLOW MASTER PROMPT — ${projectTitle.toUpperCase()}`,
@@ -2375,8 +2500,8 @@ export function compileCombinedSceneFlowPrompt(
     `TITLE & ERA: ${pkg.title} · ${pkg.era} · ${pkg.act} · ${pkg.pages}`,
     `VISUAL STYLE LOCK: ${styleLabel}`,
     `CAMERA STAND LOCK: ${cameraLabel}`,
-    `FLOW GENERATION MODE: ${flowModeBanner}`,
-    `TOTAL THEATRICAL SHOTS IN SCENE: ${pkg.totalCuts} (${pkg.estimatedEditorialDurationSec.toFixed(1)}s Premiere 24fps Editorial Select Duration)`,
+    `FLOW MODE & SPEED: ${flowModeBanner}`,
+    `TOTAL THEATRICAL SHOTS IN SCENE: ${pkg.totalCuts} (${Math.round(pkg.estimatedEditorialDurationSec)}s Premiere 24fps Editorial Select Duration)`,
     '',
     `CONSOLIDATED SCENE @INGREDIENTS IMAGE PLATES (${pkg.activeIngredientsUsed.length} Active Image Plates for ${pkg.sceneCode} — .png / .jpg / .webp ONLY):`,
     ...pkg.activeIngredientsUsed.map(
@@ -2391,11 +2516,13 @@ export function compileCombinedSceneFlowPrompt(
   for (const shot of pkg.shots) {
     const padShot = String(shot.shotNumber).padStart(2, '0');
     const customTag = shot.isDirectorOverride ? ' · CUSTOM DIRECTOR SHOT' : '';
+    const cutStr = formatDurationSecCompact(shot.editorialDurationSec);
+    const genStr = formatDurationSecCompact(shot.dailyTotalDurationSec);
     lines.push(
-      `=== SHOT ${padShot} (${shot.dailyFilename}) — ${shot.title}${customTag} ===`,
+      `=== SHOT ${padShot} (${shot.dailyFilename}) — ${shot.title} · ${genStr}s Prompt [${cutStr}s Cut + 2s Handles]${customTag} ===`,
     );
     lines.push(
-      `PURPOSE & TIMING: ${shot.shotPurpose} (${shot.triggerLabel}) · Track ${shot.trackRole} · Premiere 24fps Frames ${shot.inFrame24}-${shot.outFrame24} (${shot.editorialDurationSec.toFixed(2)}s) · Attach Image Plates: ${shot.allHandles.map((h) => `${h} (${handleToImagePlateFilename(h)})`).join(', ')}`,
+      `PURPOSE & TIMING: ${shot.shotPurpose} (${shot.triggerLabel}) · Track ${shot.trackRole} · ${genStr}s Prompt [${cutStr}s Cut + 2s Handles] (${shot.dailyTotalFrames24}f) · Premiere 24fps Frames ${shot.inFrame24}-${shot.outFrame24} · Attach Image Plates: ${shot.allHandles.map((h) => `${h} (${handleToImagePlateFilename(h)})`).join(', ')}`,
     );
     if (shot.deliveryType === 'voiceover_vo' && shot.voiceoverEditorialLine) {
       lines.push(
@@ -2474,7 +2601,7 @@ function buildDeduplicatedSceneFlowPacketInternal(
   const headerLines: string[] = [
     `=== SCENE ${pkg.sceneNumber} MASTER CONTINUITY LOCK (GOOGLE FLOW AGENT — ${pkg.sceneCode}${batchHeaderTag}) ===`,
     `SLUGLINE & ERA: ${pkg.slugline} · ${pkg.title} (${pkg.era})`,
-    `FLOW MODE & SPEED: ${pkg.flowMode === 'VEO_31_8S_EXTEND' ? 'Veo 3.1 (8.0s Base + 7.0s Extend, <=14 spoken words per 8s clip)' : 'Omni Flash 1.2 (15.0s Dailies, <=30 spoken words per clip)'} · 1.0x real-time motion · 24.000 fps · clean uncaptioned frame, no background music.`,
+    `FLOW MODE & SPEED: Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out) · ${pkg.flowMode === 'VEO_31_8S_EXTEND' ? 'Veo 3.1 Single-Clip <=8s / Exact Extend >8s (<=14 spoken words per 8s base)' : 'Omni Flash 1.2 (<=30 spoken words per clip)'} · 1.0x real-time motion · 24.000 fps · clean uncaptioned frame, no background music.`,
     `MASTER VISUAL & CAMERA DISCIPLINE (APPLIES TO ALL SHOTS BELOW — DO NOT REPEAT): ${styleClause}; ${cameraClause}; paper and signs remain painterly and blank. ${watchRule}`,
     `VOICEOVER POLICY: ${voRule}`,
     `ATTACH REFERENCE IMAGE PLATES (.png / .jpg / .webp ONLY — MAX 3 PER SHOT):`,
@@ -2491,6 +2618,8 @@ function buildDeduplicatedSceneFlowPacketInternal(
     const pad2 = String(sh.shotNumber).padStart(2, '0');
     const rawCut = pkg.rawCuts[sh.shotNumber - 1];
     const scaleShort = sh.shotScaleLabel.replace(/\s*\(\d+mm\)/g, '').trim();
+    const cutStr = formatDurationSecCompact(sh.editorialDurationSec);
+    const genStr = formatDurationSecCompact(sh.dailyTotalDurationSec);
     const plateStr =
       sh.flowReferenceSlots.length > 0
         ? sh.flowReferenceSlots
@@ -2512,7 +2641,13 @@ function buildDeduplicatedSceneFlowPacketInternal(
     const firstLine = sh.dialogueLines[0];
 
     let audioDelta: string;
-    if (sh.deliveryType === 'onscreen' && firstLine?.text) {
+    if (sh.deliveryType === 'vocal_nonverbal' && firstLine?.text) {
+      const spk = firstLine.speakerHandle
+        ? `${firstLine.speakerHandle} ${firstLine.speaker}`
+        : firstLine.speaker;
+      const tone = firstLine.parenthetical ? ` (${firstLine.parenthetical})` : '';
+      audioDelta = `CLEAN DRY SOLO HUMAN VOCAL SOUND (ZERO SYNTHETIC SFX/MUSIC): ${spk}${tone} makes ${firstLine.text}`;
+    } else if (sh.deliveryType === 'onscreen' && firstLine?.text) {
       const spk = firstLine.speakerHandle
         ? `${firstLine.speakerHandle} ${firstLine.speaker}`
         : firstLine.speaker;
@@ -2537,13 +2672,17 @@ function buildDeduplicatedSceneFlowPacketInternal(
       audioDelta = 'PURE SILENT VIDEO OUTPUT (closed silent lips, zero sound effects, zero music).';
     }
 
+    const extDurLabel = sh.veoExtend7sPrompt
+      ? formatDurationSecCompact(Math.max(1, sh.dailyTotalDurationSec - 8))
+      : null;
+
     shotDeltaLines.push(
-      `SHOT ${pad2} (${sh.shotId} · ${sh.editorialDurationSec.toFixed(1)}s · ${sh.lensMm} ${scaleShort} · ${sh.compositionLabel}${sh.eyelineLock ? ` ${sh.eyelineLock}` : ''})`,
+      `SHOT ${pad2} (${sh.shotId} · ${genStr}s Prompt [${cutStr}s Cut + 2s Handles] · ${sh.lensMm} ${scaleShort} · ${sh.compositionLabel}${sh.eyelineLock ? ` ${sh.eyelineLock}` : ''})`,
       `  Plates: ${plateStr}`,
       `  Action: ${actionDelta}`,
       `  Audio: ${audioDelta}`,
-      ...(sh.veoExtend7sPrompt
-        ? [`  Veo +7s Extend: ${sh.veoExtend7sPrompt}`]
+      ...(sh.veoExtend7sPrompt && extDurLabel
+        ? [`  Veo +${extDurLabel}s Extend: ${sh.veoExtend7sPrompt}`]
         : []),
       '',
     );
@@ -2577,9 +2716,11 @@ function buildStandaloneSceneFlowQueueListInternal(
   const targetShots = sliceShotsForBatch(pkg.shots, batchRange);
   return targetShots
     .map((sh) => {
+      const cutStr = formatDurationSecCompact(sh.editorialDurationSec);
+      const genStr = formatDurationSecCompact(sh.dailyTotalDurationSec);
       if (!includeHandles) {
         return [
-          `--- ${sh.shotId} (${sh.editorialDurationSec.toFixed(1)}s) ---`,
+          `--- ${sh.shotId} (${genStr}s Prompt [${cutStr}s Cut + 2s Handles]) ---`,
           formatShotPromptForCopy(sh, {
             promptMode: 'flow_2d',
             includePlateHandlesOnCopy: false,
@@ -2587,7 +2728,7 @@ function buildStandaloneSceneFlowQueueListInternal(
         ].join('\n');
       }
       return [
-        `--- ${sh.shotId} (${sh.dailyFilename} · ${sh.editorialDurationSec.toFixed(1)}s · Attach Image Plates: ${sh.allHandles.map((h) => handleToImagePlateFilename(h)).join(', ')}) ---`,
+        `--- ${sh.shotId} (${sh.dailyFilename} · ${genStr}s Prompt [${cutStr}s Cut + 2s Handles] · Attach Image Plates: ${sh.allHandles.map((h) => handleToImagePlateFilename(h)).join(', ')}) ---`,
         formatShotPromptForCopy(sh, {
           promptMode: 'flow_2d',
           includePlateHandlesOnCopy: true,
@@ -2787,7 +2928,7 @@ export function formatScenePacketForCopy(
       ? stripPlateFilenamesAndHandlesFromProse(sh.veoExtend7sPrompt)
       : null;
     lines.push(
-      `SHOT ${pad2} (${sh.shotId} · ${scaleShort} · ${sh.editorialDurationSec.toFixed(1)}s)`,
+      `SHOT ${pad2} (${sh.shotId} · ${scaleShort} · ${formatDurationSecCompact(sh.editorialDurationSec)}s)`,
       sh.plainDirectionPrompt,
       ...(veoTail ? [veoTail] : []),
       '',

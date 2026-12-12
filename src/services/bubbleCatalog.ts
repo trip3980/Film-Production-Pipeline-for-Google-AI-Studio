@@ -119,9 +119,9 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     id: 'whisper_of_the_heart_1995',
     filmTitleYear: 'Whisper of the Heart (1995)',
     group: 'global_baseline',
-    whyDiscipline: 'Lived-in teenage neighborhood sketchbooks, warm sunlit interior craftsmanship, and gentle creative longing.',
+    whyDiscipline: 'Lived-in teenage neighborhood warmth, sunlit interior craftsmanship, and gentle creative longing.',
     flowVisualTranslation:
-      'Sun-warmed lived-in neighborhood brushwork with tactile sketchbooks, brass desk clutter, open window breezes, and unhurried teenage creative concentration in late afternoon golden light.',
+      'Sun-warmed lived-in neighborhood brushwork, soft afternoon ambient warmth, gentle cel linework, and unhurried teenage creative concentration.',
     blenderCameraTranslation:
       'Locked tripod prime at desk eye-level framing sketchbook hand paths against window depth markers.',
     blenderFocalMm: '35mm',
@@ -177,7 +177,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'global_baseline',
     whyDiscipline: 'Fragmented memory reconstruction, tactile evidence close-ups (photographs, notes, wristwatches), and chronological locks.',
     flowVisualTranslation:
-      'Sharp forensic close-ups of tactile evidence keepsakes—wristwatches, sepia photographs, folded paper, and motel keys—anchored cleanly in crisp memory lighting without readable printed text.',
+      'Sharp forensic focus and crisp memory lighting separating tactile keepsakes and blank paper planes cleanly without readable printed text.',
     blenderCameraTranslation:
       'Locked macro-insert tripod camera square to tabletop prop plane with tight key-light shadow falloff.',
     blenderFocalMm: '85mm',
@@ -221,7 +221,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'grief_family_animals_memory',
     whyDiscipline: 'Architectural chill, lingering empty doorways, breath held before painful truth, and isolated warm red accents.',
     flowVisualTranslation:
-      'Controlled architectural chill in still hallways with lingering doorways, subtle cool indigo shadows offset by a single warm tungsten lamp, and motionless dread or grief.',
+      'Controlled atmospheric chill with subtle cool indigo shadows offset by warm practical tungsten contrast and motionless dread or grief.',
     blenderCameraTranslation:
       'Rigid centered hallway tripod placement aligned down doorway thresholds toward darkened room interiors.',
     blenderFocalMm: '35mm',
@@ -249,7 +249,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'grief_family_animals_memory',
     whyDiscipline: 'Mythic father-son storytelling warmth, larger-than-life family legend softening hard truth.',
     flowVisualTranslation:
-      'Luminous warm family-legend glow where weathered kitchen light or sepia lawn sunlight heightens mythic storytelling tenderness between father and son.',
+      'Luminous warm family-legend glow with golden highlights heightening mythic storytelling tenderness between father and son.',
     blenderCameraTranslation:
       'Balanced medium-wide frame placing elder and youth rigs across oak table axis under warm key beam.',
     blenderFocalMm: '35mm',
@@ -263,7 +263,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'grief_family_animals_memory',
     whyDiscipline: 'Earnest chronological sweep across decades, symbolic keepsakes floating on quiet air, and uncluttered Americana backdrops.',
     flowVisualTranslation:
-      'Clear earnest chronological storytelling across distinct American eras with clean foreground keepsakes, calm centered eyelines, and gentle breeze movement through stillness.',
+      'Clear earnest chronological storytelling across distinct American eras with calm centered eyelines and gentle atmospheric movement through stillness.',
     blenderCameraTranslation:
       'Straight-on centered tripod framing preserving foreground bench/porch anchor against era backdrop.',
     blenderFocalMm: '50mm',
@@ -307,7 +307,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Nimble teenage masquerade, crisp suits and checks, breezy confidence hiding loneliness beneath crisp surfaces.',
     flowVisualTranslation:
-      'Crisp tailored mid-century-to-1981 poise with confident stride geometry, gleaming brass bank windows, crisp checkbooks, and poised teen charm masking vulnerability.',
+      'Crisp tailored 1981 poise with confident stride geometry, clean architectural reflections, and poised teen charm masking vulnerability.',
     blenderCameraTranslation:
       'Smooth eye-level tracking rig following brisk upright walk cycle past bank counter and doorway.',
     blenderFocalMm: '35mm',
@@ -321,7 +321,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Propulsive rhythmic voiceover narration paired with tight back-room glances, cash drops, and booth table power.',
     flowVisualTranslation:
-      'Propulsive narrative swagger pairing crisp closed-lip reflective narration cues with tight vinyl booth power angles, knowing glances, and deliberate hand-prop punctuation.',
+      'Propulsive narrative swagger pairing grounded staging geometry with sharp eye-line power angles, knowing glances, and deliberate physical punctuation.',
     blenderCameraTranslation:
       'Phone-tracked Higgsfield foreground booth framing gliding cleanly to tight reaction eye-line.',
     blenderFocalMm: '35mm',
@@ -335,7 +335,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Symmetrical neon sheen, analytical power scrutiny, and cold luxury lighting over unspoken threat.',
     flowVisualTranslation:
-      'Balanced symmetrical neon-and-mahogany framing with crisp rim reflections on polished lacquer, tailored lapels, and measured stillness masking unspoken power.',
+      'Balanced symmetrical framing with crisp specular rim reflections, rich shadow contrast, and measured stillness masking unspoken power.',
     blenderCameraTranslation:
       'Dead-level symmetrical tripod camera centering power desk or desert horizon on frame axis.',
     blenderFocalMm: '28mm',
@@ -349,7 +349,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'High-velocity luxury spree acceleration, glittering excess montage pacing, and unapologetic bravado.',
     flowVisualTranslation:
-      'Rapid glittering boutique-and-showroom momentum with crisp bright specular highlights on silk shirts, leather interiors, and brisk kinetic gesture.',
+      'Rapid glittering momentum with crisp bright specular highlights, vivid tonal contrast, and brisk kinetic gesture.',
     blenderCameraTranslation:
       'Handheld Higgsfield phone-tracked kinetic sweep snapping rapidly onto crisp prop handoff poses.',
     blenderFocalMm: '28mm',
@@ -363,7 +363,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Two young outsiders bluffing big rooms, desert/coastal bravado, and sudden reality checks.',
     flowVisualTranslation:
-      'Sardonic sun-bleached institutional realism showing two young bluffers stepping into oversized walnut offices and bright parking lots over escalating stakes.',
+      'Sardonic sun-bleached institutional realism with crisp architectural depth and composed stillness over escalating stakes.',
     blenderCameraTranslation:
       'Balanced phone-tracked two-shot contrasting foreground visitor rig with broad executive table.',
     blenderFocalMm: '35mm',
@@ -377,7 +377,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Dry clinical voiceover detachment, geopolitical cold-irony tableaux, and spotless formal portraits above violence.',
     flowVisualTranslation:
-      'Dry clinical detachment framing formal state portraits, polished mahogany tables, and nocturnal oil-derrick harbors with cool composed geometry.',
+      'Dry clinical detachment with cool composed geometry, clean symmetrical planes, and measured visual restraint.',
     blenderCameraTranslation:
       'Clinical centered tripod framing aligned squarely with state portrait wall and desk edges.',
     blenderFocalMm: '50mm',
@@ -391,7 +391,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Precision wristwatch focus, neat symmetrical bureaucracy, and dry inner narration bumping against real life.',
     flowVisualTranslation:
-      'Crisp geometric precision centering analog wristwatches, orderly desks, chalkboards, and dry reflective inner-voice stillness inside structured rooms.',
+      'Crisp geometric precision with orderly symmetrical framing and dry reflective stillness inside structured spaces.',
     blenderCameraTranslation:
       'Locked symmetrical tripod placement snapping from upright posture grid to exact wrist-level prop box.',
     blenderFocalMm: '65mm',
@@ -405,7 +405,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: '1980s dorm-hall eccentricity, analog synthesizer tech clutter, late-night intellect, and deadpan academic rebellion.',
     flowVisualTranslation:
-      '1981 prep-dorm tactile eccentricity packed with patch cords, chess boards, analog electronics, chalkboard glare, and sly late-night intellectual wit.',
+      '1981 prep-school eccentricity with tactile hand-painted detail, crisp ambient contrast, and sly late-night intellectual wit.',
     blenderCameraTranslation:
       'Grounded dorm room master showing twin halves contrast and dense desk prop bounding volumes.',
     blenderFocalMm: '28mm',
@@ -419,7 +419,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: '1980s teenage bedroom alchemy, mismatched roommate awkwardness, and neon suburban night absurdism.',
     flowVisualTranslation:
-      'Crisp 1980s suburban teen absurdism balancing awkward bedroom props, mismatched roommate spaces, and bright neon roadside humor.',
+      'Crisp 1980s suburban teen absurdism balancing awkward spatial contrast and bright kinetic color accents.',
     blenderCameraTranslation:
       'Wide split-room tripod composition isolating contrasting left and right bedroom prop clusters.',
     blenderFocalMm: '28mm',
@@ -433,7 +433,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Sunlit California/Chicago hooky exhilaration, museum/art contemplation pause, and gleaming sports-car freedom.',
     flowVisualTranslation:
-      'Sun-drenched hooky exhilaration pairing gleaming open-top sports-car highway freedom with hushed wide-eyed museum gallery awe and knowing glances.',
+      'Sun-drenched 1980s exhilaration pairing bright open-air freedom with hushed wide-eyed contemplative stillness and knowing glances.',
     blenderCameraTranslation:
       'Clean exterior vehicle profile rig paired with calm stationary gallery contemplation hold.',
     blenderFocalMm: '35mm',
@@ -447,7 +447,7 @@ export const FILM_DISCIPLINE_REGISTRY: ReadonlyArray<FilmDisciplineSpec> = [
     group: 'momentum_vo_youth_irony',
     whyDiscipline: 'Scrappy outsider climbing Manhattan/Beverly Hills corporate corridors, quick suit-change hustle, and NYC loft grit.',
     flowVisualTranslation:
-      'Brisk 1980s striver hustle weaving past mirrored dressing rooms, Manhattan brick walk-ups, corporate corridors, and resourceful upward reinvention.',
+      'Brisk 1980s striver hustle with crisp architectural sightlines, warm brick-and-daylight contrast, and resourceful upward reinvention.',
     blenderCameraTranslation:
       'Measured corridor tracking shot framing protagonist entry through threshold doors into bright loft light.',
     blenderFocalMm: '35mm',
@@ -689,7 +689,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     subCategory: '1981 Warm Afternoon',
     label: '1981 Warm July Afternoon Light',
     promptClause:
-      'warm dusty July 1981 Santa Amelia afternoon sunlight slanting across stucco plaster and worn oak floorboards',
+      'warm dusty July 1981 Santa Amelia afternoon sunlight and natural architectural tonal warmth',
     artistDescription:
       'Naturalistic 1981 working-class Southern California heat without glossy digital bloom.',
     blenderClause:
@@ -700,9 +700,9 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     id: 'loc_nocturnal_indigo_1228am',
     category: 'location_lighting',
     subCategory: 'Nocturnal Indigo',
-    label: '12:28 A.M. Nocturnal Indigo & Brass Lamp',
+    label: '12:28 A.M. Nocturnal Indigo & Practical Lamp',
     promptClause:
-      'quiet nocturnal 1981 indigo shadow lit softly by one warm bedside brass lamp and uncovered plaster wall outlets',
+      'quiet nocturnal 1981 indigo shadow lit softly by warm practical tungsten contrast',
     artistDescription:
       'Creates intimate midnight stillness before and after Flight 245 without pitch-black muddiness.',
     blenderClause:
@@ -715,7 +715,7 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
     subCategory: 'North-Light & Coastal',
     label: 'Cool North-Light / Coastal Glass',
     promptClause:
-      'crisp overcast north-light studio sky and cool coastal ocean fog illuminating easels and timber rafters evenly',
+      'crisp overcast north-light sky and cool coastal ocean haze illuminating surfaces evenly',
     artistDescription:
       'Clean shadow-free north light for Valverde Life Drawing Studio and Palos Verdes campus exterior scenes.',
     blenderClause:
@@ -776,6 +776,19 @@ export const BASE_CATALOG_BUBBLES: ReadonlyArray<PromptBubble> = [
       'Strips quotation marks and outputs dry isolated spoken dialogue without music, SFX, or foley.',
     blenderClause:
       'Character jaw bone opens cleanly across spoken dialogue window inside active shot frames; lane marked A1_DRY_DIALOGUE.',
+    authorityMode: 'blend_both',
+  },
+  {
+    id: 'audio_vocal_nonverbal',
+    category: 'audio_dialogue',
+    subCategory: 'Vocal Sound (Mouth SFX)',
+    label: 'Solo Non-Verbal Human Mouth Sound (No Engine SFX)',
+    promptClause:
+      'clean dry solo human voice making natural non-verbal mouth sound synced to character lips; zero synthetic mechanical sound effects',
+    artistDescription:
+      'Allows natural playful mouth sounds, humming, laughter, sighs, or breath synced cleanly to character mouth without mechanical or background noise.',
+    blenderClause:
+      'Character jaw bone animates naturally for non-verbal vocalization window inside active shot frames; lane marked A1_DRY_VOCAL_SFX.',
     authorityMode: 'blend_both',
   },
   {

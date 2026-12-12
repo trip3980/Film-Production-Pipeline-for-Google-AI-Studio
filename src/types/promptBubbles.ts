@@ -23,7 +23,12 @@ export type BlenderCameraRigMode =
   | 'handheld_phone_track'
   | 'dolly_pan_track';
 
-export type DialogueDeliveryType = 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'silent';
+export type DialogueDeliveryType =
+  | 'onscreen'
+  | 'offscreen_os'
+  | 'voiceover_vo'
+  | 'vocal_nonverbal'
+  | 'silent';
 
 export type VoiceoverFlowMode = 'nle_track' | 'scratch_flow';
 

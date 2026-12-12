@@ -25,9 +25,10 @@ export function formatSceneStartTimecode24(sceneNumber: number): {
 
 /**
  * Generates `SC<NNN>_Premiere_Dailies_24fps.xml` (Final Cut Pro 7 `xmeml` v4)
- * linking `./SC<NNN>_SHOT01.mp4` .. `./SC<NNN>_SHOT<NN>.mp4` (15.0s / 360-frame Flow 720p dailies)
- * inside a 3840x2160 @ 24fps non-drop sequence ready for Premiere offline cut ->
- * Adobe Media Encoder 4K Apple ProRes 422 LT online master export.
+ * linking `./SC<NNN>_SH01.mp4` .. `./SC<NNN>_SH<NN>.mp4` (Cut-Matched Flow 720p dailies:
+ * `editorialFrames24 + 48` total frames with 24f / 1.0s lead-in and 24f / 1.0s lead-out handles,
+ * `in=24`, `out=24 + editorialFrames24`) inside a 3840x2160 @ 24fps non-drop sequence ready for
+ * Premiere offline cut -> Adobe Media Encoder 4K Apple ProRes 422 LT online master export.
  */
 export function buildScenePremiereDailiesXml(pkg: CompiledSceneFlowPackage): string {
   return exportCompositionToAdobePremiereXml(buildSceneCompositionModel(pkg));

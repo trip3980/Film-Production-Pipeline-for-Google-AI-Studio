@@ -291,10 +291,10 @@ export function buildFlowWorkspaceSetupBundle(params: {
       settingLabel: 'Video Model',
       recommendedValue:
         flowMode === 'VEO_31_8S_EXTEND'
-          ? 'Veo 3.1 (8s Base + 7s Extend)'
-          : 'Omni Flash 1.2 (15.0s 720p Dailies)',
+          ? 'Veo 3.1 (Single ≤8s Base · Extend Only When >8s)'
+          : 'Omni Flash 1.2 (Cut-Matched Dailies: Cut + 2.0s)',
       rationale:
-        'Omni Flash 1.2 renders full 15.0-second 24fps dailies with 0.5s head/tail handles for offline NLE trimming.',
+        'Generates each clip at its exact editorial duration plus 1.0s lead-in and 1.0s lead-out handles (24f head/tail @ 24fps) for zero wasted credits and clean NLE trimming.',
     },
     {
       id: 'orientation',

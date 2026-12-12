@@ -8,6 +8,7 @@ import {
 import type { TheatricalCutDescriptor } from '../lib/shotDecisionEngine';
 import { buildFlowMasterId } from '../services/flowMasterSheetEngine';
 import { linkedPlateToManualSlotLink } from '../services/plateAutoMatcher';
+import { toWholeCutSeconds } from '../utils/rationalTime';
 import {
   getPromptModeWorkspaceMeta,
   summarizeBlenderPrevizSections,
@@ -74,6 +75,8 @@ function formatPlainAudioLabel(shot: CompiledFlowShot): string {
   switch (shot.deliveryType) {
     case 'onscreen':
       return 'Spoken Dialogue';
+    case 'vocal_nonverbal':
+      return 'Vocal Sound (Mouth SFX)';
     case 'offscreen_os':
       return 'Off-Screen Dialogue';
     case 'voiceover_vo':
@@ -261,7 +264,8 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
     }
   };
 
-  const roundedSec = Math.max(1, Math.round(shot.editorialDurationSec));
+  const cutSec = toWholeCutSeconds(shot.editorialDurationSec, 2, 13);
+  const flowPromptSec = cutSec + 2;
   const framingLabel = formatHumanFramingLabel(shot.shotScaleLabel);
   const audioLabel = formatPlainAudioLabel(shot);
   const slots = shot.flowReferenceSlots.slice(0, 3);
@@ -376,14 +380,16 @@ const FlowShotCardInner: React.FC<FlowShotCardProps> = ({
             ·
           </span>
           <span className="text-slate-200 font-medium">
-            {framingLabel} · {roundedSec}s
+            {framingLabel} · {cutSec}s Cut ({flowPromptSec}s Prompt)
           </span>
           <span aria-hidden="true" className="text-slate-600">
             ·
           </span>
           <span
             className={
-              shot.deliveryType === 'onscreen' || shot.deliveryType === 'offscreen_os'
+              shot.deliveryType === 'onscreen' ||
+              shot.deliveryType === 'offscreen_os' ||
+              shot.deliveryType === 'vocal_nonverbal'
                 ? 'text-slate-200'
                 : shot.deliveryType === 'voiceover_vo'
                   ? 'text-amber-200/90'

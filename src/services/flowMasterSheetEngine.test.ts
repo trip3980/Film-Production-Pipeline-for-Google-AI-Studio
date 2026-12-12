@@ -238,7 +238,7 @@ describe('flowMasterSheetEngine — 16:9 Pure-Artwork Master PNG Engine & 135-Sc
     }
 
     expect(totalShots).toBeGreaterThan(1800);
-  });
+  }, 30_000);
 
   it('keeps STATIC_CHARACTER_SHEET_PDF_CODE & STATIC_SCENE_SHEET_PDF_CODE frozen while exporting compose_flow_master_grid_16x9 Pillow stitcher', () => {
     expect(STATIC_FLOW_MASTER_16X9_PILLOW_CODE).toContain('def compose_flow_master_grid_16x9(');

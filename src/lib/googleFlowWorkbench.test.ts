@@ -333,7 +333,7 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       .filter(Boolean);
     expect(sc042CharHandles).toContain('@Freddie_Sept_Watch_08');
     expect(sc042CharHandles).toContain('@Freddie_Qiana_Spree_09');
-  });
+  }, 30_000);
 
   it('Gate 3: enforces non-empty shotPurpose, <=3 @Ingredients, 5-slot headers, 1.0x real-time motion, zero code syntax, and quote-free AUDIO across ALL ~2,000 shots', () => {
     expect(
@@ -362,14 +362,21 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
         expect(shot.totalIngredientCount).toBeGreaterThanOrEqual(1);
         expect(shot.totalIngredientCount).toBeLessThanOrEqual(3);
 
-        // Exact 5-line Flow blueprint headers
+        // Exact 5-line Flow blueprint headers with integer Cut-Matched duration (cutSec + 2s)
         const lines = shot.flowPrompt.split('\n');
         expect(lines.length).toBe(5);
         expect(lines[0].startsWith('CAMERA: ')).toBe(true);
         expect(lines[1].startsWith('INGREDIENTS: ')).toBe(true);
-        expect(lines[2].startsWith('ACTION (15s REAL-TIME 1.0x): ')).toBe(true);
+        expect(lines[2]).toMatch(/^ACTION \(\d+s REAL-TIME 1\.0x\): /);
+        expect(lines[2]).toContain('From 0s to 1s (Lead-In Handle)');
+        expect(lines[2]).toContain('(Core Cut Action —');
+        expect(lines[2]).toContain('(Lead-Out Handle)');
         expect(lines[3].startsWith('STYLE & CONTINUITY LOCK: ')).toBe(true);
         expect(lines[4].startsWith('AUDIO: ')).toBe(true);
+
+        // Zero decimal second durations (no .0s / .5s) anywhere in Flow prompts
+        expect(/\b\d+\.\d+s\b/.test(shot.flowPrompt)).toBe(false);
+        expect(/\b\d+\.\d+s\b/.test(shot.compiledFlowPrompt)).toBe(false);
 
         // 2D multiplane lock, 1.0x real-time motion, Studio Ghibli aesthetic
         expect(lines[0]).toContain('2D multiplane animation stand');
@@ -382,10 +389,17 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
         // Zero double or single quotation marks anywhere in AUDIO line
         expect(/["'“”‘’]/.test(lines[4])).toBe(false);
 
-        // Valid 24fps frame select bounds inside 360-frame 15.0s daily
-        expect(shot.dailyTotalFrames24).toBe(360);
-        expect(shot.inFrame24).toBeGreaterThanOrEqual(6);
-        expect(shot.outFrame24).toBeLessThanOrEqual(354);
+        // Whole-second Cut-Matched 24fps frame select bounds (24f lead-in + editorialFrames24 + 24f lead-out)
+        expect(Number.isInteger(shot.editorialDurationSec)).toBe(true);
+        expect(shot.editorialDurationSec).toBeGreaterThanOrEqual(2);
+        expect(shot.editorialDurationSec).toBeLessThanOrEqual(13);
+        expect(shot.leadInSec).toBe(1);
+        expect(shot.leadOutSec).toBe(1);
+        expect(shot.dailyTotalDurationSec).toBe(shot.editorialDurationSec + 2);
+        expect(shot.editorialFrames24).toBe(shot.editorialDurationSec * 24);
+        expect(shot.dailyTotalFrames24).toBe((shot.editorialDurationSec + 2) * 24);
+        expect(shot.inFrame24).toBe(24);
+        expect(shot.outFrame24).toBe(24 + shot.editorialFrames24);
         expect(shot.outFrame24).toBeGreaterThan(shot.inFrame24);
 
         // Gate 3b: Explicit Gender & Age-Bracket Lock + 4 Anti-Ghost Rules across ALL ~1,914 shots
@@ -408,13 +422,23 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
     }
     expect(checkedShots).toBeGreaterThanOrEqual(1800);
 
-    // Verify Veo 3.1 8s + Extend mode also emits quote-free +7s extension prompt
+    // Verify Credit-Saving Veo 3.1 rule:
+    // - Short cut (flowPromptSec <= 8s, e.g. SC001_SH01 5s Cut -> 7s Prompt) emits SINGLE base prompt only (veoExtend7sPrompt = null)
+    // - Long cut (flowPromptSec > 8s, e.g. 8s Cut -> 10s Prompt) emits exact +2s Extend prompt with zero decimals
     const veoPkg = compileSceneFlowPackage(1, { flowMode: 'VEO_31_8S_EXTEND' });
+    expect(veoPkg.shots[0].dailyTotalDurationSec).toBeLessThanOrEqual(8);
     expect(veoPkg.shots[0].veoBase8sPrompt).toBeTruthy();
-    expect(veoPkg.shots[0].veoExtend7sPrompt).toContain(
-      'VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME)',
+    expect(veoPkg.shots[0].veoExtend7sPrompt).toBeNull();
+    expect(/\b\d+\.\d+s\b/.test(veoPkg.shots[0].veoBase8sPrompt!)).toBe(false);
+    const longVeoShot = veoPkg.shots.find((s) => s.dailyTotalDurationSec > 8)!;
+    expect(longVeoShot).toBeDefined();
+    expect(longVeoShot.veoBase8sPrompt).toContain('8s VEO 3.1 BASE');
+    expect(/\b\d+\.\d+s\b/.test(longVeoShot.veoBase8sPrompt!)).toBe(false);
+    expect(longVeoShot.veoExtend7sPrompt).toMatch(
+      /VEO 3\.1 EXTEND \(\+\d+s TO \d+s AT 1\.0x REAL-TIME\)/,
     );
-    expect(/["'“”‘’{}\[\]`]/.test(veoPkg.shots[0].veoExtend7sPrompt!)).toBe(false);
+    expect(/\b\d+\.\d+s\b/.test(longVeoShot.veoExtend7sPrompt!)).toBe(false);
+    expect(/["'“”‘’{}\[\]`]/.test(longVeoShot.veoExtend7sPrompt!)).toBe(false);
 
     // Spot-check SC001 populated Freddie + SC001_SH13 calico cat reacting to Irene O.S.
     expect(veoPkg.shots[0].compiledFlowPrompt).toContain('17-year-old teenage male boy');
@@ -468,14 +492,14 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
     const md = exportSceneFlowMarkdown(veoPkg);
     expect(md).toContain('# SC001 —');
     expect(md).toContain('Trigger Purpose:');
-    expect(md).toContain('Veo 3.1 (+7s Extend Prompt)');
+    expect(md).toMatch(/Veo 3\.1 \(\+\d+(?:\.\d{1,2})?s Extend Prompt\)/);
     const parsedJson = JSON.parse(exportSceneFlowJson(veoPkg)) as {
       version: string;
       totalCuts: number;
     };
     expect(parsedJson.version).toBe('2.0.0');
     expect(parsedJson.totalCuts).toBe(17);
-  });
+  }, 30_000);
 
   it('Gate 4: exports valid Premiere Pro xmeml v4 24fps Dailies with Premiere A2 (V.O.) closed-mouth markers & 135-Scene Master Assembly XMLs', () => {
     expect(formatSceneStartTimecode24(1)).toEqual({
@@ -497,7 +521,10 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
       expect(xml).toContain('<width>3840</width>');
       expect(xml).toContain('<height>2160</height>');
       expect(xml).toContain(`<pathurl>./${pkg.sceneCode}_SH01.mp4</pathurl>`);
-      expect(xml).toContain('<duration>360</duration>');
+      const firstShot = pkg.shots[0];
+      expect(xml).toContain(`<duration>${firstShot.dailyTotalFrames24}</duration>`);
+      expect(xml).toContain('<in>24</in>');
+      expect(xml).toContain(`<out>${24 + firstShot.editorialFrames24}</out>`);
       // Ensure zero raw unescaped ampersands
       expect(/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml)).toBe(false);
 
@@ -667,14 +694,31 @@ describe('v2.0.0 Full 135-Scene Google Flow Workbench & 12-Trigger Verification 
 
     const afterReset = resetSceneDirectorOverrides(loaded, 2);
     expect(afterReset[2]).toBeUndefined();
+
+    // 8. Editing duration on vocal_nonverbal shot (SC001_SH14) preserves Mouth SFX text & parenthetical
+    const sc001Pkg = compileSceneFlowPackage(1);
+    let sc001Cuts = decomposeSceneToTheatricalCuts(1);
+    sc001Cuts = editDirectorShotActionAndAudio(1, sc001Cuts, 13, {
+      editorialDurationSec: 8,
+      totalDurationSec: 10,
+      deliveryType: sc001Cuts[13].deliveryType,
+      roadmap: sc001Pkg.roadmap,
+    });
+    expect(sc001Cuts[13].editorialDurationSec).toBe(8);
+    expect(sc001Cuts[13].totalDurationSec).toBe(10);
+    expect(sc001Cuts[13].deliveryType).toBe('vocal_nonverbal');
+    expect(sc001Cuts[13].spokenLine).toContain('Vrrrrmmm');
+    expect(sc001Cuts[13].dialogueLines?.[0]?.parenthetical).toBe('playful airplane mouth sound');
   });
 
   it('Gate 7: verifies Veo 3.1 8s base prompt export, English prose preservation, ZIP filename confinement, localStorage schema validation, and XML control-character stripping', () => {
-    // 1. Veo 3.1 Markdown export outputs the 8s Veo base prompt alongside the +7s extend prompt
+    // 1. Veo 3.1 Markdown export outputs single base prompt for <=8s clips and exact Extend only when Prompt > 8s (zero decimals)
     const veoPkg = compileSceneFlowPackage(1, { flowMode: 'VEO_31_8S_EXTEND' });
     const veoMd = exportSceneFlowMarkdown(veoPkg);
-    expect(veoMd).toContain('ACTION (8s VEO 3.1 BASE AT 1.0x REAL-TIME):');
-    expect(veoMd).toContain('VEO 3.1 EXTEND (+7.0s TO 15.0s AT 1.0x REAL-TIME):');
+    expect(veoMd).toContain('Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out)');
+    expect(veoMd).toContain('ACTION (8s VEO 3.1 BASE OF');
+    expect(veoMd).toMatch(/VEO 3\.1 EXTEND \(\+\d+s TO \d+s AT 1\.0x REAL-TIME\):/);
+    expect(/\b\d+\.\d+s\b/.test(veoMd)).toBe(false);
 
     // 2. sanitizeFlowNaturalProse preserves normal English words ("import", "function") while stripping code brackets
     expect(

@@ -502,8 +502,8 @@ export const CraftSettingsModal: React.FC<CraftSettingsModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   {(
                     [
-                      ['OMNI_FLASH_15S_720P', 'Omni Flash 1.2 · 15s · 720p Dailies (Recommended)'],
-                      ['VEO_31_8S_EXTEND', 'Veo 3.1 · 8s Base + 7s Extend'],
+                      ['OMNI_FLASH_15S_720P', 'Omni Flash 1.2 · Cut-Matched (+1.0s/+1.0s Handles)'],
+                      ['VEO_31_8S_EXTEND', 'Veo 3.1 · Single ≤8s Base (Extend only if >8s)'],
                     ] as const
                   ).map(([modeId, modeLabel]) => {
                     const active = craftSettings.flow_editorial.defaultFlowMode === modeId;
@@ -542,7 +542,7 @@ export const CraftSettingsModal: React.FC<CraftSettingsModalProps> = ({
                   <div className="rounded-lg border border-[#202d46] bg-[#090d16] p-3">
                     <div className="text-[11px] text-slate-400">Editorial Interchange Timebase</div>
                     <div className="mt-1 font-mono text-xs font-semibold text-slate-100 tabular-nums">
-                      24.000 fps Non-Drop (360-Frame 15s Daily Rolls)
+                      24.000 fps Non-Drop (Cut-Matched Dailies · +24f / +24f Handles)
                     </div>
                   </div>
                 </div>

@@ -777,7 +777,7 @@ export function parseScreenplayDocument(
 function resolveCueNameFromSpeakerId(
   speakerId: string | null | undefined,
   charactersByKey?: Record<string, CharacterReferenceSpec>,
-  delivery?: 'onscreen' | 'offscreen_os' | 'voiceover_vo',
+  delivery?: 'onscreen' | 'offscreen_os' | 'voiceover_vo' | 'vocal_nonverbal' | 'silent',
   speechMode?: SpeechMode,
 ): string {
   const rawId = (speakerId ?? 'CHARACTER').trim();

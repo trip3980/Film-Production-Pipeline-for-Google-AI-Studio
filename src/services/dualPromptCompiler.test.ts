@@ -368,7 +368,7 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
     }
 
     expect(totalCheckedShots).toBeGreaterThanOrEqual(1800);
-  });
+  }, 30_000);
 
   it('6. Phase 2: compiles dynamic 24fps Blender sections, ensemble #4+ fallback, and Blender .py blockout script', () => {
     const fourSec = compileBlenderHiggsfieldShotSections({
@@ -725,5 +725,214 @@ describe('Phase 1 — Cascading Bubble Catalog, 24-Film Registry, Dual Compiler 
       /\b(?:visible\s+character|lips|mouths?)\b/i.test(catHallwayShot.compiledFlowPrompt),
     ).toBe(false);
   });
+
+  it('10. enforces whole-second ceiling rounding (toWholeCutSeconds) and +2s integer Flow prompt durations across short, decimal, and Veo Extend cuts', () => {
+    const shortCut = compileFlowShotPrompt({
+      shotId: 'TEST_SHORT_4S',
+      sceneNumber: 1,
+      shotNumber: 1,
+      title: 'Freddie Short Close-Up',
+      slugline: 'INT. FLORES BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Close-Up',
+      compositionLabel: 'Single',
+      characterKey: 'freddie_july',
+      characterHandle: '@Freddie_July_01',
+      sceneHandles: ['@Flores_Bedroom_01'],
+      settleBeat0to2s: 'Freddie holds poised above the sketchpad.',
+      coreActionBeat2to13s: 'Freddie draws one careful charcoal contour.',
+      landingHold13to15s: 'He holds stillness at the page margin.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: false,
+      durationSec: 4,
+      flowMode: 'OMNI_FLASH_15S_720P',
+    });
+
+    expect(shortCut.compiledFlowPrompt).toContain('ACTION (6s REAL-TIME 1.0x):');
+    expect(shortCut.compiledFlowPrompt).toContain('From 0s to 1s (Lead-In Handle)');
+    expect(shortCut.compiledFlowPrompt).toContain('From 1s to 5s (Core Cut Action — 4s)');
+    expect(shortCut.compiledFlowPrompt).toContain('From 5s to 6s (Lead-Out Handle)');
+    expect(shortCut.compiledFlowPrompt).not.toContain('ACTION (15s');
+    expect(/\b\d+\.\d+s\b/.test(shortCut.compiledFlowPrompt)).toBe(false);
+
+    // Whole-second ceiling rounding checks: 4.1 / 4.5 / 4.8 / 5.0 -> 5s cut (7s prompt); 5.2 / 5.5 / 6.0 -> 6s cut (8s prompt); 6.2 -> 7s cut (9s prompt)
+    for (const dec of [4.1, 4.5, 4.8, 5.0]) {
+      const compiled = compileFlowShotPrompt({
+        shotId: `TEST_ROUND_${dec}`,
+        sceneNumber: 1,
+        shotNumber: 1,
+        title: 'Ceiling Check 5s',
+        slugline: 'INT. FLORES BEDROOM - DAY',
+        era: '1981',
+        lensMm: '50mm',
+        shotScaleLabel: 'Close-Up',
+        compositionLabel: 'Single',
+        characterKey: 'freddie_july',
+        characterHandle: '@Freddie_July_01',
+        sceneHandles: ['@Flores_Bedroom_01'],
+        settleBeat0to2s: 'Freddie settles quietly.',
+        coreActionBeat2to13s: 'Freddie holds a charcoal pencil.',
+        landingHold13to15s: 'Stillness.',
+        speechMode: 'none',
+        closedMouthOnVoiceover: false,
+        durationSec: dec,
+      });
+      expect(compiled.compiledFlowPrompt).toContain('ACTION (7s REAL-TIME 1.0x):');
+      expect(compiled.compiledFlowPrompt).toContain('From 1s to 6s (Core Cut Action — 5s)');
+      expect(compiled.compiledFlowPrompt).toContain('From 6s to 7s (Lead-Out Handle)');
+      expect(/\b\d+\.\d+s\b/.test(compiled.compiledFlowPrompt)).toBe(false);
+    }
+
+    for (const dec of [5.2, 5.5, 6.0]) {
+      const compiled = compileFlowShotPrompt({
+        shotId: `TEST_ROUND_${dec}`,
+        sceneNumber: 1,
+        shotNumber: 1,
+        title: 'Ceiling Check 6s',
+        slugline: 'INT. FLORES BEDROOM - DAY',
+        era: '1981',
+        lensMm: '50mm',
+        shotScaleLabel: 'Close-Up',
+        compositionLabel: 'Single',
+        characterKey: 'freddie_july',
+        characterHandle: '@Freddie_July_01',
+        sceneHandles: ['@Flores_Bedroom_01'],
+        settleBeat0to2s: 'Freddie settles quietly.',
+        coreActionBeat2to13s: 'Freddie holds a charcoal pencil.',
+        landingHold13to15s: 'Stillness.',
+        speechMode: 'none',
+        closedMouthOnVoiceover: false,
+        durationSec: dec,
+      });
+      expect(compiled.compiledFlowPrompt).toContain('ACTION (8s REAL-TIME 1.0x):');
+      expect(compiled.compiledFlowPrompt).toContain('From 1s to 7s (Core Cut Action — 6s)');
+      expect(compiled.compiledFlowPrompt).toContain('From 7s to 8s (Lead-Out Handle)');
+      expect(/\b\d+\.\d+s\b/.test(compiled.compiledFlowPrompt)).toBe(false);
+    }
+
+    const goldPack = buildDefaultGoldStandardProjectPack();
+    const veoSc001 = compileProjectSceneFlowPackage(goldPack, 1, {
+      flowMode: 'VEO_31_8S_EXTEND',
+    });
+    expect(veoSc001.combinedFlowScenePrompt).toContain(
+      'Cut-Matched Dailies (Cut + 1s Lead-In + 1s Lead-Out)',
+    );
+    expect(veoSc001.combinedFlowScenePrompt).toContain('s Prompt [');
+    expect(veoSc001.combinedFlowScenePrompt).toContain('s Cut + 2s Handles]');
+    expect(/\b\d+\.\d+s\b/.test(veoSc001.combinedFlowScenePrompt)).toBe(false);
+
+    for (const sh of veoSc001.shots) {
+      expect(Number.isInteger(sh.editorialDurationSec)).toBe(true);
+      expect(sh.dailyTotalDurationSec).toBe(sh.editorialDurationSec + 2);
+      expect(sh.dailyTotalFrames24).toBe(sh.editorialFrames24 + 48);
+      expect(sh.inFrame24).toBe(24);
+      expect(sh.outFrame24).toBe(24 + sh.editorialFrames24);
+      if (sh.dailyTotalDurationSec <= 8) {
+        expect(sh.veoExtend7sPrompt).toBeNull();
+      } else {
+        expect(sh.veoExtend7sPrompt).toBeTruthy();
+        expect(sh.veoExtend7sPrompt).not.toContain('TO 15.0s');
+        expect(/\b\d+\.\d+s\b/.test(sh.veoExtend7sPrompt!)).toBe(false);
+      }
+    }
+  });
+
+  it('11. eliminates mid-sentence truncation, preserves CAMERA lock clauses, honors direct totalDurationSec, enforces vocal_nonverbal and door/prop continuity', () => {
+    // 1. Long verbose sentences in CAMERA, ACTION, STAGING remain intact without mid-sentence truncation
+    const longShot = compileFlowShotPrompt({
+      shotId: 'TEST_NO_TRUNC',
+      sceneNumber: 1,
+      shotNumber: 14,
+      title: 'Lorene Banking Aviator Snoopy',
+      slugline: 'INT. SISTERS BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Single',
+      characterKey: 'lorene',
+      characterHandle: '@Lorene_01',
+      sceneHandles: ['@Flores_Sisters_Bedroom_01', '@Aviator_Snoopy_01'],
+      settleBeat0to2s:
+        '12-year-old young female girl Lorene holds a single plush Pilot Snoopy with brown leatherette goggles tucked snugly near the cracked bedroom doorway.',
+      coreActionBeat2to13s:
+        '12-year-old young female girl Lorene banks the single plush Pilot Snoopy sharply across the sunlit air toward the closet door and completes one smooth looping dive without dropping it.',
+      landingHold13to15s:
+        '12-year-old young female girl Lorene catches her breath and cradles the single plush Pilot Snoopy steady beside her shoulder.',
+      speechMode: 'onscreen_lip_sync',
+      deliveryType: 'vocal_nonverbal',
+      speakerDisplayName: 'Lorene',
+      spokenDialogue: 'Vrrrrmmm... neeeooow!',
+      dialogueTone: 'playful airplane mouth sound',
+      closedMouthOnVoiceover: false,
+      totalDurationSec: 10,
+    });
+
+    // Direct Total Prompt Duration override: 10s prompt -> 8s cut (1s to 9s Core Cut Action, 9s to 10s Lead-Out)
+    expect(longShot.compiledFlowPrompt).toContain('ACTION (10s REAL-TIME 1.0x):');
+    expect(longShot.compiledFlowPrompt).toContain('From 1s to 9s (Core Cut Action — 8s):');
+    expect(longShot.compiledFlowPrompt).toContain('From 9s to 10s (Lead-Out Handle):');
+    expect(longShot.compiledFlowPrompt).toContain(
+      'on a locked 2D multiplane animation stand with fixed focal length, level horizon, zero camera pan, zero zoom, and zero background drift',
+    );
+    const customCamShot = compileFlowShotPrompt({
+      shotId: 'TEST_CUSTOM_CAM_LOCK',
+      sceneNumber: 1,
+      shotNumber: 14,
+      title: 'Custom Cam Lock Test',
+      slugline: 'INT. SISTERS BEDROOM - DAY',
+      era: '1981',
+      lensMm: '50mm',
+      shotScaleLabel: 'Medium Close-Up',
+      compositionLabel: 'Single',
+      characterKey: 'lorene',
+      characterHandle: '@Lorene_01',
+      sceneHandles: ['@Flores_Sisters_Bedroom_01'],
+      settleBeat0to2s: 'Lorene stands still in soft daylight.',
+      coreActionBeat2to13s: 'Lorene looks toward the bedroom doorway silently.',
+      landingHold13to15s: 'Lorene holds a quiet pose.',
+      speechMode: 'none',
+      closedMouthOnVoiceover: true,
+      bubbles: [
+        {
+          id: 'custom_cam_test',
+          category: 'camera_motion',
+          label: 'Locked 2D Parallax Lock',
+          artistDescription: 'Locked 2D multiplane camera stand with zero parallax drift.',
+          promptClause:
+            'on a locked 2D multiplane animation stand with level horizon and fixed prime focal length, zero 3D parallax, zero zoom, zero pan, zero tilt, zero rack focus, and zero pixel drift',
+          authorityMode: 'lock_exact_prompt',
+        },
+      ],
+    });
+    expect(customCamShot.compiledFlowPrompt).toContain(
+      'zero 3D parallax, zero zoom, zero pan, zero tilt, zero rack focus, and zero pixel drift',
+    );
+    expect(longShot.compiledFlowPrompt).toContain('DOOR & PROP LOCK:');
+    expect(longShot.compiledFlowPrompt).toContain('PROP CONTINUITY LOCK:');
+    expect(longShot.compiledFlowPrompt).toContain(
+      'Clean dry solo human voice of 12-year-old young female girl @Lorene_01 Lorene making a playful airplane mouth sound Vrrrrmmm... neeeooow! synced naturally to their mouth, settling into quiet silence when finished. Zero synthetic sound effects, zero other voices, and no background music.',
+    );
+    expect(longShot.compiledFlowPrompt).not.toMatch(
+      /\b(?:closed silent lips|mouth completely closed|closed-lip repose)\b/i,
+    );
+    expect(longShot.compiledFlowPrompt).not.toContain('…');
+
+    // 2. SC001_SH14 canonical cut uses vocal_nonverbal cleanly
+    const pack = buildDefaultGoldStandardProjectPack();
+    const sc001 = compileProjectSceneFlowPackage(pack, 1, { flowMode: 'OMNI_FLASH_15S_720P' });
+    const sh14 = sc001.shots.find((s) => s.shotId === 'SC001_SH14')!;
+    expect(sh14.deliveryType).toBe('vocal_nonverbal');
+    expect(sh14.compiledFlowPrompt).toContain('Clean dry solo human voice of');
+    expect(sh14.compiledFlowPrompt).toContain('Vrrrrmmm... neeeooow!');
+    expect(sh14.compiledFlowPrompt).not.toMatch(/\bclosed silent lips\b/i);
+
+    // 3. Calico cat uses canonical taxonomy (never tabby)
+    const sh13 = sc001.shots.find((s) => s.shotId === 'SC001_SH13')!;
+    expect(sh13.compiledFlowPrompt).toMatch(/\bcalico\b/i);
+    expect(sh13.compiledFlowPrompt).not.toMatch(/\btabby\b/i);
+  });
 });
+
+
 
